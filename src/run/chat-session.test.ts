@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryStore } from '../db/index.js';
 import { SYS_CHAT } from '../types.js';
-import { CHAT_SESSION_IDLE_MS, CHAT_SESSION_MAX_RUNS, CHAT_SESSION_STATE_KEY, countChatRun, startFreshChatSession } from './chat-session.js';
+import { CHAT_SESSION_IDLE_MS, CHAT_SESSION_MAX_RUNS, CHAT_SESSION_STATE_KEY, chatSessionPlan, countChatRun, startFreshChatSession } from './chat-session.js';
 
 const T0 = new Date('2026-11-25T10:00:00Z');
 const later = (ms: number) => new Date(T0.getTime() + ms);
@@ -44,5 +44,15 @@ describe('the session rule of the chat mission (§C.3)', () => {
     expect(startFreshChatSession(store, later(10 * CHAT_SESSION_IDLE_MS))).toBe(false);
     countChatRun(store, undefined, T0);
     expect(store.getState(CHAT_SESSION_STATE_KEY)).toBe('not json');
+  });
+
+  it('tells which session a run would resume, and when it renews, without changing anything', () => {
+    const store = createMemoryStore();
+    expect(chatSessionPlan(store, T0)).toEqual({ sessionId: undefined, renew: false });
+    store.setSession(SYS_CHAT, 's1');
+    countChatRun(store, 's1', T0);
+    expect(chatSessionPlan(store, later(1000))).toEqual({ sessionId: 's1', renew: false, renewAt: T0.getTime() + CHAT_SESSION_IDLE_MS });
+    expect(chatSessionPlan(store, later(CHAT_SESSION_IDLE_MS + 1))).toEqual({ sessionId: undefined, renew: true });
+    expect(store.getSession(SYS_CHAT)).toBe('s1');
   });
 });

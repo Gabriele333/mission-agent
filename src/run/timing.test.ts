@@ -28,4 +28,10 @@ describe('the timing of a model call (§H)', () => {
     const line = timingLine('a chat message for chat', 900, { model: 'm', startedAt: 1000, readyAt: 1200, rateLimitEvents: 2, apiRetries: 0 }, { sent: '1800 ms' });
     expect(line).toBe('Timing of a chat message for chat: model m, call 100 ms, ready 300 ms, first output none, result none, sent 1800 ms, rate_limit_event 2, api_retry 0.');
   });
+
+  it('says whether a call of the chat mission used the process kept ready', () => {
+    const t = { model: 'm', startedAt: 1000, rateLimitEvents: 0, apiRetries: 0 };
+    expect(timingLine('x', 1000, { ...t, readyProcess: true })).toMatch(/api_retry 0, ready process used\.$/);
+    expect(timingLine('x', 1000, { ...t, readyProcess: false })).toMatch(/api_retry 0, ready process not used\.$/);
+  });
 });

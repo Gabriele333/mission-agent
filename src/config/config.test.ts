@@ -63,8 +63,16 @@ describe('loadConfig', () => {
       coreMemoryMaxLineChars: 200,
       maxInstructionsChars: 4000,
       maxDescriptionChars: 200,
+      keepChatProcessReady: true,
     });
     expect(config.telegramUserId).toBeUndefined();
+  });
+
+  it('reads keep_chat_process_ready, and refuses a value that is not true or false', () => {
+    writeYaml('agent_name: Ada\nkeep_chat_process_ready: false\n');
+    expect(loadConfig(paths).config.keepChatProcessReady).toBe(false);
+    writeYaml('agent_name: Ada\nkeep_chat_process_ready: maybe\n');
+    expect(problemsOf(() => loadConfig(paths)).join(' ')).toMatch(/keep_chat_process_ready/);
   });
 
   it('defaults the surface to telegram when telegram_user_id is set', () => {

@@ -108,6 +108,8 @@ export function buildRunOptions(input: BuildRunOptionsInput): BuiltRun {
     canUseTool: input.hooks.canUseTool,
   };
   if (input.resume !== undefined) options.resume = input.resume;
+  // A run started by a chat message streams its answer, so the surface can show it while it is written (§F.1).
+  if (input.input.kind === 'chat') options.includePartialMessages = true;
 
   return {
     options,

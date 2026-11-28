@@ -7,7 +7,7 @@ import { openStore } from '../db/index.js';
 import { initRootFolder } from '../config/index.js';
 import { pathsFor } from '../paths.js';
 import type { QueryFn } from '../run/index.js';
-import { fakeQuery, initMsg, resultMsg } from '../run/test-helpers.js';
+import { fakeQuery, fakeStartup, initMsg, resultMsg } from '../run/test-helpers.js';
 import { createMemorySecretStore, MODEL_API_KEY, TELEGRAM_BOT_TOKEN } from '../secrets/index.js';
 import { readServerFile } from '../server/index.js';
 import type { TelegramSurfaceOptions } from '../surfaces/telegram/index.js';
@@ -143,6 +143,44 @@ describe('start and stop', () => {
     expect(readServerFile(first.paths)?.pid).toBe(process.pid);
     const ping = await fetch(`${server(first).base}/api/ping`, { headers: { authorization: `Bearer ${server(first).token}` } });
     expect(ping.status).toBe(200);
+  });
+});
+
+describe('the process kept ready for the chat mission (§3.3)', () => {
+  it('starts with the harness, serves the next chat message, follows the pause and is closed at the stop', async () => {
+    agentYaml();
+    const ready = fakeStartup(scriptedQuery(simpleAnswers()).queryFn);
+    const h = make({ extra: { startupFn: ready.startupFn } });
+    await h.start();
+    await waitFor(() => ready.starts.length === 1, 'the process kept ready');
+    expect(ready.starts[0]?.options.resume).toBeUndefined();
+    const stream = await chatStream(h);
+    await post(h, '/api/chat/message', { text: 'hello' });
+    await waitFor(() => stream.events.some((e) => e.event === 'message'), 'the answer');
+    expect(textsOf(stream)).toContain('echo: hello');
+    expect(ready.starts[0]?.used).toBe(true);
+    await h.settle();
+    await waitFor(() => ready.starts.length === 2, 'a new process kept ready');
+    expect(ready.starts[1]?.options.resume).toBe('sess-1');
+    await post(h, '/api/chat/message', { text: '/pause' });
+    await waitFor(() => ready.starts[1]?.closed === true, 'the close at the pause');
+    await post(h, '/api/chat/message', { text: '/resume' });
+    await waitFor(() => ready.starts.length === 3, 'a process kept ready after the pause');
+    await h.stop();
+    expect(ready.starts.every((x) => x.closed || x.used)).toBe(true);
+    expect(logs).toContain('The process kept ready for the chat mission was closed: the harness is stopping.');
+  });
+
+  it('keeps no process ready with keep_chat_process_ready: false', async () => {
+    agentYaml('keep_chat_process_ready: false\n');
+    const ready = fakeStartup(scriptedQuery(simpleAnswers()).queryFn);
+    const h = make({ extra: { startupFn: ready.startupFn } });
+    await h.start();
+    const stream = await chatStream(h);
+    await post(h, '/api/chat/message', { text: 'hello' });
+    await waitFor(() => stream.events.some((e) => e.event === 'message'), 'the answer');
+    await h.settle();
+    expect(ready.starts).toEqual([]);
   });
 });
 

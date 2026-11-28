@@ -24,6 +24,8 @@
  *   default_effort              low, medium, high, xhigh or max. Default high.
  *   triage_model                Model of the chat mission and the scope check. Default claude-haiku-5-5.
  *   triage_effort               Effort of the chat mission and the scope check. Default low.
+ *   keep_chat_process_ready     true or false. Keeps one SDK process ready for the next run of the
+ *                               chat mission. It holds one more process in memory. Default true.
  */
 import { z } from 'zod';
 import type { AgentConfig, Effort } from '../types.js';
@@ -62,6 +64,7 @@ export const agentFileSchema = z.strictObject({
   default_effort: effort.optional(),
   triage_model: text.optional(),
   triage_effort: effort.optional(),
+  keep_chat_process_ready: z.boolean().optional(),
 });
 
 export type AgentFile = z.infer<typeof agentFileSchema>;
@@ -92,6 +95,7 @@ export function toAgentConfig(file: AgentFile): AgentConfig {
     defaultEffort: file.default_effort ?? d.defaultEffort,
     triageModel: file.triage_model ?? d.triageModel,
     triageEffort: file.triage_effort ?? d.triageEffort,
+    keepChatProcessReady: file.keep_chat_process_ready ?? d.keepChatProcessReady,
   };
   if (file.telegram_user_id !== undefined) config.telegramUserId = file.telegram_user_id;
   return config;
@@ -123,6 +127,7 @@ export function toAgentFile(config: AgentConfig): AgentFile {
     default_effort: config.defaultEffort,
     triage_model: config.triageModel,
     triage_effort: config.triageEffort,
+    keep_chat_process_ready: config.keepChatProcessReady,
   };
   if (file.telegram_user_id === undefined) delete file.telegram_user_id;
   return file;
@@ -149,4 +154,5 @@ export const KEY_COMMENTS: Record<keyof AgentFile, string> = {
   default_effort: 'low, medium, high, xhigh or max.',
   triage_model: 'Model of the chat mission and the scope check.',
   triage_effort: 'Effort of the chat mission and the scope check.',
+  keep_chat_process_ready: 'true or false. Keeps one process ready for the chat mission, which holds more memory.',
 };

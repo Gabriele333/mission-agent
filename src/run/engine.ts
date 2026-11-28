@@ -1,4 +1,5 @@
-import type { CanUseTool, HookCallback, HookJSONOutput, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallback, HookJSONOutput, Options, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { pathsFor, type Paths } from '../paths.js';
@@ -28,13 +29,14 @@ import {
   type ToolProvision,
   type CallTiming,
 } from '../types.js';
-import { countChatRun, startFreshChatSession } from './chat-session.js';
+import { chatSessionPlan, countChatRun, startFreshChatSession } from './chat-session.js';
+import { PartialText } from './partial.js';
 import { TimingRecorder } from './timing.js';
 import { RunClock } from './clock.js';
 import { configDirFor, notLoggedInText } from './login.js';
 import { MessageCollector, errorText, type UsageTotals } from './messages.js';
 import { buildRunOptions, hostEnvFromProcess, resolveLimits, type HostEnv } from './options.js';
-import { sdkQuery, userMessage, type QueryFn, type RunQuery } from './sdk.js';
+import { sdkQuery, sdkStartup, userMessage, type QueryFn, type ReadyQuery, type RunQuery, type StartupFn } from './sdk.js';
 
 /** The run engine: one run of one mission through the SDK (§2.1, §C, §D, §H). */
 
@@ -53,6 +55,16 @@ export interface RunEngineDeps {
   sdkConfigDir?: string | null;
   /** Defaults to the SDK's `query`. */
   queryFn?: QueryFn;
+  /**
+   * Starts the process kept ready for the chat mission (§3.3). Defaults to the SDK's `startup`,
+   * but only when `queryFn` is not given, so a test with a fake query never starts a real process.
+   */
+  startupFn?: StartupFn;
+  /**
+   * True when the harness allows a process kept ready for the chat mission: it runs, the agent is
+   * not paused and the model login is ready. Without it, no process is kept ready.
+   */
+  mayKeepReady?: () => boolean;
   now?: () => Date;
   /** The time zone of the date in the run's input. Defaults to the machine's. */
   timeZone?: string;
@@ -71,6 +83,23 @@ const CLOSE_AFTER_MS = 15_000;
 /** The longest input text kept in a logbook row. */
 const MAX_LOG_INPUT_CHARS = 2000;
 const TOTALS_KEY = 'run.session_totals:';
+/** How long a run of the chat mission waits for a process kept ready that is still starting. */
+export const READY_WAIT_MS = 5_000;
+
+/** The process kept ready for the next run of the chat mission (§3.3). */
+interface ReadyProcess {
+  /** A digest of each group of options, to check that the process still fits the run. */
+  parts: Record<string, string>;
+  /** The run that takes the process sets its own hooks here. Until then, every call is refused. */
+  hooks: { preToolUse?: HookCallback; canUseTool?: CanUseTool };
+  /** Set when the process has started. */
+  warm?: ReadyQuery;
+  /** Resolves when the start ended: with the process, or with undefined when it failed or was closed. */
+  starting: Promise<ReadyQuery | undefined>;
+  closed: boolean;
+  /** Renews the process when the chat session reaches its idle limit (§B.3). */
+  renewTimer?: ReturnType<typeof setTimeout>;
+}
 
 interface ActiveRun {
   query?: RunQuery;
@@ -116,6 +145,7 @@ interface AttemptOutcome {
 
 export function createRunEngine(deps: RunEngineDeps): RunEngine {
   const queryFn = deps.queryFn ?? sdkQuery;
+  const startupFn = deps.startupFn ?? (deps.queryFn === undefined ? sdkStartup : undefined);
   const now = deps.now ?? (() => new Date());
   const timeZone = deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
   const active = new Map<MissionId, ActiveRun>();
@@ -154,6 +184,8 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     } finally {
       if (entry.closeTimer !== undefined) clearTimeout(entry.closeTimer);
       active.delete(req.missionId);
+      // The next run of the chat mission gets a process kept ready, once this one has ended (§3.3).
+      if (req.missionId === SYS_CHAT) prepareReady();
     }
   }
 
@@ -215,7 +247,8 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
           break;
         }
       }
-      const outcome = await attempt({ req, manifest, loaded, provisions, sessionId, apiKey, notices, entry, clock, limits, budget });
+      const mayUseReady = first && manifest.id === SYS_CHAT;
+      const outcome = await attempt({ req, manifest, loaded, provisions, sessionId, apiKey, notices, entry, clock, limits, budget, mayUseReady });
       last = outcome;
       addUp(sum, outcome);
       // A later attempt resumes the same session, so it waits until this process has ended.
@@ -285,8 +318,8 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     return finish(req, manifest, startedAt, final, retried);
   }
 
-  /** Every always-on tool and every tool the manifest lists, each with only its own credentials (§A.5). */
-  function collectProvisions(manifest: Manifest): ToolProvision[] {
+  /** Every always-on tool and every tool the manifest lists. */
+  function toolsOf(manifest: Manifest): ToolDefinition[] {
     const tools: ToolDefinition[] = [];
     for (const t of deps.tools.alwaysOn()) if (!tools.includes(t)) tools.push(t);
     for (const id of manifest.tools) {
@@ -294,6 +327,26 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       if (t === undefined) throw new Error(`the tool ${id} is not part of the harness.`);
       if (!tools.includes(t)) tools.push(t);
     }
+    return tools;
+  }
+
+  /** A digest of the credentials that the tools of a mission get, so a changed value is noticed. It holds no value. */
+  function credentialDigest(manifest: Manifest): string {
+    const hash = createHash('sha256');
+    try {
+      for (const t of toolsOf(manifest)) {
+        const picked = t.credentials.length > 0 ? deps.secrets.pick(t.credentials) : {};
+        hash.update(JSON.stringify([t.id ?? '', Object.entries(picked).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]));
+      }
+    } catch (err) {
+      hash.update(`error: ${errorText(err)}`);
+    }
+    return hash.digest('hex');
+  }
+
+  /** Every always-on tool and every tool the manifest lists, each with only its own credentials (§A.5). */
+  function collectProvisions(manifest: Manifest): ToolProvision[] {
+    const tools = toolsOf(manifest);
     const missing: string[] = [];
     const picked = new Map<ToolDefinition, Record<string, string>>();
     for (const t of tools) {
@@ -327,6 +380,8 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     limits: RunLimits;
     /** What is left of the step and cost limits for this attempt. */
     budget: AttemptBudget;
+    /** True for the first attempt of a run of the chat mission: it may use the process kept ready. */
+    mayUseReady: boolean;
   }
 
   async function attempt(a: AttemptInput): Promise<AttemptOutcome> {
@@ -426,13 +481,30 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     }
 
     const recorder = new TimingRecorder(built.model);
-    let q: RunQuery;
-    try {
-      q = queryFn({ prompt: input(), options: built.options });
-    } catch (err) {
-      endInput();
-      return { ...emptyOutcome(), error: `The SDK call could not start: ${errorText(err)}` };
+    let q: RunQuery | undefined;
+    if (a.mayUseReady) {
+      // The process kept ready is used only when it fits this run. Any failure before the prompt
+      // is handed over falls back to a new process (§3.3).
+      const warm = await takeReady(built.options, credentialDigest(manifest), { preToolUse, canUseTool });
+      if (warm !== undefined) {
+        try {
+          q = warm.query(input());
+        } catch (err) {
+          deps.log?.(`The process kept ready for the chat mission could not take the run, so a new process starts: ${errorText(err)}`);
+          safeClose(warm);
+        }
+      }
+      recorder.timing.readyProcess = q !== undefined;
     }
+    if (q === undefined) {
+      try {
+        q = queryFn({ prompt: input(), options: built.options });
+      } catch (err) {
+        endInput();
+        return { ...emptyOutcome(), error: `The SDK call could not start: ${errorText(err)}` };
+      }
+    }
+    const runQuery = q;
     entry.query = q;
     if (entry.stopReason !== undefined) halt(entry, entry.stopReason);
     clock.start();
@@ -445,20 +517,27 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       resultArrived = resolve;
     });
     let hangTimer: ReturnType<typeof setTimeout> | undefined;
+    // The answer as it is written, for a run whose surface shows it (§F.1).
+    const onText = a.req.onText;
+    const partial = onText === undefined ? undefined : new PartialText();
     const ended = (async () => {
       try {
-        for await (const msg of q) {
+        for await (const msg of runQuery) {
           if (gotResult) continue;
           collector.add(msg);
           recorder.note(msg);
           if (deps.onMessage) safe(() => deps.onMessage?.(missionId, msg));
+          if (partial !== undefined) {
+            const p = partial.note(msg);
+            if (p !== undefined) safe(() => onText?.(p.text, p.part));
+          }
           if (msg.type === 'result') {
             gotResult = true;
             endInput();
             // A process that does not end by itself is closed.
             hangTimer = setTimeout(() => {
               try {
-                q.close();
+                runQuery.close();
               } catch {
                 // Already closed.
               }
@@ -651,8 +730,177 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     }
   }
 
+  // ------------------------------------------------------------ the process kept ready for the chat mission (§3.3)
+
+  let ready: ReadyProcess | undefined;
+  /** True while a start waits for the process of the previous run of the chat mission to end. */
+  let preparing = false;
+  /** Set when the harness stops: no process is kept ready after it. */
+  let readyClosedForGood = false;
+
+  /** Why no process may be kept ready now, or undefined when one may. */
+  function readyRefusal(): string | undefined {
+    if (readyClosedForGood) return 'the harness is stopping';
+    if (startupFn === undefined || deps.mayKeepReady === undefined) return 'this engine keeps no process ready';
+    if (!safeBool(() => deps.config().config.keepChatProcessReady)) return 'keep_chat_process_ready is false';
+    if (!safeBool(() => deps.mayKeepReady?.() === true)) return 'the agent is paused or the harness is not running';
+    return undefined;
+  }
+
+  function prepareReady(): void {
+    void prepare().catch((err: unknown) => {
+      deps.log?.(`The process kept ready for the chat mission could not be prepared: ${errorText(err)}`);
+    });
+  }
+
+  async function prepare(): Promise<void> {
+    const refusal = readyRefusal();
+    if (refusal !== undefined) {
+      closeReady(`The process kept ready for the chat mission was closed: ${refusal}.`);
+      return;
+    }
+    if (ready !== undefined || preparing || active.has(SYS_CHAT)) return;
+    // The process resumes the session of the chat mission, so it starts only after the process
+    // of the previous run has ended and the session file is complete.
+    const previous = ending.get(SYS_CHAT);
+    if (previous !== undefined) {
+      preparing = true;
+      try {
+        await previous;
+      } finally {
+        preparing = false;
+      }
+      return prepare();
+    }
+    const manifest = deps.registry.get(SYS_CHAT);
+    if (manifest === undefined || manifest.status !== 'active') return;
+    const loaded = deps.config();
+    const cfg = loaded.config;
+    const configDir = configDirFor(deps.paths, deps.sdkConfigDir);
+    let apiKey: string | undefined;
+    if (cfg.modelLogin === 'api_key') {
+      apiKey = deps.secrets.get(MODEL_API_KEY);
+      if (!apiKey) return;
+    }
+    const provisions = collectProvisions(manifest);
+    if (configDir !== null) {
+      try {
+        mkdirSync(configDir, { recursive: true });
+      } catch {
+        // Claude Code reports a folder it cannot use.
+      }
+    }
+    const plan = chatSessionPlan(deps.store, now());
+    const hooks: ReadyProcess['hooks'] = {};
+    const notStarted = 'The tool call is refused: the run has not started.';
+    // The hooks of the process call the hooks of the run that takes it, so the gate, the approvals
+    // and the stop work as in any run.
+    const preToolUse: HookCallback = (input, toolUseId, opts) =>
+      hooks.preToolUse !== undefined ? hooks.preToolUse(input, toolUseId, opts) : Promise.resolve(hookOutput({ decision: 'deny', message: notStarted }));
+    const canUseTool: CanUseTool = (toolName, input, opts) =>
+      hooks.canUseTool !== undefined ? hooks.canUseTool(toolName, input, opts) : Promise.resolve({ behavior: 'deny', message: notStarted });
+    const runPaths = realPaths(deps.paths);
+    const built = buildRunOptions({
+      manifest,
+      loaded,
+      paths: runPaths,
+      provisions,
+      ...(plan.sessionId !== undefined ? { resume: plan.sessionId } : {}),
+      ...(apiKey !== undefined ? { modelApiKey: apiKey } : {}),
+      sdkConfigDir: configDir,
+      coreMemoryText: readText(runPaths.coreMemoryFile),
+      hostEnv: deps.hostEnv ?? hostEnvFromProcess(),
+      hooks: { preToolUse, canUseTool },
+      // The prompt is not part of the process. It comes with the run.
+      input: { kind: 'chat', text: '', surface: '' },
+      notices: [],
+      now: now(),
+      timeZone,
+    });
+    // As on the first attempt of a run, which gets the whole of each limit.
+    const limits = resolveLimits(cfg.runLimits, manifest);
+    built.options.maxTurns = limits.maxSteps;
+    built.options.maxBudgetUsd = limits.maxCostUsd;
+
+    const r: ReadyProcess = { parts: fitParts(built.options, credentialDigest(manifest)), hooks, closed: false, starting: Promise.resolve(undefined) };
+    ready = r;
+    const start = startupFn as StartupFn;
+    r.starting = (async () => {
+      try {
+        const warm = await start({ options: built.options });
+        if (r.closed) {
+          safeClose(warm);
+          return undefined;
+        }
+        r.warm = warm;
+        return warm;
+      } catch (err) {
+        if (!r.closed) deps.log?.(`The process kept ready for the chat mission did not start: ${errorText(err)}`);
+        if (ready === r) ready = undefined;
+        return undefined;
+      }
+    })();
+    // A stop of the harness waits for a start in progress, which then closes its process.
+    const started = r.starting.then(() => undefined);
+    allEnding.add(started);
+    void started.then(() => allEnding.delete(started));
+    if (plan.renewAt !== undefined) {
+      // After 60 minutes without a run, the next run starts a new session, so the process is renewed then.
+      r.renewTimer = setTimeout(() => {
+        if (ready !== r) return;
+        closeReady(undefined);
+        prepareReady();
+      }, Math.max(0, plan.renewAt - now().getTime()) + 1000);
+      r.renewTimer.unref();
+    }
+  }
+
+  /**
+   * Hands the process kept ready to a run when it fits the run's options, else closes it.
+   * Returns undefined when the run must start a new process.
+   */
+  async function takeReady(options: Options, credentials: string, runHooks: Required<ReadyProcess['hooks']>): Promise<ReadyQuery | undefined> {
+    const r = ready;
+    if (r === undefined) return undefined;
+    ready = undefined;
+    if (r.renewTimer !== undefined) clearTimeout(r.renewTimer);
+    const fit = fitParts(options, credentials);
+    const changed = Object.keys(fit).filter((k) => fit[k] !== r.parts[k]);
+    if (changed.length > 0) {
+      discard(r, `The process kept ready for the chat mission was not used, because ${joinWords(changed)} changed.`);
+      return undefined;
+    }
+    const warm = r.warm ?? (await withTimeout(r.starting, READY_WAIT_MS));
+    if (warm === undefined) {
+      discard(r, 'The process kept ready for the chat mission was not used, because it was not ready.');
+      return undefined;
+    }
+    r.hooks.preToolUse = runHooks.preToolUse;
+    r.hooks.canUseTool = runHooks.canUseTool;
+    return warm;
+  }
+
+  function discard(r: ReadyProcess, why: string | undefined): void {
+    r.closed = true;
+    if (r.renewTimer !== undefined) clearTimeout(r.renewTimer);
+    if (r.warm !== undefined) safeClose(r.warm);
+    if (why !== undefined) deps.log?.(why);
+  }
+
+  function closeReady(why: string | undefined, final = false): void {
+    if (final) readyClosedForGood = true;
+    const r = ready;
+    if (r === undefined) return;
+    ready = undefined;
+    discard(r, why);
+  }
+
   return {
     run,
+    prepareReady,
+    closeReady(reason, final) {
+      closeReady(`The process kept ready for the chat mission was closed: ${reason}.`, final === true);
+    },
     async stop(missionId) {
       const entry = active.get(missionId);
       if (entry === undefined) return false;
@@ -669,6 +917,57 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       while (allEnding.size > 0) await Promise.allSettled([...allEnding]);
     },
   };
+}
+
+/**
+ * A digest of each group of options of a run, to check that a process kept ready fits the run
+ * (§3.3). The digests hold no value of the options, such as a key in the environment.
+ */
+function fitParts(options: Options, credentials: string): Record<string, string> {
+  const { resume, model, effort, systemPrompt, tools, disallowedTools, mcpServers, plugins, env, hooks, canUseTool: _canUseTool, ...rest } = options;
+  const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v ?? null)).digest('hex');
+  const servers = Object.entries(mcpServers ?? {}).map(([name, s]) => [name, (s as { type?: unknown }).type ?? 'stdio']);
+  const hookShape = Object.entries(hooks ?? {}).map(([event, matchers]) => [event, (matchers ?? []).map((m) => ({ ...m, hooks: m.hooks.length }))]);
+  return {
+    'the session': digest(resume),
+    'the model or the effort': digest([model, effort]),
+    'the system prompt or core memory': digest(systemPrompt),
+    'the tools': digest([tools, disallowedTools, servers, plugins, credentials]),
+    'the login': digest(env),
+    'another option': digest([rest, hookShape]),
+  };
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function joinWords(words: string[]): string {
+  if (words.length <= 1) return words.join('');
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/** The value of the promise, or undefined when it takes longer than `ms`. */
+async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p, new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ms)))]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function safeClose(q: { close(): void }): void {
+  try {
+    q.close();
+  } catch {
+    // Already closed.
+  }
+}
+
+function safeBool(fn: () => boolean): boolean {
+  try {
+    return fn();
+  } catch {
+    return false;
+  }
 }
 
 function hookOutput(decision: GateDecision): HookJSONOutput {

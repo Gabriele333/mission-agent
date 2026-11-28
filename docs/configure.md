@@ -37,6 +37,7 @@ The keys you are most likely to change:
 | `max_cost_per_day_usd` | The cost limit per day, for the whole agent. | 20 |
 | `run_limits` | The limits of one run: `max_steps`, `max_cost_usd`, `max_minutes`. | 50, 2, 30 |
 | `approval_wait_hours` | How long an action waits for your approval before it is cancelled. | 24 |
+| `keep_chat_process_ready` | Keeps one process started for the chat mission, so its next answer comes a few tenths of a second sooner. It holds one more process in memory, about 250 MB. Set it to `false` to save the memory. | `true` |
 
 The other keys are in the [design](design.md), §A.1. If the file becomes invalid, the harness keeps the last valid values and tells you the error.
 
@@ -100,6 +101,8 @@ The pinned line at the top of the chat shows the current mission, such as `Missi
 When another mission is current, a quick check runs after each message. If the message looks like it belongs to another mission, the agent asks "This looks like a message for agent. Switch?" with two buttons. "Switch to agent" sends the same message there. "Stay with inbox-curator" keeps things as they are, and the agent does not ask again for 10 minutes.
 
 The bot's menu lists the commands. It changes when you add, rename, freeze or delete a mission. `/mission` shows the missions and their commands. While the agent works on your message, Telegram shows that the bot is typing.
+
+While a mission writes a long answer, Telegram shows the answer as it grows. The final message then replaces it. A short answer comes in one piece. If Telegram refuses this preview, the agent stops sending it and the answers arrive as before.
 
 In the terminal it works the same way. The terminal prints `Mission: <name>` when the current mission changes, and instead of buttons it says which command to send.
 

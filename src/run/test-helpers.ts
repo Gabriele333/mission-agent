@@ -8,7 +8,7 @@ import type {
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { EventEmitter } from 'node:events';
-import type { QueryFn, RunQuery } from './sdk.js';
+import type { QueryFn, ReadyQuery, RunQuery, StartupFn } from './sdk.js';
 import type { SignInChild, SignInSpawn, SignInSpawnOptions } from './sign-in.js';
 
 /** A fake of the SDK's `query()` for unit tests. Each call runs the next script. */
@@ -140,6 +140,44 @@ export function fakeQuery(
   return { queryFn, calls };
 }
 
+export interface FakeStart {
+  options: Options;
+  /** True once the engine closed the process without a prompt, or after it. */
+  closed: boolean;
+  /** True once the engine sent the prompt. */
+  used: boolean;
+}
+
+/**
+ * A fake of the SDK's `startup()`. A process that is used runs the next script of `queryFn` with
+ * the options it was started with, so its hooks are the ones it got at the start.
+ */
+export function fakeStartup(
+  queryFn: QueryFn,
+  behaviour: { fail?: boolean; failQuery?: boolean; delayMs?: number } = {},
+): { startupFn: StartupFn; starts: FakeStart[] } {
+  const starts: FakeStart[] = [];
+  const startupFn: StartupFn = async ({ options }) => {
+    const start: FakeStart = { options, closed: false, used: false };
+    starts.push(start);
+    if (behaviour.delayMs !== undefined) await new Promise((r) => setTimeout(r, behaviour.delayMs));
+    if (behaviour.fail === true) throw new Error('the process could not start');
+    const ready: ReadyQuery = {
+      query(prompt) {
+        if (start.used) throw new Error('WarmQuery.query() can only be called once');
+        if (behaviour.failQuery === true) throw new Error('the process is gone');
+        start.used = true;
+        return queryFn({ prompt, options });
+      },
+      close() {
+        start.closed = true;
+      },
+    };
+    return ready;
+  };
+  return { startupFn, starts };
+}
+
 // ---------------------------------------------------------------- message builders
 
 export function initMsg(sessionId: string): SDKMessage {
@@ -154,6 +192,15 @@ export function textMsg(text: string, id = 'msg_1', sessionId = 's1'): SDKMessag
     message: { id, role: 'assistant', content: [{ type: 'text', text }], stop_reason: null },
   } as unknown as SDKMessage;
 }
+
+/** One `stream_event` of the SDK, for a run with partial messages. */
+export function streamMsg(event: Record<string, unknown>, sessionId = 's1', parent: string | null = null): SDKMessage {
+  return { type: 'stream_event', event, parent_tool_use_id: parent, uuid: 'u', session_id: sessionId } as unknown as SDKMessage;
+}
+
+export const messageStart = (sessionId = 's1') => streamMsg({ type: 'message_start', message: {} }, sessionId);
+export const textDelta = (text: string, sessionId = 's1') =>
+  streamMsg({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }, sessionId);
 
 export function toolUseMsg(name: string, input: Record<string, unknown>, id = 'msg_t', sessionId = 's1'): SDKMessage {
   return {

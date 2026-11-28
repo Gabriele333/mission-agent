@@ -41,5 +41,6 @@ export function timingLine(what: string, from: number, t: CallTiming, extra: Rec
   ];
   for (const [k, v] of Object.entries(extra)) if (v !== undefined) parts.push(`${k} ${v}`);
   parts.push(`rate_limit_event ${t.rateLimitEvents}`, `api_retry ${t.apiRetries}`);
+  if (t.readyProcess !== undefined) parts.push(`ready process ${t.readyProcess ? 'used' : 'not used'}`);
   return `Timing of ${what}: ${parts.join(', ')}.`;
 }

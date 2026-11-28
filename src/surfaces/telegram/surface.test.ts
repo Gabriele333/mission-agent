@@ -9,6 +9,9 @@ import {
   createTelegramSurface,
   OFFSET_STATE_KEY,
   ONE_CHAT_NOTICE,
+  PREVIEW_FIRST_AFTER_CHARS,
+  PREVIEW_FIRST_AFTER_MS,
+  PREVIEW_INTERVAL_MS,
   PINNED_STATE_KEY,
   ONE_CHAT_NOTICE_STATE_KEY,
   REASON_WAIT_MS,
@@ -518,6 +521,181 @@ describe('the sign that the agent works (§F.1)', () => {
     s.surface.showWorking!();
     await vi.advanceTimersByTimeAsync(10_000);
     expect(s.tg.calls('sendChatAction')).toHaveLength(0);
+  });
+});
+
+describe('the preview of an answer that is being written (§F.1)', () => {
+  const at = (text: string, part = 1, missionId: string | null = M1) => ({ missionId, label: 'Ada · x', text, part });
+  const drafts = (s: { tg: FakeTelegram }) => s.tg.calls('sendMessageDraft').map((r) => r.params);
+
+  it('sends no preview for a short answer', async () => {
+    const s = await started();
+    const sign = s.surface.showWorking!();
+    sign.preview!(at('Hi'));
+    await vi.advanceTimersByTimeAsync(400);
+    sign.preview!(at('Hi there.'));
+    await vi.advanceTimersByTimeAsync(400);
+    sign.endPreview!();
+    sign.stop();
+    await s.surface.send({ missionId: M1, label: 'Ada · x', text: 'Hi there.' });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(drafts(s)).toEqual([]);
+    await s.surface.stop();
+  });
+
+  it('shows a longer answer after the text has grown for a second, with the label line, at most once a second, and never after the end', async () => {
+    const s = await started();
+    const sign = s.surface.showWorking!();
+    let text = '';
+    for (let i = 0; i < 30; i++) {
+      text += `word${i} `;
+      sign.preview!(at(text));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    const sent = drafts(s);
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    expect(sent.length).toBeLessThanOrEqual(3);
+    expect(sent[0]).toMatchObject({ chat_id: USER, text: expect.stringMatching(/^inbox-curator\nword0 word1 /) });
+    expect(typeof sent[0]!.draft_id).toBe('number');
+    expect(new Set(sent.map((d) => d.draft_id)).size).toBe(1);
+    const times = s.tg.requests.filter((r) => r.method === 'sendMessageDraft');
+    expect(times).toHaveLength(sent.length);
+    // A newer text waits, and the waiting one is dropped at the end.
+    text += 'last words';
+    sign.preview!(at(text));
+    sign.endPreview!();
+    await s.surface.send({ missionId: M1, label: 'Ada · x', text });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(drafts(s)).toHaveLength(sent.length);
+    const methods = s.tg.requests.map((r) => r.method).filter((m) => m === 'sendMessage' || m === 'sendMessageDraft');
+    expect(methods.at(-1)).toBe('sendMessage');
+    expect(PREVIEW_FIRST_AFTER_MS).toBe(1000);
+    expect(PREVIEW_INTERVAL_MS).toBe(1000);
+    await s.surface.stop();
+  });
+
+  it('sends the first preview at once for a long text, cuts it to the limit, and has no label line for the chat mission', async () => {
+    const s = await started();
+    const sign = s.surface.showWorking!();
+    sign.preview!(at('x'.repeat(PREVIEW_FIRST_AFTER_CHARS), 1, SYS_CHAT));
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(drafts(s).map((d) => d.text)).toEqual(['x'.repeat(PREVIEW_FIRST_AFTER_CHARS)]);
+    sign.preview!(at('y'.repeat(5000), 1, SYS_CHAT));
+    await vi.advanceTimersByTimeAsync(PREVIEW_INTERVAL_MS);
+    const last = String(drafts(s).at(-1)!.text);
+    expect(last.length).toBe(4096);
+    expect(last.endsWith('…')).toBe(true);
+    sign.endPreview!();
+    await s.surface.stop();
+  });
+
+  it('starts a new draft for a new assistant message, and follows the thread where the user wrote', async () => {
+    const s = await started();
+    s.store.setState(REPLY_THREAD_STATE_KEY, '41');
+    const sign = s.surface.showWorking!();
+    sign.preview!(at('a'.repeat(400)));
+    await vi.advanceTimersByTimeAsync(PREVIEW_INTERVAL_MS);
+    sign.preview!(at('', 2));
+    sign.preview!(at('b'.repeat(400), 2));
+    await vi.advanceTimersByTimeAsync(PREVIEW_INTERVAL_MS);
+    const sent = drafts(s);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.draft_id).not.toBe(sent[1]!.draft_id);
+    expect(sent.map((d) => d.message_thread_id)).toEqual([41, 41]);
+    expect(sent.map((d) => String(d.text).slice(0, 15))).toEqual(['inbox-curator\na', 'inbox-curator\nb']);
+    sign.endPreview!();
+    await s.surface.stop();
+  });
+
+  it('stops all previews after a refusal, reports it once, and sends the messages as before', async () => {
+    const s = await started();
+    s.tg.script('sendMessageDraft', () => ({ ok: false, error_code: 400, description: 'Bad Request: method is not available' }));
+    const sign = s.surface.showWorking!();
+    sign.preview!(at('a'.repeat(400)));
+    await vi.advanceTimersByTimeAsync(PREVIEW_INTERVAL_MS);
+    sign.preview!(at('a'.repeat(500)));
+    await vi.advanceTimersByTimeAsync(3 * PREVIEW_INTERVAL_MS);
+    const other = s.surface.showWorking!();
+    other.preview!(at('c'.repeat(400)));
+    await vi.advanceTimersByTimeAsync(3 * PREVIEW_INTERVAL_MS);
+    expect(drafts(s)).toHaveLength(1);
+    expect(s.errors.map((e) => e.message)).toEqual([
+      'Telegram refused the preview of an answer, so no more previews are sent until the surface starts again. ' +
+        'Telegram sendMessageDraft failed: Bad Request: method is not available (code 400)',
+    ]);
+    sign.endPreview!();
+    other.endPreview!();
+    await s.surface.send({ missionId: M1, label: 'Ada · x', text: 'The answer.' });
+    expect(s.tg.calls('sendMessage').at(-1)!.params.text).toBe('inbox-curator\nThe answer.');
+    await s.surface.stop();
+  });
+
+  it('loses one preview only after an answer 429 or a network error, and waits as Telegram asks', async () => {
+    const s = await started();
+    s.tg.script('sendMessageDraft', () => ({ ok: false, error_code: 429, description: 'Too Many Requests', parameters: { retry_after: 3 } }));
+    s.tg.script('sendMessageDraft', () => 'network');
+    const sign = s.surface.showWorking!();
+    let text = 'a'.repeat(400);
+    sign.preview!(at(text));
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+    expect(drafts(s)).toHaveLength(1);
+    text += ' more';
+    sign.preview!(at(text));
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(drafts(s)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(drafts(s)).toHaveLength(2);
+    text += ' and more';
+    sign.preview!(at(text));
+    await vi.advanceTimersByTimeAsync(PREVIEW_INTERVAL_MS);
+    expect(drafts(s)).toHaveLength(3);
+    expect(drafts(s).at(-1)!.text).toBe(`inbox-curator\n${text}`);
+    expect(s.errors).toEqual([]);
+    sign.endPreview!();
+    await s.surface.stop();
+  });
+
+  it('waits the interval after a slow call, also when a newer text came during it', async () => {
+    const tg = fakeTelegram();
+    const plain = tg.fetchFn;
+    // Each preview call takes 800 ms.
+    const s = setup({
+      tg,
+      over: {
+        fetchFn: async (url, init) => {
+          if (String(url).endsWith('/sendMessageDraft')) await new Promise((r) => setTimeout(r, 800));
+          return plain(url, init);
+        },
+      },
+    });
+    await s.surface.start(s.host);
+    await settle();
+    const sign = s.surface.showWorking!();
+    let text = 'a'.repeat(400);
+    sign.preview!(at(text));
+    for (let i = 0; i < 40; i++) {
+      await vi.advanceTimersByTimeAsync(100);
+      text += ' b';
+      sign.preview!(at(text));
+    }
+    const times = tg.requests.map((r, i) => ({ r, i })).filter((x) => x.r.method === 'sendMessageDraft');
+    expect(times.length).toBeGreaterThanOrEqual(2);
+    // In 4 s with calls of 800 ms and 1 s between them, at most 3 calls start.
+    expect(times.length).toBeLessThanOrEqual(3);
+    sign.endPreview!();
+    await s.surface.stop();
+  });
+
+  it('sends nothing after the stop of the surface', async () => {
+    const s = await started();
+    const sign = s.surface.showWorking!();
+    sign.preview!(at('short'));
+    await s.surface.stop();
+    sign.preview!(at('a'.repeat(400)));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(drafts(s)).toEqual([]);
   });
 });
 

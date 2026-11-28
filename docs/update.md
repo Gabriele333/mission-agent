@@ -66,6 +66,15 @@ Your messages go to the current mission, which a pinned line in Telegram shows. 
 
 Nothing moves on disk. The general agent keeps its id, its folder, its manifest file, its memory and its session. The harness creates the folder `missions/sys-chat/` at the first start. The chat mission's manifest is part of the program and has no file. You do not need to do anything.
 
+## From version 0.2.2
+
+Version 0.2.3 makes the chat faster in two ways.
+
+- On Telegram, a long answer shows while the mission writes it. The final message replaces the preview. A short answer comes in one piece, as before.
+- The harness keeps one process started for the chat mission, so its next answer skips the start of a process. This holds one more process in memory, about 250 MB. To turn it off, add `keep_chat_process_ready: false` to `agent.yaml`. See [Configure](configure.md#by-hand).
+
+Nothing in your root folder changes. You do not need to do anything.
+
 ## Repair
 
 ```

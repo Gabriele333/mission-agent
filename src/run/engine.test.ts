@@ -32,8 +32,12 @@ import { terminalClaudeCommand } from './sign-in.js';
 import {
   errorAssistantMsg,
   fakeQuery,
+  fakeStartup,
   initMsg,
+  messageStart,
   resultMsg,
+  streamMsg,
+  textDelta,
   textMsg,
   toolUseMsg,
   type Script,
@@ -164,6 +168,10 @@ interface Setup {
   config?: Partial<AgentConfig>;
   sdkConfigDir?: string | null;
   store?: Store;
+  /** Gives the engine a fake `startup()`, so it keeps a process ready for the chat mission. */
+  ready?: Parameters<typeof fakeStartup>[1];
+  /** What `mayKeepReady` answers. Default true. */
+  mayKeepReady?: () => boolean;
 }
 
 async function setup(s: Setup) {
@@ -200,8 +208,15 @@ async function setup(s: Setup) {
     hostEnv: { PATH: '/usr/bin', HOME: '/Users/sam', USER: 'sam' },
   };
   if ('sdkConfigDir' in s) deps.sdkConfigDir = s.sdkConfigDir;
+  const logs: string[] = [];
+  deps.log = (t) => void logs.push(t);
+  const startup = s.ready === undefined ? undefined : fakeStartup(fake.queryFn, s.ready);
+  if (startup !== undefined) {
+    deps.startupFn = startup.startupFn;
+    deps.mayKeepReady = s.mayKeepReady ?? (() => true);
+  }
   const engine = createRunEngine(deps);
-  return { engine, store, calls: fake.calls, approvals, gateCalls, gateManifests, registry };
+  return { engine, store, calls: fake.calls, approvals, gateCalls, gateManifests, registry, logs, starts: startup?.starts ?? [], loaded };
 }
 
 const chat = (text = 'Hello'): RunRequest => ({ missionId: ID, input: { kind: 'chat', text, surface: 'surface:terminal' }, notices: [] });
@@ -936,5 +951,214 @@ describe('the chat mission (§B.3, §C.3)', () => {
     expect(t.calls[0]?.options.resume).toBeUndefined();
     expect(store.getSession(SYS_CHAT)).toBe('c2');
     expect(JSON.parse(store.getState(CHAT_SESSION_STATE_KEY)!)).toMatchObject({ sessionId: 'c2', runs: 1 });
+  });
+});
+
+describe('the answer as it is written (§F.1)', () => {
+  it('passes only the text of the assistant message to onText, starts again after a tool call, and changes nothing else', async () => {
+    const script: Script = async function* () {
+      yield initMsg('s1');
+      yield messageStart();
+      yield textDelta('Let me ');
+      yield streamMsg({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'secret plan' } });
+      yield textDelta('check.');
+      yield streamMsg({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"q":' } });
+      yield toolUseMsg('mcp__x__look', { q: 1 }, 'msg_1');
+      yield messageStart();
+      yield textDelta('Done: ');
+      // A subagent's text is not the answer.
+      yield streamMsg({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'sub' } }, 's1', 'toolu_9');
+      yield textDelta('two mails.');
+      yield textMsg('Done: two mails.', 'msg_2');
+      yield resultMsg({ result: 'Done: two mails.', turns: 2 });
+    };
+    const t = await setup({ scripts: [script] });
+    const seen: [string, number][] = [];
+    const r = await t.engine.run({ ...chat(), onText: (text, part) => void seen.push([text, part]) });
+    expect(seen).toEqual([
+      ['', 1],
+      ['Let me ', 1],
+      ['Let me check.', 1],
+      ['', 2],
+      ['Done: ', 2],
+      ['Done: two mails.', 2],
+    ]);
+    expect(t.calls[0]?.options.includePartialMessages).toBe(true);
+    expect(r).toMatchObject({ status: 'success', finalText: 'Done: two mails.', steps: 2, toolsCalled: ['mcp__x__look'] });
+    const row = t.store.listRuns({ missionId: ID })[0];
+    expect(row).toMatchObject({ status: 'success', finalText: 'Done: two mails.', toolsCalled: ['mcp__x__look'] });
+  });
+
+  it('asks for partial messages only for a run started by a chat message, and survives an onText that throws', async () => {
+    const t = await setup({ scripts: [ok('Hi'), async function* () {
+      yield initMsg('s1');
+      yield messageStart();
+      yield textDelta('Hi');
+      yield textMsg('Hi');
+      yield resultMsg({ result: 'Hi' });
+    }] });
+    await t.engine.run({ missionId: ID, input: { kind: 'events', events: [{ triggerId: 'trigger:cron', key: 'k', summary: 's', time: 't', data: {} }] }, notices: [] });
+    expect(t.calls[0]?.options.includePartialMessages).toBeUndefined();
+    const r = await t.engine.run({ ...chat(), onText: () => { throw new Error('boom'); } });
+    expect(r).toMatchObject({ status: 'success', finalText: 'Hi' });
+  });
+});
+
+describe('the process kept ready for the chat mission (§3.3)', () => {
+  const chatManifest = () => manifest({ id: SYS_CHAT, name: SYS_CHAT, description: 'First contact', version: 1 });
+  const chatRun = (text = 'Hi'): RunRequest => ({ missionId: SYS_CHAT, input: { kind: 'chat', text, surface: 'surface:terminal', data: 'The data.' }, notices: [] });
+  const ticks = async (n = 30) => {
+    for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  const withTool: Script = async function* (ctx) {
+    yield initMsg('c1');
+    await ctx.useTool('Read', { file_path: '/x' });
+    yield textMsg('Hello', 'msg_1', 'c1');
+    yield resultMsg({ result: 'Hello', sessionId: 'c1' });
+  };
+
+  it('starts after a run of the chat mission, and the next run uses it with its own gate and the same session', async () => {
+    const t = await setup({ scripts: [ok('Hello', 'c1'), withTool], manifest: chatManifest(), ready: {} });
+    const r1 = await t.engine.run(chatRun());
+    expect(r1.timing?.readyProcess).toBe(false);
+    await ticks();
+    expect(t.starts).toHaveLength(1);
+    expect(t.starts[0]?.options).toMatchObject({ resume: 'c1', model: 'claude-haiku-5-5', effort: 'low', includePartialMessages: true });
+    const r2 = await t.engine.run(chatRun('again'));
+    expect(r2).toMatchObject({ status: 'success', finalText: 'Hello' });
+    expect(r2.timing?.readyProcess).toBe(true);
+    expect(t.starts[0]?.used).toBe(true);
+    // The second call ran in the process kept ready, with the prompt of the run.
+    expect(t.calls).toHaveLength(2);
+    expect(t.calls[1]?.options).toBe(t.starts[0]?.options);
+    expect(t.calls[1]?.prompt).toMatch(/Chat message from the user \(surface:terminal\):\nagain$/);
+    // The hook of the process called the gate of the run.
+    expect(t.gateCalls.map((c) => c.toolName)).toEqual(['Read']);
+    expect(t.store.listRuns({ missionId: SYS_CHAT }).map((row) => row.status)).toEqual(['success', 'success']);
+    // A new process is kept ready for the run after.
+    await ticks();
+    expect(t.starts).toHaveLength(2);
+    t.engine.closeReady?.('the test ends', true);
+    expect(t.starts[1]?.closed).toBe(true);
+    await t.engine.settled();
+  });
+
+  it('starts only after the process of the previous run has ended', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const slow: Script = async function* () {
+      yield initMsg('c1');
+      yield textMsg('Hi', 'msg_1', 'c1');
+      yield resultMsg({ result: 'Hi', sessionId: 'c1' });
+      await gate;
+    };
+    const t = await setup({ scripts: [slow], manifest: chatManifest(), ready: {} });
+    await t.engine.run(chatRun());
+    await ticks();
+    expect(t.starts).toHaveLength(0);
+    release();
+    await ticks();
+    expect(t.starts).toHaveLength(1);
+    t.engine.closeReady?.('the test ends', true);
+  });
+
+  it('is closed and not used when it no longer fits: another model, or a renewed session', async () => {
+    const t = await setup({ scripts: [ok('Hello', 'c1'), ok('Hello', 'c1'), ok('Hello', 'c2')], manifest: chatManifest(), ready: {} });
+    await t.engine.run(chatRun());
+    await ticks();
+    t.loaded.config.triageModel = 'claude-haiku-6';
+    const r2 = await t.engine.run(chatRun());
+    expect(r2.status).toBe('success');
+    expect(r2.timing?.readyProcess).toBe(false);
+    expect(t.starts[0]).toMatchObject({ used: false, closed: true });
+    expect(t.calls[1]?.options).not.toBe(t.starts[0]?.options);
+    expect(t.logs).toContain('The process kept ready for the chat mission was not used, because the model or the effort changed.');
+    await ticks();
+    expect(t.starts).toHaveLength(2);
+    // The chat session is renewed after 60 minutes without a run.
+    const old = new Date(Date.now() - CHAT_SESSION_IDLE_MS - 60_000).toISOString();
+    t.store.setState(CHAT_SESSION_STATE_KEY, JSON.stringify({ sessionId: 'c1', runs: 3, lastEndedAt: old }));
+    const r3 = await t.engine.run(chatRun());
+    expect(r3.status).toBe('success');
+    expect(t.calls[2]?.options.resume).toBeUndefined();
+    expect(t.starts[1]).toMatchObject({ used: false, closed: true });
+    expect(t.logs).toContain('The process kept ready for the chat mission was not used, because the session changed.');
+    t.engine.closeReady?.('the test ends', true);
+  });
+
+  it('starts without the session when the next run starts a new one', async () => {
+    const store = createMemoryStore();
+    store.setSession(SYS_CHAT, 'c1');
+    store.setState(CHAT_SESSION_STATE_KEY, JSON.stringify({ sessionId: 'c1', runs: 40, lastEndedAt: new Date().toISOString() }));
+    const t = await setup({ scripts: [ok('Hello', 'c2')], manifest: chatManifest(), ready: {}, store });
+    t.engine.prepareReady?.();
+    await ticks();
+    expect(t.starts[0]?.options.resume).toBeUndefined();
+    const r = await t.engine.run(chatRun());
+    expect(r.timing?.readyProcess).toBe(true);
+    expect(store.getSession(SYS_CHAT)).toBe('c2');
+    t.engine.closeReady?.('the test ends', true);
+  });
+
+  it('falls back to a new process when the start fails or the process cannot take the prompt, with no error for the user', async () => {
+    for (const behaviour of [{ fail: true }, { failQuery: true }]) {
+      const t = await setup({ scripts: [ok('Hello', 'c1')], manifest: chatManifest(), ready: behaviour });
+      t.engine.prepareReady?.();
+      await ticks();
+      const r = await t.engine.run(chatRun());
+      expect(r).toMatchObject({ status: 'success', finalText: 'Hello', retried: false });
+      expect(r.timing?.readyProcess).toBe(false);
+      expect(t.calls).toHaveLength(1);
+      expect(t.logs.join('\n')).toMatch(behaviour.fail ? /did not start: the process could not start/ : /could not take the run, so a new process starts: the process is gone/);
+      t.engine.closeReady?.('the test ends', true);
+    }
+  });
+
+  it('waits for a process that is still starting', async () => {
+    const t = await setup({ scripts: [ok('Hello', 'c1')], manifest: chatManifest(), ready: { delayMs: 30 } });
+    t.engine.prepareReady?.();
+    const r = await t.engine.run(chatRun());
+    expect(r.timing?.readyProcess).toBe(true);
+    t.engine.closeReady?.('the test ends', true);
+  });
+
+  it('is kept only when the harness and the configuration allow it, and never after the final close', async () => {
+    let allowed = false;
+    const t = await setup({ scripts: [ok('Hello', 'c1')], manifest: chatManifest(), ready: {}, mayKeepReady: () => allowed });
+    t.engine.prepareReady?.();
+    await t.engine.run(chatRun());
+    await ticks();
+    expect(t.starts).toHaveLength(0);
+    allowed = true;
+    t.loaded.config.keepChatProcessReady = false;
+    t.engine.prepareReady?.();
+    await ticks();
+    expect(t.starts).toHaveLength(0);
+    t.loaded.config.keepChatProcessReady = true;
+    t.engine.prepareReady?.();
+    await ticks();
+    expect(t.starts).toHaveLength(1);
+    // The pause closes it.
+    t.engine.closeReady?.('the agent is paused');
+    expect(t.starts[0]?.closed).toBe(true);
+    expect(t.logs).toContain('The process kept ready for the chat mission was closed: the agent is paused.');
+    t.engine.closeReady?.('the harness is stopping', true);
+    t.engine.prepareReady?.();
+    await t.engine.run(chatRun());
+    await ticks();
+    expect(t.starts).toHaveLength(1);
+    await t.engine.settled();
+  });
+
+  it('is never kept for another mission, and never with a fake query and no fake startup', async () => {
+    const t = await setup({ scripts: [ok('Hello', 's1')], ready: {} });
+    await t.engine.run(chat());
+    await ticks();
+    expect(t.starts).toHaveLength(0);
+    const plain = await setup({ scripts: [ok('Hello', 'c1')], manifest: chatManifest() });
+    plain.engine.prepareReady?.();
+    await plain.engine.run(chatRun());
+    await ticks();
+    expect(plain.logs.filter((l) => l.includes('kept ready'))).toEqual([]);
   });
 });

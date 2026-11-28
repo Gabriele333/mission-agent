@@ -37,6 +37,7 @@ const config: AgentConfig = {
   defaultEffort: 'high',
   triageModel: 'claude-haiku-5-5',
   triageEffort: 'low',
+  keepChatProcessReady: true,
 };
 
 function tool(id: string | undefined, ops: [string, string, 'read' | 'change'][], reservedFor?: string[]): ToolDefinition {

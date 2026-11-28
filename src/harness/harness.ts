@@ -17,6 +17,7 @@ import {
   type SignInDeps,
   type ModelLoginDeps,
   type QueryFn,
+  type StartupFn,
 } from '../run/index.js';
 import { clearStaleApprovals, createApprovalQueue, createGate } from '../safety/index.js';
 import {
@@ -103,6 +104,11 @@ export interface HarnessOptions {
   sdkConfigDir?: string | null;
   /** Replaces the SDK's `query`, for tests. */
   queryFn?: QueryFn;
+  /**
+   * Replaces the SDK's `startup`, which starts the process kept ready for the chat mission (§3.3).
+   * With `queryFn` and without this, no process is kept ready.
+   */
+  startupFn?: StartupFn;
   /** Default: the Keychain store. */
   secretStore?: SecretStore;
   now?: () => Date;
@@ -458,6 +464,9 @@ export function createHarness(options: HarnessOptions): Harness {
     redactor,
     sdkConfigDir: options.sdkConfigDir,
     ...(options.queryFn !== undefined ? { queryFn: options.queryFn } : {}),
+    ...(options.startupFn !== undefined ? { startupFn: options.startupFn } : {}),
+    // No process is kept ready while the agent is paused, which covers a model login that is not ready (§3.3).
+    mayKeepReady: () => running && !dispatcher.isPaused(),
     now,
     ...(options.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
     log,
@@ -547,6 +556,7 @@ export function createHarness(options: HarnessOptions): Harness {
     label,
     paths,
     redact: (t) => redactor.redact(t),
+    redactUnfinished: (t) => redactor.redactUnfinished(t),
     recheckBlocker: async () => {
       await loadSecrets();
       return computeBlocker();
@@ -821,6 +831,7 @@ export function createHarness(options: HarnessOptions): Harness {
     configSeen = seen;
     const hadConfig = loaded !== undefined;
     const before = loaded?.config;
+    const beforeAll = JSON.stringify(loaded ?? null);
     if (!readConfig()) {
       if (configError !== reportedConfigError) {
         reportedConfigError = configError;
@@ -841,6 +852,9 @@ export function createHarness(options: HarnessOptions): Harness {
     if (!hadConfig || dispatcher.pauseRecord().blocker !== undefined) await reevaluateBlocker();
     if (!hadConfig) await checkAllCredentials();
     await scheduler?.refresh();
+    // The process kept ready for the chat mission was started with the old values (§3.3).
+    if (JSON.stringify(loaded ?? null) !== beforeAll) engine.closeReady?.('the configuration changed');
+    engine.prepareReady?.();
   }
 
   // ------------------------------------------------------------ start and stop
@@ -1117,6 +1131,7 @@ export function createHarness(options: HarnessOptions): Harness {
 
     // No new run starts. The runs in progress are stopped, and their logbook rows are written.
     dispatcher.close();
+    engine.closeReady?.('the harness is stopping', true);
     const deadline = Date.now() + (options.stopWaitMs ?? 20_000);
     while (dispatcher.busy().length > 0 && Date.now() < deadline) {
       for (const id of engine.running()) await engine.stop(id);

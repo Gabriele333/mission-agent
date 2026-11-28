@@ -31,7 +31,8 @@ export {
   type ModelLoginDeps,
 } from './login.js';
 export { RunClock } from './clock.js';
-export { sdkQuery, type QueryFn, type RunQuery } from './sdk.js';
+export { sdkQuery, sdkStartup, type QueryFn, type ReadyQuery, type RunQuery, type StartupFn } from './sdk.js';
+export { PartialText } from './partial.js';
 export {
   claudeOnPath,
   createSignIn,
@@ -48,5 +49,5 @@ export {
   type SignInSpawnOptions,
   type SignInState,
 } from './sign-in.js';
-export { CHAT_SESSION_IDLE_MS, CHAT_SESSION_MAX_RUNS, CHAT_SESSION_STATE_KEY, countChatRun, startFreshChatSession } from './chat-session.js';
+export { CHAT_SESSION_IDLE_MS, CHAT_SESSION_MAX_RUNS, CHAT_SESSION_STATE_KEY, chatSessionPlan, countChatRun, startFreshChatSession } from './chat-session.js';
 export { TimingRecorder, timingLine } from './timing.js';

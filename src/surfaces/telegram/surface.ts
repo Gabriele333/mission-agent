@@ -10,6 +10,7 @@ import type {
   IncomingMessage,
   MissionId,
   OutgoingMessage,
+  PreviewText,
   ProposalView,
   Surface,
   SurfaceHost,
@@ -66,6 +67,18 @@ export const TYPING_REPEAT_MS = 4000;
 export const WORKING_SIGN_MAX_MS = 5 * 60_000;
 /** How many sent messages the surface remembers, to route a reply to the mission that sent it. */
 export const SENT_MESSAGES_KEPT = 300;
+
+/**
+ * The preview of an answer that the model is writing (§F.1) is sent with `sendMessageDraft`. The
+ * first one goes out only when the text has grown for this long, so a short answer has none.
+ */
+export const PREVIEW_FIRST_AFTER_MS = 1000;
+/** ...or as soon as the text is this long. */
+export const PREVIEW_FIRST_AFTER_CHARS = 300;
+/** Telegram asks for at most one message per second in one chat, so one preview per second at most. */
+export const PREVIEW_INTERVAL_MS = 1000;
+/** The time limit of one `sendMessageDraft` call. A later message waits for a call in progress. */
+export const PREVIEW_CALL_TIMEOUT_MS = 3000;
 
 /** How long the surface waits for a reason after the reject button (§G). */
 export const REASON_WAIT_MS = 5 * 60_000;
@@ -142,6 +155,29 @@ interface ShownApproval {
 /** a, r, n: approve, reject, no reason. s, k: switch, stay (a proposal). */
 type ButtonKind = 'a' | 'r' | 'n' | 's' | 'k';
 
+/** The state of the preview of the answer to one message. */
+interface PreviewState {
+  /** The assistant message that the preview shows. */
+  part: number;
+  /** One draft per assistant message. Telegram animates the changes of one draft. */
+  draftId: number;
+  /** The newest text to show, with the label line. */
+  latest: string;
+  /** The text of the last preview that Telegram took. */
+  sent: string;
+  /** When the first text of this assistant message arrived, in milliseconds since 1970. */
+  firstAt?: number;
+  /** The length of the newest text, without the label line. */
+  bodyLength?: number;
+  /** When the last call ended. */
+  sentAt?: number;
+  timer?: unknown;
+  timerAt?: number;
+  /** True while a call waits in the chain. */
+  queued: boolean;
+  ended: boolean;
+}
+
 interface ShownProposal {
   id: string;
   messageId: number;
@@ -179,6 +215,12 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
   const proposals = new Map<string, ShownProposal>();
   /** The last failure of the pinned line that was reported, so each one is reported once. */
   let pinProblem: string | undefined;
+  /** Set when Telegram refused `sendMessageDraft`: no preview is sent while this surface runs. */
+  let previewsRefused = false;
+  /** After an answer 429 to a preview, the next preview waits until this time. */
+  let previewsWaitUntil = 0;
+  /** The previews of the messages in progress, so a stop of the surface ends their timers. */
+  const previews = new Set<PreviewState>();
 
   const report = (err: unknown) => {
     if (err instanceof StoppedError) return;
@@ -503,7 +545,131 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
     signs.add(sign);
     sendTyping();
     scheduleTyping();
-    return { stop };
+    const preview = createPreview();
+    return { stop, preview: preview.update, endPreview: preview.end };
+  }
+
+  // ------------------------------------------------------------ the preview of an answer (§F.1)
+
+  /**
+   * The preview of the answer to one message. It holds only the newest text. A preview that waits
+   * is replaced by a newer text, and dropped when the preview ends, so it never holds up or
+   * follows the final message. The call goes through the same chain as every message, so a
+   * message sent later waits for a call in progress and is never overtaken by it.
+   */
+  function createPreview(): { update: (p: PreviewText) => void; end: () => void } {
+    const st: PreviewState = { part: 0, draftId: 0, latest: '', sent: '', queued: false, ended: false };
+
+    const end = () => {
+      st.ended = true;
+      if (st.timer !== undefined) timers.clearTimer(st.timer);
+      st.timer = undefined;
+      previews.delete(st);
+    };
+
+    const due = (): number => {
+      if (st.sentAt === undefined) {
+        const bodyLength = st.bodyLength ?? 0;
+        if (bodyLength >= PREVIEW_FIRST_AFTER_CHARS) return Math.max(now(), previewsWaitUntil);
+        return Math.max((st.firstAt ?? now()) + PREVIEW_FIRST_AFTER_MS, previewsWaitUntil);
+      }
+      return Math.max(st.sentAt + PREVIEW_INTERVAL_MS, previewsWaitUntil);
+    };
+
+    const schedule = () => {
+      if (st.ended || st.queued || previewsRefused || st.latest === st.sent) return;
+      const at = due();
+      if (st.timer !== undefined) {
+        if ((st.timerAt ?? 0) <= at) return;
+        timers.clearTimer(st.timer);
+      }
+      st.timerAt = at;
+      st.timer = timers.setTimer(fire, Math.max(0, at - now()));
+    };
+
+    const fire = () => {
+      st.timer = undefined;
+      st.timerAt = undefined;
+      if (st.ended || previewsRefused) return;
+      st.queued = true;
+      enqueue(async () => {
+        // The preview stays marked as queued until its call ends, so a text that comes during the
+        // call waits for the interval after it, and two calls never go out one right after the other.
+        try {
+          // The newest text when the call can go: an older one that waited is never sent.
+          if (st.ended || previewsRefused || st.latest === st.sent) return;
+          const text = st.latest;
+          try {
+            await sendDraft(st.draftId, text);
+            st.sent = text;
+          } catch (err) {
+            previewFailed(err);
+          } finally {
+            st.sentAt = now();
+          }
+        } finally {
+          st.queued = false;
+        }
+        schedule();
+      }).catch(() => {
+        st.queued = false;
+      });
+    };
+
+    const update = (p: PreviewText) => {
+      try {
+        if (st.ended || previewsRefused || controller === undefined || controller.signal.aborted) return;
+        // Kept in the set only from its first text until its end, so a stop of the surface ends its timer.
+        previews.add(st);
+        if (p.part !== st.part) {
+          // A new assistant message, for example after a tool call: the preview starts again.
+          st.part = p.part;
+          st.draftId = randomBytes(4).readUInt32BE(0) % 2_147_483_647 + 1;
+          st.latest = '';
+          st.sent = '';
+          delete st.firstAt;
+          delete st.sentAt;
+          delete st.bodyLength;
+        }
+        // Telegram shows "Thinking…" for an empty text, so an empty text is never sent.
+        if (p.text.trim() === '') return;
+        st.firstAt ??= now();
+        st.bodyLength = p.text.length;
+        const name = labelLine({ missionId: p.missionId, label: p.label, text: p.text });
+        // The same first line as the final message. A longer text is cut to the limit of the call.
+        st.latest = truncate(name === undefined ? p.text : `${name}\n${p.text}`, MESSAGE_LIMIT);
+        schedule();
+      } catch (err) {
+        report(err);
+      }
+    };
+
+    return { update, end };
+  }
+
+  /** Sends one preview, in the thread where the user last wrote. It is never retried. */
+  async function sendDraft(draftId: number, text: string): Promise<void> {
+    const params: Record<string, unknown> = { chat_id: requireUser(), draft_id: draftId, text };
+    const threadId = replyThread();
+    if (threadId !== undefined) params.message_thread_id = threadId;
+    await api.call('sendMessageDraft', params, { signal: signal(), attempts: 1, timeoutMs: PREVIEW_CALL_TIMEOUT_MS });
+  }
+
+  /**
+   * A refusal stops the previews while this surface runs, with one report. An answer 429 makes
+   * the next preview wait. A network error loses this preview only. Nothing else changes.
+   */
+  function previewFailed(err: unknown): void {
+    if (err instanceof StoppedError) return;
+    if (err instanceof TelegramError && err.code === 429) {
+      previewsWaitUntil = now() + (err.retryAfter ?? 1) * 1000;
+      return;
+    }
+    if (err instanceof TelegramError && err.code !== undefined && err.code >= 400 && err.code < 500) {
+      if (previewsRefused) return;
+      previewsRefused = true;
+      report(new Error(`Telegram refused the preview of an answer, so no more previews are sent until the surface starts again. ${err.message}`));
+    }
   }
 
   // ------------------------------------------------------------ approvals
@@ -906,6 +1072,11 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
       for (const sign of [...signs]) timers.clearTimer(sign.cap);
       signs.clear();
       stopTyping();
+      for (const st of [...previews]) {
+        st.ended = true;
+        if (st.timer !== undefined) timers.clearTimer(st.timer);
+      }
+      previews.clear();
       const running = loop;
       loop = undefined;
       await running;

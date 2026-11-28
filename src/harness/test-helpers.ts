@@ -9,7 +9,9 @@ import {
   type ManifestDraft,
   type MissionId,
   type OutgoingMessage,
+  type PreviewText,
   type ProposalView,
+  type Redactor,
   type RunRequest,
   type RunResult,
   type Store,
@@ -44,6 +46,10 @@ export interface FakeEngine {
   settled(): Promise<void>;
   /** Called at the start of each run, before it answers. A test can call the hand-over tool here. */
   onRun?: (req: RunRequest) => void | Promise<void>;
+  /** The calls of `prepareReady` and `closeReady`, in order. */
+  readyCalls: string[];
+  prepareReady(): void;
+  closeReady(reason: string, final?: boolean): void;
 }
 
 export function result(fields: Partial<RunResult> = {}): RunResult {
@@ -69,6 +75,13 @@ export function fakeEngine(): FakeEngine {
     held: [],
     hold: false,
     stops: [],
+    readyCalls: [],
+    prepareReady() {
+      engine.readyCalls.push('prepare');
+    },
+    closeReady(reason) {
+      engine.readyCalls.push(`close: ${reason}`);
+    },
     respond: (req) => ({ finalText: req.input.kind === 'chat' ? `answer to: ${req.input.text}` : 'event run done' }),
     async run(req) {
       engine.requests.push(req);
@@ -119,6 +132,10 @@ export interface FakeSurface extends Surface {
   closedProposals: { id: string; outcome: string }[];
   /** The display names that `currentMissionChanged` received, in order. */
   current: string[];
+  /** Every preview, with the index of its sign in `signs`. */
+  previews: { sign: number; preview: PreviewText }[];
+  /** Each end of a preview: the index of its sign and how many messages were sent before it. */
+  previewEnds: { sign: number; sentBefore: number }[];
   host?: SurfaceHost;
   texts(): string[];
 }
@@ -136,6 +153,8 @@ export function fakeSurface(id: string, full: boolean): FakeSurface {
     proposals: [],
     closedProposals: [],
     current: [],
+    previews: [],
+    previewEnds: [],
     texts: () => s.sent.map((m) => m.text),
     async start(host) {
       s.host = host;
@@ -166,10 +185,19 @@ export function fakeSurface(id: string, full: boolean): FakeSurface {
     };
     s.showWorking = () => {
       const sign = { open: true, startedAfter: s.sent.length };
-      s.signs.push(sign);
+      const index = s.signs.push(sign) - 1;
+      let ended = false;
       return {
         stop() {
           sign.open = false;
+        },
+        preview(preview) {
+          if (!ended) s.previews.push({ sign: index, preview: { ...preview } });
+        },
+        endPreview() {
+          if (ended) return;
+          ended = true;
+          s.previewEnds.push({ sign: index, sentBefore: s.sent.length });
         },
       };
     };
@@ -208,7 +236,9 @@ export interface DispatcherRig {
   cleanUp(): void;
 }
 
-export function dispatcherRig(options: { defaultSurface?: 'terminal' | 'telegram'; store?: Store } = {}): DispatcherRig {
+export function dispatcherRig(
+  options: { defaultSurface?: 'terminal' | 'telegram'; store?: Store; redactor?: Redactor } = {},
+): DispatcherRig {
   const h = makeHarness();
   const store = options.store ?? createMemoryStore();
   const engine = fakeEngine();
@@ -296,6 +326,12 @@ export function dispatcherRig(options: { defaultSurface?: 'terminal' | 'telegram
       surfaces,
       label: host.label,
       paths: h.paths,
+      ...(options.redactor !== undefined
+        ? {
+            redact: (t: string) => options.redactor!.redact(t),
+            ...(options.redactor.redactUnfinished !== undefined ? { redactUnfinished: (t: string) => options.redactor!.redactUnfinished!(t) } : {}),
+          }
+        : {}),
       now: () => rig.clock.now,
       setTimer: (fn, ms) => {
         rig.timers.push({ fn, ms });

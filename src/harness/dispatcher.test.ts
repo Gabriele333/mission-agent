@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMemoryStore } from '../db/index.js';
 import { NOT_LOGGED_IN } from '../run/index.js';
+import { createRedactor } from '../secrets/index.js';
 import { SYS_CHAT, SYS_GENERAL, SYS_MISSION_ADMIN, type HandOverResult, type RunRequest, type ScopeCheckResult } from '../types.js';
 import { callingText, PROPOSAL_OPEN_MS, proposalText, RECENT_LINE_MAX_CHARS, RECENT_LINES_MAX, STAY_QUIET_MS } from './dispatcher.js';
 import { STATE_KEYS } from './state.js';
@@ -998,5 +999,91 @@ describe('the sign that the agent works (§F.1)', () => {
     rig.engine.held[0]?.finish();
     await rig.dispatcher.idle();
     expect(rig.telegram.signs.map((s) => s.open)).toEqual([false, false]);
+  });
+});
+
+describe('the preview of an answer that is being written (§F.1)', () => {
+  const SECRET = 'sk-ant-SECRETVALUE-1234';
+  const redactor = createRedactor(() => new Map([[SECRET, 'credential:model.api_key']]));
+
+  /** True when the text shows any three characters of the secret in a row. */
+  const showsPartOfSecret = (text: string) => {
+    for (let i = 0; i + 3 <= SECRET.length; i++) if (text.includes(SECRET.slice(i, i + 3))) return true;
+    return false;
+  };
+
+  it('passes the redacted text so far, never a part of a secret split across deltas, and ends before the final message', async () => {
+    rig.dispatcher.close();
+    rig.cleanUp();
+    rig = dispatcherRig({ redactor });
+    let text = '';
+    rig.engine.onRun = (req) => {
+      for (const delta of ['Your key is sk-an', 't-SECRETV', 'ALUE-1234 and that is all.']) {
+        text += delta;
+        req.onText?.(text, 1);
+      }
+    };
+    rig.engine.respond = () => ({ finalText: redactor.redact(text) });
+    await chat('what is my key?', { surface: TELEGRAM });
+    await rig.dispatcher.idle();
+    const shown = rig.telegram.previews.map((p) => p.preview.text);
+    expect(shown).toEqual(['Your key is ', 'Your key is ', 'Your key is [credential:model.api_key] and that is all.']);
+    for (const t of shown) expect(showsPartOfSecret(t)).toBe(false);
+    expect(rig.telegram.previews[0]?.preview).toMatchObject({ missionId: SYS_CHAT, label: 'Ada · sys-chat', part: 1 });
+    // The preview ends before the final message is sent.
+    expect(rig.telegram.previewEnds).toEqual([{ sign: 0, sentBefore: 0 }]);
+    expect(rig.telegram.texts()).toEqual(['Your key is [credential:model.api_key] and that is all.']);
+  });
+
+  it('without a redactor for unfinished text, holds back the text after the last white space', async () => {
+    rig.engine.onRun = (req) => {
+      req.onText?.('Hello wor', 1);
+      req.onText?.('Hello world, how', 1);
+    };
+    await chat('hi', { surface: TELEGRAM });
+    await rig.dispatcher.idle();
+    expect(rig.telegram.previews.map((p) => p.preview.text)).toEqual(['Hello ', 'Hello world, ']);
+  });
+
+  it('stops for the chat mission once it hands the message over, and the other mission has its own', async () => {
+    rig.create({ name: 'inbox-curator' });
+    rig.engine.onRun = async (req) => {
+      if (req.missionId === SYS_CHAT) {
+        req.onText?.('I will pass this on. ', 1);
+        await rig.dispatcher.handOver(SYS_CHAT, 'inbox-curator');
+        req.onText?.('I will pass this on. Done. ', 1);
+      } else {
+        req.onText?.('Two new mails. ', 1);
+      }
+    };
+    await chat('any mail?', { surface: TELEGRAM });
+    await rig.dispatcher.idle();
+    expect(rig.telegram.previews.map((p) => [p.sign, p.preview.text])).toEqual([
+      [0, 'I will pass this on. '],
+      [1, 'Two new mails. '],
+    ]);
+    // The preview of the chat mission ended at the hand-over, before "Calling inbox-curator." was sent.
+    expect(rig.telegram.previewEnds[0]).toEqual({ sign: 0, sentBefore: 0 });
+  });
+
+  it('is not asked for a trigger run, nor for the terminal, which has no sign', async () => {
+    const news = rig.create({ name: 'news', triggers: [{ use: 'trigger:cron', at: '0 7 * * *' }] });
+    rig.dispatcher.onEvent(news, rig.event('trigger:cron', 'k1'));
+    await chat('hello');
+    await rig.dispatcher.idle();
+    expect(rig.engine.requests.map((r) => r.onText)).toEqual([undefined, undefined]);
+  });
+});
+
+describe('the process kept ready for the chat mission (§3.3)', () => {
+  it('is closed while the agent is paused, and prepared again when the pause ends', async () => {
+    await chat('/pause');
+    expect(rig.engine.readyCalls).toEqual(['close: the agent is paused']);
+    await chat('/resume');
+    expect(rig.engine.readyCalls).toEqual(['close: the agent is paused', 'prepare']);
+    rig.dispatcher.setBlocker({ kind: 'login', reason: 'Not logged in.', since: '' });
+    expect(rig.engine.readyCalls.at(-1)).toBe('close: the agent is paused');
+    rig.dispatcher.setBlocker(undefined);
+    expect(rig.engine.readyCalls.at(-1)).toBe('prepare');
   });
 });

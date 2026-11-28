@@ -61,5 +61,6 @@ export function defaultConfig(agentName: string): AgentConfig {
     defaultEffort: 'high',
     triageModel: 'claude-haiku-5-5',
     triageEffort: 'low',
+    keepChatProcessReady: true,
   };
 }

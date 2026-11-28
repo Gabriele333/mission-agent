@@ -87,3 +87,37 @@ describe('createRedactor', () => {
     expect(ms).toBeLessThan(500);
   });
 });
+
+describe('redactUnfinished', () => {
+  const r = redactorOf({ 'sk-ant-12345678': 'credential:model.api_key' });
+
+  it('leaves out the end of the text when it could be the first part of a value', () => {
+    expect(r.redactUnfinished('the key is sk-an')).toBe('the key is ');
+    expect(r.redactUnfinished('the key is s')).toBe('the key is ');
+    expect(r.redactUnfinished('the key is sk-ant-1234567')).toBe('the key is ');
+    expect(r.redactUnfinished('the key is sk-ant-12345678')).toBe('the key is [credential:model.api_key]');
+    expect(r.redactUnfinished('the key is sk-ant-12345678 and')).toBe('the key is [credential:model.api_key] and');
+    expect(r.redactUnfinished('nothing to hide')).toBe('nothing to hide');
+  });
+
+  it('never shows a part of a value that grows across deltas', () => {
+    const value = 'sk-ant-12345678';
+    let text = 'here: ';
+    for (const ch of `${value} done`) {
+      text += ch;
+      const shown = r.redactUnfinished(text);
+      // No two characters of the value in a row: "sk", "-a", "12" and so on.
+      const visible = shown.replace('[credential:model.api_key]', '');
+      for (let i = 0; i + 2 <= value.length; i++) expect(visible).not.toContain(value.slice(i, i + 2));
+    }
+    expect(r.redactUnfinished(text)).toBe('here: [credential:model.api_key] done');
+  });
+
+  it('leaves out a whole value that the cut would split, and finds the escaped forms', () => {
+    const two = redactorOf({ AAAABBBB: 'credential:a.one', BBBBXXXX: 'credential:a.two' });
+    // "BBBB" at the end could start the second value, and it is also the end of the first one.
+    expect(two.redactUnfinished('x AAAABBBBBB')).toBe('x ');
+    const quoted = redactorOf({ 'pa"ss-word-1': 'credential:mail.password' });
+    expect(quoted.redactUnfinished('{"p":"pa\\"ss-wo')).toBe('{"p":"');
+  });
+});

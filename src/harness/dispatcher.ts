@@ -84,6 +84,12 @@ export interface DispatcherDeps {
   paths: Pick<Paths, 'missionDir' | 'dataDir'>;
   /** Replaces secret values in a text from a run before it reaches the user (§A.5). */
   redact?: (text: string) => string;
+  /**
+   * The same for an answer that is still being written: it also leaves out the end of the text
+   * when that end could be the first part of a secret value (§F.1). Without it, the text after
+   * the last white space is left out, then the rest is redacted.
+   */
+  redactUnfinished?: (text: string) => string;
   /** Checks again what blocks the agent, on /resume. Undefined when nothing blocks any more. */
   recheckBlocker?: () => Promise<PauseEntry<BlockerKind> | undefined>;
   now?: () => Date;
@@ -209,6 +215,12 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? (() => {});
   const redact = deps.redact ?? ((t: string) => t);
+  const redactUnfinished =
+    deps.redactUnfinished ??
+    ((t: string) => {
+      const m = /\s(?=\S*$)/.exec(t);
+      return redact(m === null ? '' : t.slice(0, m.index + 1));
+    });
   const setTimer = deps.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms).unref());
   const clearTimer = deps.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
 
@@ -366,15 +378,27 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     return `The agent is paused, so this message was not passed on. ${pauseReason(record())} ${resumeHint(record())}`;
   }
 
+  /** No process is kept ready for the chat mission while the agent is paused (§3.3). */
+  function pauseChanged(): void {
+    try {
+      if (isPaused()) engine.closeReady?.('the agent is paused');
+      else engine.prepareReady?.();
+    } catch (err) {
+      log(`The process kept ready for the chat mission could not follow the pause: ${errorText(err)}`);
+    }
+  }
+
   async function holdPause(kind: HoldKind, reason: string, stopRuns: boolean): Promise<void> {
     hold = { kind, reason, since: now().toISOString() };
     persist();
+    pauseChanged();
     if (stopRuns) for (const id of engine.running()) await engine.stop(id);
   }
 
   function setBlocker(next: PauseEntry<BlockerKind> | undefined): void {
     blocker = next;
     persist();
+    pauseChanged();
     if (!isPaused()) kick();
   }
 
@@ -390,6 +414,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     }
     hold = undefined;
     persist();
+    pauseChanged();
     kick();
     return { ok: true };
   }
@@ -520,7 +545,8 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     markRunStarted(store, { missionId, manifestVersion: manifest.version, startedAt, input: redact(inputSummary(input)) });
     let result: RunResult;
     try {
-      result = await engine.run({ missionId, input, notices });
+      const onText = item.kind === 'chat' ? previewOf(missionId, item) : undefined;
+      result = await engine.run({ missionId, input, notices, ...(onText !== undefined ? { onText } : {}) });
     } catch (err) {
       result = {
         status: 'failed',
@@ -536,6 +562,8 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
         retried: false,
       };
     } finally {
+      // No preview comes after the run: the final message is next, and nothing waits for it (§F.1).
+      if (item.kind === 'chat') item.sign?.endPreview?.();
       sources.delete(missionId);
       markRunEnded(store, missionId);
       if (item.kind === 'chat' && activeChat.get(missionId) === item) activeChat.delete(missionId);
@@ -545,6 +573,34 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     } finally {
       if (item.kind === 'chat') item.sign?.stop();
     }
+  }
+
+  /**
+   * Passes the answer that the model is writing to the surface of the message (§F.1). The whole
+   * text so far is redacted each time, so a value split over two parts is still found. It stops
+   * once another mission has the message.
+   */
+  function previewOf(missionId: MissionId, item: ChatItem): ((text: string, part: number) => void) | undefined {
+    const sign = item.sign;
+    if (sign?.preview === undefined) return undefined;
+    return (text, part) => {
+      if (item.handedOver !== undefined || item.replaced === true) {
+        sign.endPreview?.();
+        return;
+      }
+      let shown: string;
+      try {
+        shown = redactUnfinished(text);
+      } catch {
+        // A text that cannot be redacted is not shown.
+        return;
+      }
+      try {
+        sign.preview?.({ missionId, label: deps.label(missionId), text: shown, part });
+      } catch (err) {
+        log(`The preview of an answer could not be shown: ${errorText(err)}`);
+      }
+    };
   }
 
   /** What the user hears after a run (§F.1, §H). */
@@ -765,6 +821,8 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     if (isPaused()) return { ok: false, reason: 'The agent is paused, so no mission takes the message now.' };
     const name = displayName(m);
     item.handedOver = name;
+    // The final text of this run is not sent, so nothing of it is shown (§F.1).
+    item.sign?.endPreview?.();
     // The fixed line is the harness's own text, not the model's. It is sent at once (§B.3).
     const before = reply(item.surface, null, callingText(name));
     const queued = await deliver({ surface: item.surface, text: item.userText, files: item.files }, m, item.userText, {
@@ -888,6 +946,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       item.sign?.stop();
     } else if (activeChat.get(p.from) === item) {
       item.replaced = true;
+      item.sign?.endPreview?.();
       await engine.stop(p.from);
     }
     await closeProposal(p, `Switched to ${displayName(target)}. Your message was sent to it.`);
@@ -1073,7 +1132,10 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     close() {
       closed = true;
       for (const queue of chatQueues.values()) for (const item of queue) item.sign?.stop();
-      for (const item of activeChat.values()) item.sign?.stop();
+      for (const item of activeChat.values()) {
+        item.sign?.stop();
+        item.sign?.endPreview?.();
+      }
       if (proposal !== undefined) clearTimer(proposal.timer);
       proposal = undefined;
       if (midnightTimer !== undefined) clearTimer(midnightTimer);

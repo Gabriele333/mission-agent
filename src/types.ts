@@ -48,6 +48,11 @@ export interface AgentConfig {
   defaultEffort: Effort;
   triageModel: string;
   triageEffort: Effort;
+  /**
+   * Keeps one SDK process started for the next run of the chat mission, so that run skips the
+   * start of a process (§3.3). It holds one more process in memory.
+   */
+  keepChatProcessReady: boolean;
 }
 
 /** The agent configuration plus the two text files that belong to it (§A.1, §A.2). */
@@ -325,6 +330,13 @@ export interface RunRequest {
   input: RunInput;
   /** Notices from the harness, added to the run's input (§C.4). */
   notices: string[];
+  /**
+   * Receives the text of the assistant message that the model is writing, as it grows, for a run
+   * started by a chat message (§F.1). `part` grows by one when a new assistant message starts,
+   * for example after a tool call. Only text counts, never thinking or the input of a tool. The
+   * text is not redacted yet. Must not throw.
+   */
+  onText?: (text: string, part: number) => void;
 }
 
 export type RunStatus = 'success' | 'failed' | 'stopped' | 'limit' | 'declined';
@@ -367,6 +379,8 @@ export interface CallTiming {
   rateLimitEvents: number;
   /** How many `api_retry` messages the SDK sent in the call. */
   apiRetries: number;
+  /** For the chat mission: true when the call used the process that was kept ready (§3.3). */
+  readyProcess?: boolean;
 }
 
 /**
@@ -381,6 +395,14 @@ export interface RunEngine {
   running(): MissionId[];
   /** Resolves when no SDK process of a run is left. */
   settled(): Promise<void>;
+  /**
+   * Starts the process that is kept ready for the next run of the chat mission, when the
+   * configuration and the state of the harness allow it, and closes it when they do not (§3.3).
+   * Optional for tests.
+   */
+  prepareReady?(): void;
+  /** Closes the process kept ready for the chat mission. With `final`, no new one starts after it. */
+  closeReady?(reason: string, final?: boolean): void;
 }
 
 // ---------------------------------------------------------------- store (§E.2.2)
@@ -475,6 +497,11 @@ export interface SecretStore {
 /** Replaces any stored secret value found in a text with the credential's id (§A.5). */
 export interface Redactor {
   redact(text: string): string;
+  /**
+   * Redacts a text that is still being written. It also leaves out the end of the text when that
+   * end could be the first part of a secret value, so no part of a value is shown (§F.1).
+   */
+  redactUnfinished?(text: string): string;
 }
 
 // ---------------------------------------------------------------- surfaces (§F.1)
@@ -542,9 +569,28 @@ export interface SurfaceHost {
   store: Store;
 }
 
+/** The answer that the model is writing, shown before the final message (§F.1). */
+export interface PreviewText {
+  missionId: MissionId | null;
+  /** `<agent name> · <mission name>`. */
+  label: string;
+  /** The text so far, already redacted. */
+  text: string;
+  /** Grows by one when a new assistant message starts. */
+  part: number;
+}
+
 /** Shows the user that the agent works on a message, until `stop` (§F.1). */
 export interface WorkingSign {
+  /** Ends the sign that the agent works. A preview goes on until `endPreview`. */
   stop(): void;
+  /**
+   * Optional: shows the answer that the model is writing. The surface decides when to show it and
+   * may leave out any update. Never throws.
+   */
+  preview?(text: PreviewText): void;
+  /** Ends the preview of this message: nothing more is shown after it. Never throws. */
+  endPreview?(): void;
 }
 
 /** One way to talk to the user. A surface is not a tool and not an MCP server (§F.1). */

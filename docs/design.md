@@ -284,6 +284,17 @@ This holds under three conditions:
 
 The fast model call of the scope check (§B.3) follows the same rule. In tests on 28 November 2026, a process ended 0.5 to 0.7 seconds after its result. That time is no longer part of the wait for an answer.
 
+**A process kept ready for the chat mission.** Each `query()` call starts one SDK process, which takes about 0.2 seconds before the model call begins. The chat mission answers short messages, so this time is a large part of its answer. The harness therefore keeps one process started for the next run of the chat mission. It uses the SDK's `startup()` call, which starts a process with the options of a run and waits for its prompt. The harness does not use the SDK's `prewarm()`, which is marked as alpha.
+
+- The harness starts the process at its own start, and after each run of the chat mission. After a run, it waits until the process of that run has ended, because the new process resumes the same session (§C.3).
+- The process gets the options that the next run would get. These are the session, the model, the effort, the system prompt with core memory, the tools, the hooks and the login. Its hooks and its approval callback pass each call to the run that takes the process. The gate, the approvals, a stop and the time limit therefore work as in any run (§D.3).
+- The next run builds its options as usual and compares them with those of the process. The prompt is not compared, since it is sent after the start. When they are the same, the run sends its prompt to the process. Otherwise the harness closes the process, logs which part changed, and the run starts a process the normal way. The run also starts a process the normal way when the kept process fails to start or to take the prompt. The user sees no error. A failure after the prompt is handed over is a failed attempt like any other (§H).
+- When the session of the chat mission is renewed (§B.3), the process is renewed too. After 40 runs, the process starts with no session. At 60 minutes after the last run, the harness closes the process and starts one with no session.
+- No process is kept ready while the agent is paused, which covers a model login that is not ready (§5.1). A change of the configuration closes it, and the stop of the harness closes it.
+- The parameter `keep_chat_process_ready` turns this off (§A.1). Keeping a process ready costs one more process in memory, about 250 MB.
+
+A test on 28 November 2026 used the latest Claude Haiku and ten greetings. With the process kept ready, each answer came after 799 to 999 ms. Without it, each came after 1092 to 2161 ms. All ten runs used the process kept ready. While it waited, it held 245 MB.
+
 **Tests.** Nine behaviours were documented or assumed. They were tested on 19 November 2026 with the SDK package, version 0.3.325, and the latest Claude Haiku. Six passed. Tests 5, 6 and 8 are partly done.
 
 1. Note saving in a memory folder passed through the `settings` option (§C.1). Passed. The SDK saved the note and the index line in that folder, and asked for no approval.
@@ -330,6 +341,7 @@ These parameters belong to the harness and apply to the whole agent. The user se
 | Default effort                             | `high`                                                | §A.4.8, §D.1 |
 | Triage model (chat mission, scope check)   | The latest Claude Haiku, currently `claude-haiku-5-5` | §B.3         |
 | Triage effort                              | `low`                                                 | §B.3         |
+| Keep a process ready for the chat mission  | `true` (`keep_chat_process_ready`)                    | §3.3         |
 | Core system prompt                         | The text in §A.2                                      | §A.2, §C.1   |
 | Paragraph about saving notes               | The text in §I.1                                      | §I.1         |
 
@@ -727,7 +739,7 @@ A session normally lasts as long as the mission. Three rules apply:
 - **When the mission's memory or core memory changes**, the session continues. This happens after a self-improve pass (§I.2), an approved promotion (§I.3) or an edit by hand. The next run sees the current mission index and the current core memory (§C.1).
 - **When the manifest changes**, the session continues too. The harness builds the system prompt and the tool list again on every run (§C.1), so the next run uses the new instructions and tools. The old conversation stays in the session.
 
-The self-improve mission is an exception. It starts a new session for each run of a pass (§I.2). A chat run of that mission uses the mission's own session. The chat mission is the other exception: it starts a new session after a pause of 60 minutes or after 40 runs (§B.3).
+The self-improve mission is an exception. It starts a new session for each run of a pass (§I.2). A chat run of that mission uses the mission's own session. The chat mission is the other exception: it starts a new session after a pause of 60 minutes or after 40 runs (§B.3). Its next run can use an SDK process that the harness started ahead with the same session (§3.3).
 
 #### C.4 Current input
 
@@ -854,7 +866,7 @@ The agent talks to the user on two surfaces: the terminal on the machine where t
 2. Send a message to the user for a mission. When the harness asks for them, add the two rating buttons and report a press (§A.4.7).
 3. Send an approval request and return the user's answer to the gate (§G).
 4. Optional: hear that the missions changed. Telegram then publishes the list of commands again.
-5. Optional: show that the agent works on a message, from its arrival until the reply, the end of the run or an approval request.
+5. Optional: show that the agent works on a message, from its arrival until the reply, the end of the run or an approval request. It may also show the answer while the model writes it.
 6. Optional: show a proposal of the scope check with its two buttons, report a press, and close the proposal (§B.3).
 7. Optional: hear that the current mission changed (§B.3). Telegram then updates its pinned line, and the terminal prints one line.
 
@@ -881,13 +893,22 @@ A developer adds a surface by adding a folder, and no other part of the harness 
 - The chat has one pinned line, `Mission: <display name>`, with the current mission (§B.3). The harness sends it once, pins it with `pinChatMessage` and `disable_notification: true`, and keeps its id in the harness state. When the current mission changes, it edits the text with `editMessageText`. When that message is gone, it sends and pins a new one. It ignores the answer "message is not modified". It reports each kind of failure once, and the surface goes on working. It sets the line at the start and after the pairing, and the line follows the thread rule above.
 - A proposal of the scope check shows two buttons, "Switch to …" and "Stay with …" (§B.3). After a press or the end of the proposal, the harness edits the text to say what happened and removes the buttons.
 - While the agent works on a message, the bot shows that it is typing. The harness sends `sendChatAction` with `typing` every 4 seconds, for at most 5 minutes. It ignores errors of this call.
+- While a mission writes a long answer to a chat message, the bot shows it as it grows. The rules below apply.
+  - The run asks the SDK for partial messages. Only the text of the assistant message that the model is writing counts, never its thinking or the input of a tool. When a new assistant message starts, for example after a tool call, the preview starts again with the new text.
+  - The harness sends the text with `sendMessageDraft`, as plain text, like every message. It starts with the same first line as the final message (§F.1, "Label"). A text longer than 4096 characters is cut.
+  - The harness redacts the whole text so far each time (§A.5). The end of the text could be the first part of a secret value. In that case the harness leaves that end out, so no part of a value is shown.
+  - The first preview goes out when the text has grown for 1 second, or when it has 300 characters. A short answer therefore has none. After that, at most one preview goes out per second.
+  - A preview that waits is replaced by a newer one, and dropped when the final message is ready. The final message is sent with `sendMessage`, as before. It waits only for a preview call that is already in progress, so a preview never comes after it.
+  - A run whose final text is not sent shows no preview. The preview of a run ends when the chat mission hands its message over. It also ends when the user switches the message to another mission (§B.3).
+  - Telegram can refuse `sendMessageDraft` with an answer from 400 to 499 other than 429. The harness then logs it once. It sends no more previews until the surface starts again. After a 429 it waits as Telegram asks. A network error loses one preview only. Nothing else changes in these cases.
+  - The preview goes to the thread where the user last wrote, like the messages. A refused preview does not change that thread.
 - The harness remembers, in memory, which mission sent each of the last 300 messages. A reply to one of them goes to that mission (§B.1).
 - An approval request shows two buttons: approve and reject. After the reject button, the user can reply to the request with a reason (§G). A proposal list shows the two buttons once for each proposal (§I.3).
 - When a mission lists `signal:message.rated`, the last message of each of its runs shows two buttons: good and bad. A press is a signal (§I.1).
 - The harness splits a message that is longer than Telegram allows.
 - A file that the user sends is saved in the `data/` folder of the mission that receives the message. A mission can send a file from its `data/` folder with the message tool.
 
-The calls were checked against the documentation of the Telegram Bot API, version 10.5 of 22 November 2026. `setMyCommands` takes at most 100 commands. A command has 1 to 32 characters, which are lowercase letters, digits and underscores. Its description has 1 to 256 characters. The scope `{"type": "chat", "chat_id": ...}` limits the list to one chat. `sendChatAction` shows the status for 5 seconds or less, so the harness sends it again every 4 seconds. A message that replies to another one carries it in `reply_to_message`. The documentation does not say where a message with no thread appears when topic mode is on for the bot. Bot API 10.5 also has `setMySettings`, and the harness does not use it. It says: "In private chats and channel direct messages chats, all non-service messages can be pinned." It states no time limit for an edit with `editMessageText`. The `callback_data` of a button has 1 to 64 bytes. None of this was run with a real bot.
+The calls were checked against the documentation of the Telegram Bot API, version 10.5 of 22 November 2026. `setMyCommands` takes at most 100 commands. A command has 1 to 32 characters, which are lowercase letters, digits and underscores. Its description has 1 to 256 characters. The scope `{"type": "chat", "chat_id": ...}` limits the list to one chat. `sendChatAction` shows the status for 5 seconds or less, so the harness sends it again every 4 seconds. A message that replies to another one carries it in `reply_to_message`. The documentation does not say where a message with no thread appears when topic mode is on for the bot. Bot API 10.5 also has `setMySettings`, and the harness does not use it. It says: "In private chats and channel direct messages chats, all non-service messages can be pinned." It states no time limit for an edit with `editMessageText`. The `callback_data` of a button has 1 to 64 bytes. `sendMessageDraft` streams a partial message to a user in a private chat. It takes `chat_id`, an optional `message_thread_id`, a non-zero `draft_id` and a text of 0 to 4096 characters. An empty text shows a "Thinking…" placeholder, so the harness never sends one. Changes to a draft with the same `draft_id` are animated. The draft is a preview of about 30 seconds, and the bot must still send the final message with `sendMessage`. The draft disappears when the bot sends a message. The Bots FAQ says: "In a single chat, avoid sending more than one message per second." None of this was run with a real bot.
 
 **Terminal.**
 
@@ -913,7 +934,7 @@ When the harness restarts, it cancels every action that was waiting, except a pr
 
 Every run writes one logbook row (§E.2.2) with its input, tools, tokens, cost and outcome, keyed by `mission_id`. Error capture and trace export are core and the same for every mission. When a run fails, the harness retries it once, in the same session, so the model sees what it already did. If it fails again, the harness tells the user in the chat and records the failure in the logbook row. A run stopped by a run limit (§D) is not retried, and the harness tells the user. The same applies when the model declines a request.
 
-**Timing.** For every chat message, the harness writes one line to its log, with no content of the message. It names the mission and the model. It gives four durations in milliseconds, counted from the moment the message arrived. They run until the SDK process was ready, the first output of the model, the result, and the answer that was sent. It also gives how many `rate_limit_event` and `api_retry` messages the SDK sent. A message that the chat mission handed over has "sent none" and the outcome "handed over to inbox-curator". The scope check writes the same line. For example: "Timing of a chat message for chat: model claude-haiku-5-5, call 6 ms, ready 194 ms, first output 1273 ms, result 1284 ms, sent 1286 ms, rate_limit_event 1, api_retry 0."
+**Timing.** For every chat message, the harness writes one line to its log, with no content of the message. It names the mission and the model. It gives four durations in milliseconds, counted from the moment the message arrived. They run until the SDK process was ready, the first output of the model, the result, and the answer that was sent. It also gives how many `rate_limit_event` and `api_retry` messages the SDK sent. A message that the chat mission handed over has "sent none" and the outcome "handed over to inbox-curator". The scope check writes the same line. A line of the chat mission also says whether its run used the process kept ready (§3.3). For example: "Timing of a chat message for chat: model claude-haiku-5-5, call 3 ms, ready 30 ms, first output 842 ms, result 978 ms, sent 979 ms, rate_limit_event 1, api_retry 0, ready process used."
 
 **Keeping the harness running.** The harness is installed as a service of the operating system. On macOS it is a LaunchAgent of the user's account, so the Keychain is unlocked while it runs (§A.5). The service starts it when the user logs in and restarts it after a crash. Four rules apply to the service:
 
