@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { readMissionsFromFiles } from '../src/cli/offline.js';
 import { defaultConfig } from '../src/config/index.js';
 import { readLibrary } from '../src/library/index.js';
-import { createMissionRegistry, MISSION_ADMIN_MANIFEST, parseManifest, validateManifest } from '../src/manifest/index.js';
+import { createMissionRegistry, CODE_MANIFESTS, parseManifest, validateManifest } from '../src/manifest/index.js';
 import { pathsFor } from '../src/paths.js';
 import { builtinTools, createCodeCatalog, createToolCatalog } from '../src/tools/index.js';
 import { chatTrigger, createTriggerCatalog, cronTrigger } from '../src/triggers/index.js';
@@ -88,7 +88,7 @@ describe('mission library', () => {
       paths,
       catalog,
       config: () => config,
-      codeManifests: [MISSION_ADMIN_MANIFEST],
+      codeManifests: CODE_MANIFESTS,
       memory: { get: (k) => memory.get(k), set: (k, v) => void memory.set(k, v) },
     });
     const library = readLibrary(LIBRARY);

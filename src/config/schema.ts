@@ -18,12 +18,12 @@
  *     max_minutes               Time per run, in minutes. Default 30.
  *   max_cost_per_day_usd        Cost per day for the whole agent, in dollars. Default 20.
  *   approval_wait_hours         Time an action waits for approval before it is cancelled. Default 24.
- *   triage_switch_confidence    Confidence triage needs to switch mission, between 0 and 1. Default 0.8.
+ *   triage_switch_confidence    Confidence the scope check needs to propose another mission, between 0 and 1. Default 0.8.
  *   retries_after_failure       Retries after a failed run. Default 1.
  *   default_model               Model of a mission whose manifest sets none. Default claude-opus-5-5.
  *   default_effort              low, medium, high, xhigh or max. Default high.
- *   triage_model                Model of the triage classifier. Default claude-haiku-5-5.
- *   triage_effort               Effort of the triage classifier. Default low.
+ *   triage_model                Model of the chat mission and the scope check. Default claude-haiku-5-5.
+ *   triage_effort               Effort of the chat mission and the scope check. Default low.
  */
 import { z } from 'zod';
 import type { AgentConfig, Effort } from '../types.js';
@@ -143,10 +143,10 @@ export const KEY_COMMENTS: Record<keyof AgentFile, string> = {
   run_limits: 'Limits of one run: model calls, dollars, minutes. A manifest can only lower them.',
   max_cost_per_day_usd: 'Cost per day for the whole agent, in dollars.',
   approval_wait_hours: 'Hours an action waits for approval before it is cancelled.',
-  triage_switch_confidence: 'Confidence triage needs to switch mission, between 0 and 1.',
+  triage_switch_confidence: 'Confidence the scope check needs to propose another mission, between 0 and 1.',
   retries_after_failure: 'Retries after a failed run.',
   default_model: 'Model of a mission whose manifest sets none.',
   default_effort: 'low, medium, high, xhigh or max.',
-  triage_model: 'Model of the triage classifier.',
-  triage_effort: 'Effort of the triage classifier.',
+  triage_model: 'Model of the chat mission and the scope check.',
+  triage_effort: 'Effort of the chat mission and the scope check.',
 };

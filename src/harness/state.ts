@@ -4,8 +4,10 @@ import type { MissionId, RunInput, Store } from '../types.js';
 export const STATE_KEYS = {
   /** JSON `PauseRecord`. Absent when the agent is not paused (§B.1). */
   paused: 'paused',
-  /** The mission of the last chat message in the terminal (§B.3). */
+  /** The current mission: where the user's next chat message goes (§B.3). */
   currentChatMission: 'current_chat_mission',
+  /** Set once the current mission was set to the chat mission, at the first start of version 0.2.2 or later. */
+  chatMissionIntroduced: 'chat.introduced',
   /** ISO time written every minute and at a clean stop. Passed to the scheduler as `lastStoppedAt`. */
   lastAliveAt: 'last_alive_at',
   /** Present while the harness runs. Still present at a start means the last run of the harness crashed. */

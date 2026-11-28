@@ -38,7 +38,7 @@ describe('createToolCatalog', () => {
   afterEach(() => h.cleanUp());
 
   it('lists the ids of the built-in tools and leaves out the always-on tool', () => {
-    expect(h.tools.toolIds()).toEqual([WEB_SEARCH_TOOL_ID, WEB_FETCH_TOOL_ID, SHELL_TOOL_ID, MISSION_REGISTRY_TOOL_ID]);
+    expect(h.tools.toolIds()).toEqual([WEB_SEARCH_TOOL_ID, WEB_FETCH_TOOL_ID, SHELL_TOOL_ID, MISSION_REGISTRY_TOOL_ID, 'tool:mission_call']);
   });
 
   it('returns the always-on tool, the same object that findOperation returns', () => {

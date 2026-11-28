@@ -184,6 +184,11 @@ export function createTerminalSurface(options: TerminalSurfaceOptions): Terminal
       broadcast('approval_closed', event);
     },
 
+    /** One line when the current mission changes (§F.1). It is shown to the chats that are open now. */
+    async currentMissionChanged(name: string) {
+      notice(`Mission: ${name}`, '', { status: true });
+    },
+
     notice,
     clientCount: () => clients.size,
   };

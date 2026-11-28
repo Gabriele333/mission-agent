@@ -4,19 +4,19 @@ import { initMsg, resultMsg, textMsg } from '../run/test-helpers.js';
 import type { QueryFn, RunQuery } from '../run/index.js';
 import { makeHarness } from '../tools/test-helpers.js';
 import {
-  SYS_GENERAL,
   type AgentConfig,
   type ApprovalRequest,
   type ManifestDraft,
   type MissionId,
   type OutgoingMessage,
+  type ProposalView,
   type RunRequest,
   type RunResult,
   type Store,
   type Surface,
   type SurfaceHost,
-  type TriageInput,
-  type TriageResult,
+  type ScopeCheckInput,
+  type ScopeCheckResult,
   type TriggerEvent,
 } from '../types.js';
 import { createDispatcher, type Dispatcher } from './dispatcher.js';
@@ -41,6 +41,9 @@ export interface FakeEngine {
   hold: boolean;
   respond(req: RunRequest): Partial<RunResult>;
   stops: MissionId[];
+  settled(): Promise<void>;
+  /** Called at the start of each run, before it answers. A test can call the hand-over tool here. */
+  onRun?: (req: RunRequest) => void | Promise<void>;
 }
 
 export function result(fields: Partial<RunResult> = {}): RunResult {
@@ -70,6 +73,7 @@ export function fakeEngine(): FakeEngine {
     async run(req) {
       engine.requests.push(req);
       if (active.has(req.missionId)) return result({ status: 'failed', error: 'already in progress' });
+      if (engine.onRun !== undefined) await engine.onRun(req);
       if (!engine.hold) {
         await Promise.resolve();
         return result(engine.respond(req));
@@ -96,6 +100,7 @@ export function fakeEngine(): FakeEngine {
       return true;
     },
     running: () => [...active.keys()],
+    settled: async () => {},
   };
   return engine;
 }
@@ -110,6 +115,10 @@ export interface FakeSurface extends Surface {
   changes: number;
   /** Every sign that the agent works, in order. `open` is false once it was stopped. */
   signs: { open: boolean; startedAfter: number }[];
+  proposals: ProposalView[];
+  closedProposals: { id: string; outcome: string }[];
+  /** The display names that `currentMissionChanged` received, in order. */
+  current: string[];
   host?: SurfaceHost;
   texts(): string[];
 }
@@ -124,6 +133,9 @@ export function fakeSurface(id: string, full: boolean): FakeSurface {
     closed: [],
     changes: 0,
     signs: [],
+    proposals: [],
+    closedProposals: [],
+    current: [],
     texts: () => s.sent.map((m) => m.text),
     async start(host) {
       s.host = host;
@@ -142,6 +154,15 @@ export function fakeSurface(id: string, full: boolean): FakeSurface {
   if (full) {
     s.missionsChanged = async () => {
       s.changes += 1;
+    };
+    s.showProposal = async (p) => {
+      s.proposals.push(p);
+    };
+    s.closeProposal = async (id, outcome) => {
+      s.closedProposals.push({ id, outcome });
+    };
+    s.currentMissionChanged = async (name) => {
+      s.current.push(name);
     };
     s.showWorking = () => {
       const sign = { open: true, startedAfter: s.sent.length };
@@ -168,10 +189,10 @@ export interface DispatcherRig {
   terminal: FakeSurface;
   telegram: FakeSurface;
   config: AgentConfig;
-  /** What the classifier answers. Default: the general mission with confidence 0. */
-  classify: (text: string, input: TriageInput) => TriageResult | Promise<TriageResult>;
-  /** Every input the classifier received. */
-  triageInputs: TriageInput[];
+  /** What the scope check answers. Default: the current mission with confidence 0.9. */
+  scope: (text: string, input: ScopeCheckInput) => ScopeCheckResult | Promise<ScopeCheckResult>;
+  /** Every input the scope check received. */
+  scopeInputs: ScopeCheckInput[];
   pending: ApprovalRequest[];
   cancelled: { missionId: MissionId; reason: string }[];
   clock: { now: Date };
@@ -211,8 +232,11 @@ export function dispatcherRig(options: { defaultSurface?: 'terminal' | 'telegram
     terminal,
     telegram,
     config,
-    classify: () => ({ missionId: SYS_GENERAL, confidence: 0 }),
-    triageInputs: [],
+    scope: (_text, input) => ({
+      missionId: input.candidates.find((c) => c.name === input.currentMission)?.id ?? '',
+      confidence: 0.9,
+    }),
+    scopeInputs: [],
     pending: [],
     cancelled: [],
     clock: { now: new Date(2026, 10, 25, 10, 0, 0) },
@@ -263,9 +287,9 @@ export function dispatcherRig(options: { defaultSurface?: 'terminal' | 'telegram
         },
       },
       triage: {
-        classify: async (input) => {
-          rig.triageInputs.push(structuredClone(input));
-          return rig.classify(input.text, input);
+        checkScope: async (input) => {
+          rig.scopeInputs.push(structuredClone(input));
+          return rig.scope(input.text, input);
         },
       },
       config: () => config,
@@ -333,16 +357,23 @@ export function scriptedQuery(
   return { queryFn, calls };
 }
 
-/** True for the call that triage makes (§B.3). */
+/** True for the call that the scope check makes (§B.3). */
 export function isTriageCall(call: ScriptedCall): boolean {
   return call.options.maxTurns === 1 && Array.isArray(call.options.tools) && call.options.tools.length === 0;
 }
 
-/** Answers triage with the general mission and every run with a short text. */
-export function simpleAnswers(answer = (prompt: string) => `echo: ${prompt.split('\n').at(-1) ?? ''}`) {
+/** Answers the scope check with the general agent at a low confidence, and every run with a short text. */
+export function simpleAnswers(answer = (prompt: string) => `echo: ${chatMessageOf(prompt)}`) {
   return (call: ScriptedCall): SDKMessage[] => {
-    if (isTriageCall(call)) return [resultMsg({ result: '{"mission": "sys-general", "confidence": 0.1}' })];
+    if (isTriageCall(call)) return [resultMsg({ result: '{"mission": "agent", "confidence": 0.1}' })];
     const text = answer(call.prompt);
     return [initMsg('sess-1'), textMsg(text), resultMsg({ result: text, sessionId: 'sess-1', cost: 0.001 })];
   };
+}
+
+/** The user's chat message in the input of a run: the line after its header, or the last line. */
+export function chatMessageOf(prompt: string): string {
+  const lines = prompt.split('\n');
+  const at = lines.findIndex((l) => l.startsWith('Chat message from the user'));
+  return (at === -1 ? lines.at(-1) : lines[at + 1]) ?? '';
 }

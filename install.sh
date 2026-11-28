@@ -136,8 +136,11 @@ need_node() {
 # True when the maintenance program in $1 runs: its self-test prints the fixed line.
 maintenance_works() {
   [ -f "$1" ] || return 1
-  local first
-  first="$(node "$1" self-test 2>/dev/null | head -n 1)" || return 1
+  # The whole output is read before its first line is taken. A pipe into "head" could close
+  # while node still wrote the second line, and the check then failed now and then.
+  local out first
+  out="$(node "$1" self-test 2>/dev/null)" || return 1
+  first="${out%%$'\n'*}"
   [ "$first" = "The mission-agent maintenance program runs." ]
 }
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig } from '../config/defaults.js';
 import { initRootFolder } from '../config/init-root.js';
-import { createMissionRegistry, MISSION_ADMIN_MANIFEST, type WatchingMissionRegistry } from '../manifest/index.js';
+import { createMissionRegistry, CODE_MANIFESTS, type WatchingMissionRegistry } from '../manifest/index.js';
 import { fakeCatalog } from '../manifest/test-helpers.js';
 import { pathsFor } from '../paths.js';
 import type { CodeCatalog, ManifestDraft, MissionId, Subscription, TriggerContext, TriggerDefinition, TriggerEvent } from '../types.js';
@@ -63,7 +63,7 @@ function setup(extra: TriggerDefinition[] = []): void {
     paths,
     catalog,
     config: () => defaultConfig('Ada'),
-    codeManifests: [MISSION_ADMIN_MANIFEST],
+    codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => memory.get(k), set: (k, v) => void memory.set(k, v) },
   });
   registry.reload();

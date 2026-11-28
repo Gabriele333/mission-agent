@@ -2,11 +2,12 @@ import type { AccountInfo, HookCallback, Options } from '@anthropic-ai/claude-ag
 import { mkdirSync } from 'node:fs';
 import type { Paths } from '../paths.js';
 import { MODEL_API_KEY, type SecretCache } from '../secrets/index.js';
-import type { AgentConfig, Effort, LoadedConfig, RunResult } from '../types.js';
+import type { AgentConfig, CallTiming, Effort, LoadedConfig, RunResult } from '../types.js';
 import { MessageCollector, errorText } from './messages.js';
 import { buildRunEnv, hostEnvFromProcess, type HostEnv } from './options.js';
 import { sdkQuery, type QueryFn } from './sdk.js';
 import { terminalClaudeCommand } from './sign-in.js';
+import { TimingRecorder } from './timing.js';
 
 /** The model login (§A.5 "Model login", "A missing or refused credential") and the plain model call of §B.3. */
 
@@ -147,12 +148,17 @@ export class ModelCallError extends Error {
 
 export type ModelCaller = (
   prompt: string,
-  opts: { model: string; effort: Effort; system?: string; timeoutMs?: number },
+  opts: { model: string; effort: Effort; system?: string; timeoutMs?: number; onTiming?: (timing: CallTiming) => void },
 ) => Promise<string>;
+
+/** After the result, a process that has not ended after this time is closed. */
+const CLOSE_AFTER_RESULT_MS = 15_000;
 
 /**
  * One SDK call with no tools, one step and no saved session, with the same environment and
- * login as a run (§B.3). Triage uses it. Throws a ModelCallError.
+ * login as a run (§B.3). The scope check uses it. It returns when the result arrives, and the
+ * SDK process ends in the background; a late error of that process is ignored. Throws a
+ * ModelCallError.
  */
 export function createModelCaller(deps: ModelLoginDeps): ModelCaller {
   const queryFn = deps.queryFn ?? sdkQuery;
@@ -196,13 +202,42 @@ export function createModelCaller(deps: ModelLoginDeps): ModelCaller {
     if (opts.system !== undefined) options.systemPrompt = opts.system;
 
     const collector = new MessageCollector();
+    const recorder = new TimingRecorder(opts.model);
+    let gotResult = false;
+    let resultArrived: () => void = () => {};
+    const resultSeen = new Promise<void>((resolve) => {
+      resultArrived = resolve;
+    });
+    const ended = (async () => {
+      let hang: ReturnType<typeof setTimeout> | undefined;
+      try {
+        for await (const msg of queryFn({ prompt, options })) {
+          if (gotResult) continue;
+          collector.add(msg);
+          recorder.note(msg);
+          if (msg.type === 'result') {
+            gotResult = true;
+            clearTimeout(timer);
+            // A process that does not end by itself is stopped.
+            hang = setTimeout(() => abort.abort(), CLOSE_AFTER_RESULT_MS);
+            resultArrived();
+          }
+        }
+      } catch (err) {
+        // After an error result the SDK also throws. The result is already read.
+        if (!gotResult) collector.thrown = err;
+      } finally {
+        clearTimeout(timer);
+        if (hang !== undefined) clearTimeout(hang);
+      }
+    })();
+    // The process ends in the background. Nothing it does after the result reaches the caller.
+    ended.catch(() => undefined);
+    await Promise.race([ended, resultSeen]);
     try {
-      for await (const msg of queryFn({ prompt, options })) collector.add(msg);
-    } catch (err) {
-      // After an error result the SDK also throws. The result is already read.
-      collector.thrown = err;
-    } finally {
-      clearTimeout(timer);
+      opts.onTiming?.({ ...recorder.timing });
+    } catch {
+      // The timing is for the log only.
     }
 
     if (collector.loginError !== undefined) {
@@ -210,7 +245,7 @@ export function createModelCaller(deps: ModelLoginDeps): ModelCaller {
     }
     const r = collector.result;
     if (r !== undefined && r.subtype === 'success' && !r.isError && typeof r.result === 'string') return r.result;
-    if (abort.signal.aborted) {
+    if (abort.signal.aborted && !gotResult) {
       throw new ModelCallError(`The model call took longer than ${Math.round(timeoutMs / 1000)} seconds.`, false);
     }
     const detail = r?.errors.join('; ') || (r?.isError ? r.result : undefined) || errorText(collector.thrown);

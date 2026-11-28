@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryStore } from '../../db/index.js';
 import { describeApproval } from '../../safety/index.js';
-import { SYS_GENERAL, type ApprovalAnswer, type ApprovalRequest, type IncomingMessage, type Store, type SurfaceHost } from '../../types.js';
+import { SYS_CHAT, SYS_GENERAL, type ApprovalAnswer, type ProposalChoice, type ApprovalRequest, type IncomingMessage, type Store, type SurfaceHost } from '../../types.js';
 import {
   createTelegramSurface,
   OFFSET_STATE_KEY,
   ONE_CHAT_NOTICE,
+  PINNED_STATE_KEY,
   ONE_CHAT_NOTICE_STATE_KEY,
   REASON_WAIT_MS,
   REPLY_THREAD_STATE_KEY,
@@ -20,7 +21,7 @@ import {
 import { fakeTelegram, messageUpdate, OTHER, pressUpdate, settle, textUpdate, TOKEN, USER, type FakeTelegram } from './test-helpers.js';
 
 const M1 = 'm_k7q3zp2xw9ha';
-const NAMES: Record<string, string> = { [M1]: 'inbox-curator', [SYS_GENERAL]: 'general' };
+const NAMES: Record<string, string> = { [M1]: 'inbox-curator', [SYS_GENERAL]: 'agent', [SYS_CHAT]: 'chat' };
 
 let root: string;
 beforeEach(() => {
@@ -72,6 +73,7 @@ function setup(opts: { tg?: FakeTelegram; store?: Store; over?: Partial<Telegram
     dataDir: (id) => join(root, 'missions', id, 'data'),
     missionName: (id) => NAMES[id],
     generalMissionId: SYS_GENERAL,
+    chatMissionId: SYS_CHAT,
     fetchFn: tg.fetchFn,
     onError: (e) => void errors.push(e),
     ...opts.over,
@@ -207,7 +209,7 @@ describe('sender check', () => {
 describe('one chat: where the agent writes (§F.1)', () => {
   it('sends with no thread when the user has not written yet and no thread is stored', async () => {
     const s = await started();
-    await s.surface.send({ missionId: SYS_GENERAL, label: 'Ada · general', text: 'hi' });
+    await s.surface.send({ missionId: SYS_CHAT, label: 'Ada · chat', text: 'hi' });
     expect(s.tg.calls('sendMessage')[0]!.params).toEqual({ chat_id: USER, text: 'hi' });
     expect(s.tg.calls('createForumTopic')).toHaveLength(0);
     await s.surface.stop();
@@ -302,17 +304,19 @@ describe('one chat: where the agent writes (§F.1)', () => {
 });
 
 describe('the label line (§F.1)', () => {
-  it('starts a message of a mission with its name on its own line, but not for the general mission or a notice', async () => {
+  it('starts a message of a mission with its name on its own line, the general agent included, but not for the chat mission or a notice', async () => {
     const s = await started();
     await s.surface.send({ missionId: M1, label: 'Ada · inbox-curator', text: 'Three new mails.' });
-    await s.surface.send({ missionId: SYS_GENERAL, label: 'Ada · general', text: 'Hello.' });
+    await s.surface.send({ missionId: SYS_CHAT, label: 'Ada · chat', text: 'Hello.' });
     await s.surface.send({ missionId: null, label: 'Ada', text: 'Calling inbox-curator.' });
     await s.surface.send({ missionId: 'm_2vx8qm4rt6pc', label: 'Ada · sell-the-flat', text: 'A buyer called.' });
+    await s.surface.send({ missionId: SYS_GENERAL, label: 'Ada · agent', text: 'Node.js 26 is out.' });
     expect(s.tg.calls('sendMessage').map((r) => r.params.text)).toEqual([
       'inbox-curator\nThree new mails.',
       'Hello.',
       'Calling inbox-curator.',
       'sell-the-flat\nA buyer called.',
+      'agent\nNode.js 26 is out.',
     ]);
     await s.surface.stop();
   });
@@ -424,7 +428,7 @@ describe('the notice about the one chat (§F.1)', () => {
     const first = await started({ store });
     await until(() => first.tg.calls('sendMessage').length === 1, 'the notice');
     expect(first.tg.calls('sendMessage')[0]!.params).toEqual({ chat_id: USER, message_thread_id: 40, text: ONE_CHAT_NOTICE });
-    expect(ONE_CHAT_NOTICE).toContain('/general');
+    expect(ONE_CHAT_NOTICE).toContain('/agent');
     await until(() => store.getState(ONE_CHAT_NOTICE_STATE_KEY) !== undefined, 'the flag');
     await first.surface.stop();
     const second = await started({ store });
@@ -650,7 +654,7 @@ describe('sending', () => {
   it('sends plain text: no parse mode and no entities, whatever the text holds', async () => {
     const s = await started();
     const text = '<b>bold</b> *star* _under_ [link](http://x) `code`';
-    await s.surface.send({ missionId: SYS_GENERAL, label: 'Ada · general', text });
+    await s.surface.send({ missionId: SYS_CHAT, label: 'Ada · chat', text });
     const params = s.tg.calls('sendMessage')[0]!.params;
     expect(params.text).toBe(text);
     expect(params).not.toHaveProperty('parse_mode');
@@ -977,5 +981,124 @@ describe('offset across a restart', () => {
     await s.surface.stop();
     expect(store.getState(OFFSET_STATE_KEY)).toBeUndefined();
     expect(s.incoming).toEqual([]);
+  });
+});
+
+describe('the pinned line with the current mission (§F.1)', () => {
+  function withCurrent(name: { value: string }) {
+    return (s: ReturnType<typeof setup>) => {
+      s.host.currentMissionName = () => name.value;
+      return s;
+    };
+  }
+
+  async function startedWithPin(opts: Parameters<typeof setup>[0] = {}, name = { value: 'chat' }) {
+    const s = withCurrent(name)(setup(opts));
+    await s.surface.start(s.host);
+    await until(() => s.tg.calls('pinChatMessage').length > 0 || s.errors.length > 0, 'the pin');
+    return s;
+  }
+
+  it('sends the line once at the start, pins it without a notification, and keeps its id', async () => {
+    const s = await startedWithPin();
+    const sent = s.tg.calls('sendMessage');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.params).toEqual({ chat_id: USER, text: 'Mission: chat', disable_notification: true });
+    expect(s.tg.calls('pinChatMessage')[0]!.params).toEqual({ chat_id: USER, message_id: 100, disable_notification: true });
+    expect(s.store.getState(PINNED_STATE_KEY)).toBe('100');
+    await s.surface.stop();
+    // At the next start the stored message is edited, not sent again.
+    const again = withCurrent({ value: 'chat' })(setup({ store: s.store }));
+    await again.surface.start(again.host);
+    await until(() => again.tg.calls('editMessageText').length === 1, 'the edit');
+    expect(again.tg.calls('sendMessage')).toHaveLength(0);
+    await again.surface.stop();
+  });
+
+  it('edits the text when the current mission changes, and ignores "message is not modified"', async () => {
+    const s = await startedWithPin();
+    await s.surface.currentMissionChanged!('inbox-curator');
+    expect(s.tg.calls('editMessageText')[0]!.params).toEqual({ chat_id: USER, message_id: 100, text: 'Mission: inbox-curator' });
+    s.tg.script('editMessageText', () => ({ ok: false, error_code: 400, description: 'Bad Request: message is not modified' }));
+    await s.surface.currentMissionChanged!('inbox-curator');
+    expect(s.tg.calls('sendMessage')).toHaveLength(1);
+    expect(s.errors).toEqual([]);
+    await s.surface.stop();
+  });
+
+  it('sends and pins a new line when the stored message is gone', async () => {
+    const s = await startedWithPin();
+    s.tg.script('editMessageText', () => ({ ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }));
+    await s.surface.currentMissionChanged!('agent');
+    const sent = s.tg.calls('sendMessage');
+    expect(sent.map((c) => c.params.text)).toEqual(['Mission: chat', 'Mission: agent']);
+    expect(s.tg.calls('pinChatMessage').map((c) => c.params.message_id)).toEqual([100, 101]);
+    expect(s.store.getState(PINNED_STATE_KEY)).toBe('101');
+    expect(s.errors).toEqual([]);
+    await s.surface.stop();
+  });
+
+  it('reports a failure once, and the surface and the messages go on', async () => {
+    const tg = fakeTelegram();
+    for (let i = 0; i < 5; i++) tg.script('pinChatMessage', () => ({ ok: false, error_code: 400, description: 'Bad Request: not enough rights' }));
+    const s = await startedWithPin({ tg });
+    await s.surface.currentMissionChanged!('agent');
+    expect(s.errors).toHaveLength(1);
+    expect(s.errors[0]!.message).toContain('The pinned line with the current mission could not be updated');
+    await s.surface.send({ missionId: M1, label: 'Ada · inbox-curator', text: 'Still here.' });
+    expect(s.tg.calls('sendMessage').at(-1)!.params.text).toBe('inbox-curator\nStill here.');
+    await s.surface.stop();
+  });
+});
+
+describe('proposals of the scope check (§B.3)', () => {
+  const view = { id: 'p0123456789ab', text: 'This looks like a message for agent. Switch?', switchText: 'Switch to agent', stayText: 'Stay with inbox-curator' };
+
+  it('shows two buttons, hands a press to the harness with no model, and removes the buttons when closed', async () => {
+    const s = await started();
+    const presses: [string, ProposalChoice][] = [];
+    s.host.answerProposal = (id, choice) => {
+      presses.push([id, choice]);
+      return true;
+    };
+    await s.surface.showProposal!(view);
+    const sent = s.tg.calls('sendMessage')[0]!;
+    expect(sent.params.text).toBe(view.text);
+    expect(keyboardOf(sent.params)).toEqual([
+      [
+        { text: 'Switch to agent', callback_data: 's:p0123456789ab' },
+        { text: 'Stay with inbox-curator', callback_data: 'k:p0123456789ab' },
+      ],
+    ]);
+    for (const row of keyboardOf(sent.params)) for (const b of row) expect(Buffer.byteLength(b.callback_data)).toBeLessThanOrEqual(64);
+    s.tg.push(pressUpdate(s.tg, 's:p0123456789ab', 100));
+    await until(() => presses.length === 1, 'the press');
+    expect(presses).toEqual([['p0123456789ab', 'switch']]);
+    await until(() => s.tg.calls('answerCallbackQuery').length === 1, 'the answer');
+    expect(s.tg.calls('answerCallbackQuery')[0]!.params.text).toBe('Switching.');
+    await s.surface.closeProposal!(view.id, 'Switched to agent. Your message was sent to it.');
+    expect(s.tg.calls('editMessageText')[0]!.params).toEqual({
+      chat_id: USER,
+      message_id: 100,
+      text: `${view.text}\n\nSwitched to agent. Your message was sent to it.`,
+      reply_markup: { inline_keyboard: [] },
+    });
+    await s.surface.stop();
+  });
+
+  it('says that a proposal is no longer open and removes its buttons, and ignores a press from someone else', async () => {
+    const s = await started();
+    let asked = 0;
+    s.host.answerProposal = () => {
+      asked += 1;
+      return false;
+    };
+    s.tg.push(pressUpdate(s.tg, 'k:pold', 100, { from: OTHER }));
+    s.tg.push(pressUpdate(s.tg, 'k:pold', 100));
+    await until(() => s.tg.calls('answerCallbackQuery').length === 1, 'the answer');
+    expect(asked).toBe(1);
+    expect(s.tg.calls('answerCallbackQuery')[0]!.params.text).toBe('This proposal is no longer open.');
+    await until(() => s.tg.calls('editMessageReplyMarkup').length === 1, 'the buttons removed');
+    await s.surface.stop();
   });
 });

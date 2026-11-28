@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openStore } from '../db/index.js';
+import { initRootFolder } from '../config/index.js';
 import { pathsFor } from '../paths.js';
 import type { QueryFn } from '../run/index.js';
 import { fakeQuery, initMsg, resultMsg } from '../run/test-helpers.js';
@@ -11,7 +12,7 @@ import { createMemorySecretStore, MODEL_API_KEY, TELEGRAM_BOT_TOKEN } from '../s
 import { readServerFile } from '../server/index.js';
 import type { TelegramSurfaceOptions } from '../surfaces/telegram/index.js';
 import { collectEvents, waitFor, type EventCollector } from '../server/test-helpers.js';
-import { SYS_GENERAL, SYS_MISSION_ADMIN, type SecretStore } from '../types.js';
+import { SYS_CHAT, SYS_GENERAL, SYS_MISSION_ADMIN, type SecretStore } from '../types.js';
 import { createHarness, HarnessAlreadyRunningError, type Harness, type HarnessOptions } from './harness.js';
 import { STATE_KEYS } from './state.js';
 import { fakeSurface, scriptedQuery, simpleAnswers, TELEGRAM, type FakeSurface } from './test-helpers.js';
@@ -125,10 +126,11 @@ describe('start and stop', () => {
     expect(res.status).toBe(202);
     await waitFor(() => stream.events.some((e) => e.event === 'message'), 'the answer');
     const msg = stream.events.find((e) => e.event === 'message')?.data as { label: string; text: string };
-    expect(msg.label).toBe('Ada · sys-general');
+    // The first message goes to the chat mission, which runs like any other mission.
+    expect(msg.label).toBe('Ada · chat');
     expect(msg.text).toBe('echo: hello');
     await h.settle();
-    expect(h.store.listRuns({ missionId: SYS_GENERAL })[0]?.status).toBe('success');
+    expect(h.store.listRuns({ missionId: SYS_CHAT })[0]?.status).toBe('success');
   });
 
   it('refuses to start while another harness runs for the same root', async () => {
@@ -151,6 +153,41 @@ describe('the rules of a start (§G, §H)', () => {
     fn(store);
     store.close();
   }
+
+  it('starts on a root as version 0.2.1 leaves it: creates the chat mission folder and makes it current once, and keeps the rest', async () => {
+    agentYaml();
+    const paths = pathsFor(root);
+    initRootFolder(paths);
+    rmSync(paths.missionDir(SYS_CHAT), { recursive: true, force: true });
+    seed((store) => {
+      store.setState(STATE_KEYS.currentChatMission, SYS_GENERAL);
+      store.setSession(SYS_GENERAL, 'sess-general');
+      store.setThread(SYS_GENERAL, 40);
+      store.setThread('m_k7q3zp2xw9ha', 41);
+    });
+    const h = make();
+    await h.start();
+    expect(h.status().paused).toBe(false);
+    expect(existsSync(paths.dataDir(SYS_CHAT))).toBe(true);
+    expect(existsSync(paths.manifestFile(SYS_CHAT))).toBe(false);
+    expect(h.store.getState(STATE_KEYS.currentChatMission)).toBe(SYS_CHAT);
+    expect(h.store.getSession(SYS_GENERAL)).toBe('sess-general');
+    expect(h.store.getThread(SYS_GENERAL)).toBe(40);
+    expect(h.store.countThreads()).toBe(2);
+    expect(h.registry.get(SYS_GENERAL)?.name).toBe(SYS_GENERAL);
+    const stream = await chatStream(h);
+    await post(h, '/api/chat/message', { text: 'hello' });
+    await waitFor(() => stream.events.some((e) => e.event === 'message'), 'the answer');
+    const msg = stream.events.find((e) => e.event === 'message')?.data as { label: string; text: string };
+    expect(msg).toMatchObject({ label: 'Ada · chat', text: 'echo: hello' });
+    // The step happens once: a later choice of the user stays after a restart.
+    await post(h, '/api/chat/message', { text: '/agent' });
+    await waitFor(() => h.store.getState(STATE_KEYS.currentChatMission) === SYS_GENERAL, 'the switch');
+    await h.stop();
+    const again = make();
+    await again.start();
+    expect(again.store.getState(STATE_KEYS.currentChatMission)).toBe(SYS_GENERAL);
+  });
 
   it('cancels the approvals left by the last run and tells the user and the mission', async () => {
     agentYaml();
@@ -254,7 +291,7 @@ describe('credentials (§A.5)', () => {
     expect(res.status).toBe(200);
     expect(h.telegram.running()).toBe(true);
     // The surface gets the menu of commands, which it publishes when it starts. No thread is created.
-    expect(telegramOptions?.commands?.().map((c) => c.command)).toEqual(['mission', 'stop', 'pause', 'resume', 'general', 'mission_admin']);
+    expect(telegramOptions?.commands?.().map((c) => c.command)).toEqual(['mission', 'stop', 'pause', 'resume', 'chat', 'agent', 'mission_admin']);
     expect(h.store.countThreads()).toBe(0);
   });
 
@@ -322,7 +359,8 @@ describe('mission changes (§A.4, §4.2.1, §F.1)', () => {
     expect(h.store.getSession(m.id)).toBeUndefined();
     expect(h.store.getThread(m.id)).toBeUndefined();
     expect(h.store.getState(`run.session_totals:${m.id}`)).toBeUndefined();
-    expect(h.store.getState(STATE_KEYS.currentChatMission)).toBeUndefined();
+    // The deleted mission was the current one: the chat mission takes its place.
+    expect(h.store.getState(STATE_KEYS.currentChatMission)).toBe(SYS_CHAT);
   });
 
   it('runs a timer event and keeps its final text in the logbook only', async () => {

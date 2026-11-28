@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultConfig, DEFAULT_CORE_TEXT } from '../config/index.js';
 import { pathsFor } from '../paths.js';
-import type { LoadedConfig, Manifest, ToolProvision } from '../types.js';
+import { SYS_CHAT, type LoadedConfig, type Manifest, type ToolProvision } from '../types.js';
 import {
   buildInputText,
   buildRunEnv,
@@ -179,6 +179,13 @@ describe('folders, plugins, settings', () => {
   });
 });
 
+describe('the data of the chat mission', () => {
+  it('comes before the chat message, as its own part, so the message is the last thing the model reads', () => {
+    const text = buildInputText({ kind: 'chat', text: 'Hi', surface: 'surface:terminal', data: 'The data.' }, [], NOW, 'Europe/Rome');
+    expect(text.split('\n\n').slice(1)).toEqual(['The data.', 'Chat message from the user (surface:terminal):\nHi']);
+  });
+});
+
 describe('model, effort and limits', () => {
   const cfg = defaultConfig('Ada');
 
@@ -189,6 +196,15 @@ describe('model, effort and limits', () => {
     expect(resolveEffort(cfg, manifest())).toBe('high');
     expect(resolveEffort(cfg, manifest({ effort: 'default' as never }))).toBe('high');
     expect(resolveEffort(cfg, manifest({ effort: 'low' }))).toBe('low');
+  });
+
+  it('runs the chat mission on the triage model and effort, which its manifest does not name', () => {
+    const chatMission = manifest({ id: SYS_CHAT, name: SYS_CHAT });
+    expect(resolveModel(cfg, chatMission)).toBe(cfg.triageModel);
+    expect(resolveEffort(cfg, chatMission)).toBe(cfg.triageEffort);
+    const own = { ...cfg, triageModel: 'claude-sonnet-5-5', triageEffort: 'medium' as const };
+    expect(resolveModel(own, chatMission)).toBe('claude-sonnet-5-5');
+    expect(resolveEffort(own, chatMission)).toBe('medium');
   });
 
   it('lowers a limit only when the manifest value is lower', () => {

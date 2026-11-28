@@ -66,7 +66,8 @@ describe('list_missions', () => {
     h.registry.reload();
     const out = json(listMissions(ctx));
     expect(out.missions).toEqual([
-      { id: SYS_GENERAL, name: SYS_GENERAL, description: 'Handles any request that no other mission covers', status: 'active', version: 1 },
+      { id: 'sys-chat', name: 'sys-chat', description: 'The first contact of the user: answers simple messages and hands the others over to a mission', status: 'active', version: 1 },
+      { id: SYS_GENERAL, name: SYS_GENERAL, description: 'Handles requests that need web search, current facts or longer work, and that fit no other mission', status: 'active', version: 1 },
       { id: SYS_MISSION_ADMIN, name: SYS_MISSION_ADMIN, description: 'Creates, edits, freezes and deletes missions, and adds missions from the mission library', status: 'active', version: 1 },
       { id: m.id, name: 'news-curator', description: 'Curates my news every morning', status: 'active', version: 1 },
     ]);
@@ -102,6 +103,7 @@ describe('list_catalog', () => {
       'tool:web_fetch',
       'tool:shell',
       'tool:mission_registry',
+      'tool:mission_call',
     ]);
     expect(out.tools[0]).toEqual({ id: 'tool:web_search', credentials: [], operations: [{ action: 'action:web.search', effect: 'read' }] });
     expect(out.tools[3].reservedFor).toEqual([SYS_MISSION_ADMIN]);
@@ -167,7 +169,7 @@ describe('create_mission', () => {
     expect(text).toMatch(/^The mission was not saved, because the manifest has these problems/);
     expect(text).toMatch(/name/);
     expect(h.host.changed).toEqual([]);
-    expect(h.registry.list()).toHaveLength(2);
+    expect(h.registry.list()).toHaveLength(3);
   });
 
   it('lists all catalog problems of a draft whose structure is valid', async () => {

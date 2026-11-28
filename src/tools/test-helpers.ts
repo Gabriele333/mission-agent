@@ -2,9 +2,10 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultConfig, initRootFolder } from '../config/index.js';
-import { createMissionRegistry, MISSION_ADMIN_MANIFEST, type WatchingMissionRegistry } from '../manifest/index.js';
+import { createMissionRegistry, CODE_MANIFESTS, type WatchingMissionRegistry } from '../manifest/index.js';
 import { pathsFor, type Paths } from '../paths.js';
 import type {
+  HandOverResult,
   AgentConfig,
   CodeCatalog,
   MissionId,
@@ -42,6 +43,9 @@ export interface FakeHost extends ToolHost {
   sent: { missionId: MissionId; text: string; filePath?: string }[];
   changed: MissionId[];
   cleanedUp: MissionId[];
+  handedOver: { from: MissionId; target: string }[];
+  /** What a hand-over answers. Default: it works, with the name as given. */
+  handOverResult?: (target: string) => HandOverResult;
 }
 
 export function fakeHost(registry: ToolHost['registry']): FakeHost {
@@ -58,6 +62,11 @@ export function fakeHost(registry: ToolHost['registry']): FakeHost {
     },
     missionChanged: async (id) => {
       host.changed.push(id);
+    },
+    handedOver: [],
+    handOver: async (from, target) => {
+      host.handedOver.push({ from, target });
+      return host.handOverResult?.(target) ?? { ok: true, missionName: target };
     },
   };
   return host;
@@ -109,7 +118,7 @@ export function makeHarness(): Harness {
     paths,
     catalog: codeCatalog,
     config: () => config,
-    codeManifests: [MISSION_ADMIN_MANIFEST],
+    codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => memory.get(k), set: (k, v) => void memory.set(k, v) },
   });
   registry.reload();

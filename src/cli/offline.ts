@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultConfig } from '../config/index.js';
 import { requiredCredentialIds, type CredentialSources } from '../harness/index.js';
-import { isSystemMissionId, MISSION_ADMIN_MANIFEST, parseManifest } from '../manifest/index.js';
+import { CODE_MANIFESTS, isSystemMissionId, parseManifest } from '../manifest/index.js';
 import type { Paths } from '../paths.js';
 import { builtinTools, createCodeCatalog, createToolCatalog } from '../tools/index.js';
 import { chatTrigger, createTriggerCatalog, cronTrigger } from '../triggers/index.js';
@@ -20,7 +20,7 @@ export interface FileMissions {
 }
 
 export function readMissionsFromFiles(paths: Pick<Paths, 'missionsDir'>): FileMissions {
-  const manifests: Manifest[] = [MISSION_ADMIN_MANIFEST];
+  const manifests: Manifest[] = [...CODE_MANIFESTS];
   const problems: string[] = [];
   if (!existsSync(paths.missionsDir)) return { manifests, problems };
   const dirs = readdirSync(paths.missionsDir, { withFileTypes: true })

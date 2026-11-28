@@ -22,7 +22,7 @@ import { findLibraryMission, LibraryMissingError, readLibrary } from '../library
 import {
   createMissionRegistry,
   ManifestValidationError,
-  MISSION_ADMIN_MANIFEST,
+  CODE_MANIFESTS,
   MissionNotFoundError,
   SystemMissionError,
 } from '../manifest/index.js';
@@ -816,7 +816,7 @@ async function libraryCommand(
     paths,
     catalog: codeCatalog(paths, config),
     config: () => config,
-    codeManifests: [MISSION_ADMIN_MANIFEST],
+    codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => hashes.get(k), set: (k, v) => void hashes.set(k, v) },
   });
   const added = registry.install(found.dir);

@@ -86,22 +86,28 @@ The Telegram step of the setup page has three stages:
 2. Paste the token. The page stores it in the macOS Keychain and checks the bot with Telegram at once. To store it from a terminal instead: `mission-agent secret set credential:telegram.bot_token --root ~/agents/ada`.
 3. Connect your account. The page shows a link to your bot and a QR code of the same link. Open it on your phone and press Start. The page sees your account and moves on. You can also send the six-digit code that the page shows to your bot.
 
-The agent writes to you in one chat. A message from a mission other than the general mission starts with the mission's name on its own line. The bot needs no Threaded Mode.
+The agent writes to you in one chat. The bot needs no Threaded Mode.
 
-How a message finds its mission:
+The chat mission is your first contact. It answers simple messages, such as a greeting or a thanks, on a fast model. It hands every other message over to the mission that fits, and then writes "Calling inbox-curator." before that mission's answer. The general agent, shown as `agent`, takes what needs the web, current facts or longer work. A message of a mission starts with the mission's name on its own line. A message of the chat mission has no such line.
 
-- Send the mission's command to write to it: `/inbox_curator check my mail`. The command is the mission's name with each `-` replaced by `_`. The general mission is `/general`.
-- Send the command alone, such as `/inbox_curator`, and your next messages go to that mission.
+The pinned line at the top of the chat shows the current mission, such as `Mission: inbox-curator`. Your messages go to it until you change it:
+
+- Send the mission's command to write to it: `/inbox_curator check my mail`. The command is the mission's name with each `-` replaced by `_`. The system missions are `/chat`, `/agent`, `/mission_admin` and `/self_improve`.
+- Send the command alone, such as `/inbox_curator`, and your next messages go to that mission. `/chat` goes back to the chat mission.
 - Reply to a message of a mission, and your reply goes to that mission.
-- Any other message goes to a fast first step, which picks the mission. It answers a simple message, such as a greeting, at once. Otherwise it writes "Working on it." or "Calling inbox-curator." before the mission's answer.
+- When the chat mission hands a message over, that mission becomes the current one.
+
+When another mission is current, a quick check runs after each message. If the message looks like it belongs to another mission, the agent asks "This looks like a message for agent. Switch?" with two buttons. "Switch to agent" sends the same message there. "Stay with inbox-curator" keeps things as they are, and the agent does not ask again for 10 minutes.
 
 The bot's menu lists the commands. It changes when you add, rename, freeze or delete a mission. `/mission` shows the missions and their commands. While the agent works on your message, Telegram shows that the bot is typing.
+
+In the terminal it works the same way. The terminal prints `Mission: <name>` when the current mission changes, and instead of buttons it says which command to send.
 
 The Telegram part has only been tested with a fake Telegram service so far.
 
 ## Missions
 
-A new agent has two missions: the general mission, and the mission admin. You get more in three ways:
+A new agent has three missions: the chat mission, the general agent and the mission admin. You get more in three ways:
 
 - Ask in the chat, for example "create a mission that sends me the news each morning". The mission admin writes it, and every change waits for your approval.
 - Add one that someone published. Ask the mission admin for it in the chat, or run `mission-agent library add <name> --root ~/agents/ada`. See the [mission library](../mission-library/README.md).

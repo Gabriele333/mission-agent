@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { GENERAL_MANIFEST_YAML } from '../manifest/system.js';
 import type { Paths } from '../paths.js';
-import { SYS_GENERAL, SYS_MISSION_ADMIN, type MissionId } from '../types.js';
+import { SYS_CHAT, SYS_GENERAL, SYS_MISSION_ADMIN, type MissionId } from '../types.js';
 
 function ensureDir(path: string): void {
   mkdirSync(path, { recursive: true });
@@ -30,7 +30,9 @@ export function initRootFolder(paths: Paths): void {
   ensureMissionFolders(paths, SYS_GENERAL);
   ensureFile(paths.manifestFile(SYS_GENERAL), GENERAL_MANIFEST_YAML);
 
-  // The mission admin's manifest is part of the code, so its folder has no manifest file.
+  // The manifests of the chat mission and the mission admin are part of the code, so their folders
+  // have no manifest file. An agent made by an earlier version gets the chat mission's folder here.
+  ensureMissionFolders(paths, SYS_CHAT);
   ensureMissionFolders(paths, SYS_MISSION_ADMIN);
 
   ensureDir(paths.stateDir);

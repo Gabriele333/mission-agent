@@ -450,7 +450,8 @@ describe('Telegram (§5.1 step 3)', () => {
       'stop',
       'pause',
       'resume',
-      'general',
+      'chat',
+      'agent',
       'mission_admin',
     ]);
     expect(r.surface.host).toBeDefined();

@@ -50,7 +50,7 @@ describe('updateManifestText', () => {
     const m = exampleManifest({ status: 'frozen', version: 4, description: 'Sorts my inbox: fast' });
     const out = updateManifestText(EXAMPLE_YAML, m);
     expect(out).toContain('status: frozen\n');
-    expect(out).toContain('description: "Sorts my inbox: fast"   # one line, read by triage (§B.3)');
+    expect(out).toContain('description: "Sorts my inbox: fast"   # one line, read by the chat mission (§B.3)');
     expect(out).toContain('version: 4                             # increases on every edit');
     expect(reparse(out)).toEqual(m);
   });

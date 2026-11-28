@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createConfigHolder, defaultConfig, initRootFolder } from '../config/index.js';
 import { openStore } from '../db/index.js';
-import { createMissionRegistry, MISSION_ADMIN_MANIFEST, type WatchingMissionRegistry } from '../manifest/index.js';
+import { CODE_MANIFESTS, createMissionRegistry, displayName, type WatchingMissionRegistry } from '../manifest/index.js';
 import { pathsFor, type Paths } from '../paths.js';
 import { programVersion } from '../program.js';
 import {
@@ -55,6 +55,7 @@ import {
   type TriggerCatalog,
 } from '../triggers/index.js';
 import {
+  SYS_CHAT,
   SYS_GENERAL,
   type ApprovalQueue,
   type LoadedConfig,
@@ -333,7 +334,7 @@ export function createHarness(options: HarnessOptions): Harness {
     paths,
     catalog: codeCatalog,
     config: cfg,
-    codeManifests: [MISSION_ADMIN_MANIFEST],
+    codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v) },
   });
   const gate = createGate({ paths, config: cfg, catalog: toolCatalog });
@@ -344,9 +345,14 @@ export function createHarness(options: HarnessOptions): Harness {
     paths,
     onError: (err, where) => log(`The local server failed at ${where}: ${errorText(err)}`),
   });
+  /** The name the user sees for a mission (§B.1). */
+  const shownName = (id: MissionId): string | undefined => {
+    const m = registry.get(id);
+    return m === undefined ? undefined : displayName(m);
+  };
   const terminal = createTerminalSurface({
     server,
-    missionName: (id) => registry.get(id)?.name,
+    missionName: shownName,
     onError: (err) => log(`The terminal surface could not pass on a message: ${errorText(err)}`),
     // A chat that connects learns the state of the agent now, so pause notices are not kept for it.
     hello: () => {
@@ -370,7 +376,7 @@ export function createHarness(options: HarnessOptions): Harness {
   function label(missionId: MissionId | null): string {
     const agent = cfg().agentName;
     if (missionId === null) return agent;
-    return `${agent} · ${registry.get(missionId)?.name ?? missionId}`;
+    return `${agent} · ${shownName(missionId) ?? missionId}`;
   }
 
   /** The menu of the user's chat on Telegram: the harness commands and one command per mission (§F.1). */
@@ -436,6 +442,7 @@ export function createHarness(options: HarnessOptions): Harness {
     sendMessage: (missionId, text, filePath) => dispatcher.sendFromRun(missionId, text, filePath),
     cleanUpDeletedMission: (id) => inMissionChain(() => cleanUp(id)),
     missionChanged: () => syncMissions(),
+    handOver: (from, target) => dispatcher.handOver(from, target),
   };
 
   const engine = createRunEngine({
@@ -551,6 +558,8 @@ export function createHarness(options: HarnessOptions): Harness {
   const surfaceHost: SurfaceHost = {
     incoming: (msg) => dispatcher.incoming(msg),
     answerApproval: (id, answer) => approvals.answer(id, answer),
+    answerProposal: (id, choice) => dispatcher.answerProposal(id, choice),
+    currentMissionName: () => dispatcher.currentMissionName(),
     label,
     store,
   };
@@ -585,8 +594,9 @@ export function createHarness(options: HarnessOptions): Harness {
       token: () => cache.get(TELEGRAM_BOT_TOKEN) ?? '',
       userId: () => cfg().telegramUserId,
       dataDir: (id) => paths.dataDir(id),
-      missionName: (id) => registry.get(id)?.name,
+      missionName: shownName,
       generalMissionId: SYS_GENERAL,
+      chatMissionId: SYS_CHAT,
       onError: onTelegramError,
       // The surface publishes the menu when it starts, also after a pairing (§F.1).
       commands: telegramCommands,
@@ -676,7 +686,6 @@ export function createHarness(options: HarnessOptions): Harness {
     approvals.cancelForMission(id, 'the mission was deleted');
     store.deleteMissionState(id);
     for (const prefix of MISSION_STATE_PREFIXES) store.deleteState(prefix + id);
-    if (store.getState(STATE_KEYS.currentChatMission) === id) store.deleteState(STATE_KEYS.currentChatMission);
     known.delete(id);
   }
 
@@ -1113,6 +1122,8 @@ export function createHarness(options: HarnessOptions): Harness {
       for (const id of engine.running()) await engine.stop(id);
       await Promise.race([dispatcher.idle(), delay(200)]);
     }
+    // A run counts as finished at its result. Its SDK process may still be ending (§3.3).
+    await Promise.race([engine.settled(), delay(Math.max(0, deadline - Date.now()))]);
     approvals.cancelAll('the harness is stopping');
     await missionChain.catch(() => undefined);
 

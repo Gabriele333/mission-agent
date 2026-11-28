@@ -24,7 +24,9 @@ import type {
   ToolDefinition,
   ToolHost,
 } from '../types.js';
+import { SYS_CHAT } from '../types.js';
 import { createRunEngine, type RunEngineDeps } from './engine.js';
+import { CHAT_SESSION_IDLE_MS, CHAT_SESSION_STATE_KEY } from './chat-session.js';
 import { isNotLoggedIn } from './login.js';
 import { terminalClaudeCommand } from './sign-in.js';
 import {
@@ -149,6 +151,7 @@ const toolHost: ToolHost = {
   registry: registryOf(undefined),
   cleanUpDeletedMission: async () => {},
   missionChanged: async () => {},
+  handOver: async () => ({ ok: false, reason: 'not in this test' }),
 };
 
 interface Setup {
@@ -825,5 +828,113 @@ describe('redaction', () => {
     expect(row2?.finalText).toBe(`Your token is [${TOKEN_ID}]`);
     expect(JSON.stringify([failed, done])).not.toContain(TOKEN);
     expect(done.finalText).toBe(`Your token is [${TOKEN_ID}]`);
+  });
+});
+
+describe('acting on the result at once (§3.3)', () => {
+  /** A run that gives its result, then keeps its process alive until `release`, then fails late. */
+  function slowEnd() {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const script: Script = async function* () {
+      yield initMsg('s1');
+      yield textMsg('Hi', 'msg_1', 's1');
+      yield resultMsg({ result: 'Hi', sessionId: 's1' });
+      await gate;
+      throw new Error('the process ended with code 1');
+    };
+    return { script, release: () => release() };
+  }
+
+  const ticks = async (n = 20) => {
+    for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  it('finishes the run at the result, ignores a late error, and starts the next run of the mission only after the process ended', async () => {
+    const first = slowEnd();
+    const t = await setup({ scripts: [first.script, ok('Second', 's1')] });
+    const r = await t.engine.run(chat());
+    expect(r.status).toBe('success');
+    expect(r.finalText).toBe('Hi');
+    expect(t.calls).toHaveLength(1);
+    let settled = false;
+    const allEnded = t.engine.settled().then(() => {
+      settled = true;
+    });
+    const next = t.engine.run(chat('again'));
+    await ticks();
+    // The second run waits for the first process to end, so the session is complete.
+    expect(t.calls).toHaveLength(1);
+    expect(settled).toBe(false);
+    first.release();
+    const r2 = await next;
+    expect(r2.status).toBe('success');
+    expect(t.calls).toHaveLength(2);
+    expect(t.calls[1]?.options.resume).toBe('s1');
+    await allEnded;
+    expect(settled).toBe(true);
+    expect(t.store.listRuns({ missionId: ID }).map((row) => row.status)).toEqual(['success', 'success']);
+  });
+
+  it('does not make another mission wait', async () => {
+    const first = slowEnd();
+    const t = await setup({ scripts: [first.script, ok('Other', 's2')] });
+    await t.engine.run(chat());
+    const other = manifest({ id: 'm_2vx8qm4rt6pc', name: 'sell-the-flat' });
+    for (const d of [paths.memoryDir(other.id), paths.dataDir(other.id), paths.skillsDir(other.id)]) mkdirSync(d, { recursive: true });
+    t.registry.current = other;
+    const r = await t.engine.run({ ...chat(), missionId: other.id });
+    expect(r.status).toBe('success');
+    first.release();
+    await t.engine.settled();
+  });
+
+  it('keeps the timing of the call: ready, first output, result, and the counts of rate_limit_event and api_retry', async () => {
+    const script: Script = async function* () {
+      yield initMsg('s1');
+      yield { type: 'rate_limit_event', rate_limit_info: { status: 'allowed' }, uuid: 'u', session_id: 's1' } as unknown as SDKMessage;
+      yield { type: 'system', subtype: 'api_retry', attempt: 1, uuid: 'u2', session_id: 's1' } as unknown as SDKMessage;
+      yield textMsg('Hi', 'msg_1', 's1');
+      yield resultMsg({ result: 'Hi', sessionId: 's1' });
+    };
+    const t = await setup({ scripts: [script] });
+    const r = await t.engine.run(chat());
+    expect(r.timing).toMatchObject({ model: 'claude-opus-5-5', rateLimitEvents: 1, apiRetries: 1 });
+    const tm = r.timing!;
+    expect(tm.readyAt).toBeGreaterThanOrEqual(tm.startedAt);
+    expect(tm.firstOutputAt).toBeGreaterThanOrEqual(tm.readyAt!);
+    expect(tm.resultAt).toBeGreaterThanOrEqual(tm.firstOutputAt!);
+  });
+});
+
+describe('the chat mission (§B.3, §C.3)', () => {
+  const chatManifest = () =>
+    manifest({ id: SYS_CHAT, name: SYS_CHAT, description: 'First contact', version: 1 });
+  const chatRun = (text = 'Hi'): RunRequest => ({ missionId: SYS_CHAT, input: { kind: 'chat', text, surface: 'surface:terminal', data: 'The data.' }, notices: [] });
+
+  it('runs on the triage model, gets its data before the message, and counts its runs per session', async () => {
+    const store = createMemoryStore();
+    const t = await setup({ scripts: [ok('Hello', 'c1')], manifest: chatManifest(), store, tools: catalogOf([]) });
+    await t.engine.run(chatRun());
+    await t.engine.run(chatRun());
+    expect(t.calls[0]?.options.model).toBe('claude-haiku-5-5');
+    expect(t.calls[0]?.options.effort).toBe('low');
+    expect(t.calls[0]?.prompt).toMatch(/\n\nThe data\.\n\nChat message from the user \(surface:terminal\):\nHi$/);
+    expect(JSON.parse(store.getState(CHAT_SESSION_STATE_KEY)!)).toMatchObject({ sessionId: 'c1', runs: 2 });
+    expect(t.calls[1]?.options.resume).toBe('c1');
+  });
+
+  it('starts a new session when the last run ended more than 60 minutes ago', async () => {
+    const store = createMemoryStore();
+    store.setSession(SYS_CHAT, 'c1');
+    const old = new Date(Date.now() - CHAT_SESSION_IDLE_MS - 60_000).toISOString();
+    store.setState(CHAT_SESSION_STATE_KEY, JSON.stringify({ sessionId: 'c1', runs: 3, lastEndedAt: old }));
+    const t = await setup({ scripts: [ok('Hello', 'c2')], manifest: chatManifest(), store });
+    await t.engine.run(chatRun());
+    expect(t.calls[0]?.options.resume).toBeUndefined();
+    expect(store.getSession(SYS_CHAT)).toBe('c2');
+    expect(JSON.parse(store.getState(CHAT_SESSION_STATE_KEY)!)).toMatchObject({ sessionId: 'c2', runs: 1 });
   });
 });

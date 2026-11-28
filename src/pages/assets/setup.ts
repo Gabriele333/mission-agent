@@ -423,7 +423,7 @@ export const SETUP_JS = `'use strict';
     return [
       field('default_model', 'Default model', 'text', { help: 'The model of a mission whose manifest sets none.' }),
       field('default_effort', 'Default effort', 'select', { choices: effortChoices() }),
-      field('triage_model', 'Triage model', 'text', { help: 'The small model that picks the mission of a chat message.' }),
+      field('triage_model', 'Triage model', 'text', { help: 'The fast model of the chat mission and of the scope check.' }),
       field('triage_effort', 'Triage effort', 'select', { choices: effortChoices() }),
     ];
   }
@@ -435,7 +435,7 @@ export const SETUP_JS = `'use strict';
       field('run_limits.max_minutes', 'Time per run, in minutes', 'number', { help: 'A manifest can only lower it.' }),
       field('max_cost_per_day_usd', 'Cost per day, in dollars', 'number', { help: 'For the whole agent. Timers and events start no run after it is reached.' }),
       field('approval_wait_hours', 'Wait for an approval, in hours', 'number', { help: 'An action with no answer is cancelled after this time.' }),
-      field('triage_switch_confidence', 'Triage confidence needed to switch mission', 'number', { help: 'Between 0 and 1.' }),
+      field('triage_switch_confidence', 'Confidence needed to propose another mission', 'number', { help: 'Between 0 and 1.' }),
       field('retries_after_failure', 'Retries after a failed run', 'number'),
       field('max_index_line_chars', 'Longest line in a memory index, in characters', 'number'),
       field('max_note_bytes', 'Largest note file, in bytes', 'number'),
@@ -960,7 +960,7 @@ export const SETUP_JS = `'use strict';
       el('p', { text: 'In a terminal on this computer:' }),
       el('pre', { text: data.commands.chat }),
       t.userId !== null
-        ? el('p', { text: 'On Telegram: write to ' + (t.bot ? '@' + t.bot.username : 'your bot') + '. To write to one mission, send its command, such as /general.' })
+        ? el('p', { text: 'On Telegram: write to ' + (t.bot ? '@' + t.bot.username : 'your bot') + '. To write to one mission, send its command, such as /agent.' })
         : el('p', { className: 'muted', text: 'Telegram is not set up.' }),
     ]);
   }

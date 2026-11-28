@@ -10,6 +10,7 @@ import type {
   IncomingMessage,
   MissionId,
   OutgoingMessage,
+  ProposalView,
   Surface,
   SurfaceHost,
   WorkingSign,
@@ -48,8 +49,16 @@ export const ONE_CHAT_NOTICE_STATE_KEY = 'telegram.one_chat_notice_sent';
 export const ONE_CHAT_NOTICE =
   'Telegram is now one chat with the agent. The old threads keep their messages, but the agent no longer uses them. ' +
   'The agent answers in the thread you last wrote in. You can turn off Threaded Mode in BotFather: open its app, ' +
-  'choose the bot, and open Bot Settings. To write to one mission, send its command, such as /general. ' +
+  'choose the bot, and open Bot Settings. To write to one mission, send its command, such as /agent. ' +
   'The menu of the chat lists the commands.';
+
+/** The state key that holds the id of the pinned message that shows the current mission (§F.1). */
+export const PINNED_STATE_KEY = 'telegram.pinned_message';
+
+/** The text of the pinned message. */
+export function pinnedText(missionName: string): string {
+  return `Mission: ${missionName}`;
+}
 
 /** Telegram shows "typing" for 5 seconds, so the surface sends it again after this time. */
 export const TYPING_REPEAT_MS = 4000;
@@ -96,8 +105,10 @@ export interface TelegramSurfaceOptions {
   dataDir: (missionId: MissionId) => string;
   /** The name of a mission, for the text of an approval request. */
   missionName: (missionId: MissionId) => string | undefined;
-  /** The id of the general mission (`sys-general`). */
+  /** The id of the general agent (`sys-general`), whose thread of the old layout is used before the first message. */
   generalMissionId: MissionId;
+  /** The id of the chat mission (`sys-chat`). Its messages have no label line (§F.1). */
+  chatMissionId?: MissionId;
   /**
    * The list of commands for the menu of the user's chat (§F.1). The surface publishes it at the
    * start and on `missionsChanged`. Without it, the surface publishes nothing.
@@ -128,7 +139,14 @@ interface ShownApproval {
   keys: string[];
 }
 
-type ButtonKind = 'a' | 'r' | 'n';
+/** a, r, n: approve, reject, no reason. s, k: switch, stay (a proposal). */
+type ButtonKind = 'a' | 'r' | 'n' | 's' | 'k';
+
+interface ShownProposal {
+  id: string;
+  messageId: number;
+  text: string;
+}
 
 export function createTelegramSurface(options: TelegramSurfaceOptions): Surface {
   const timers: Timers = {
@@ -138,6 +156,7 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
   const now = options.now ?? Date.now;
   const pollSeconds = options.pollTimeoutSeconds ?? 30;
   const general = options.generalMissionId;
+  const chatMission = options.chatMissionId;
   const apiOptions: Parameters<typeof createTelegramApi>[0] = { token: options.token, timers };
   if (options.fetchFn) apiOptions.fetchFn = options.fetchFn;
   if (options.apiBaseUrl) apiOptions.baseUrl = options.apiBaseUrl;
@@ -156,6 +175,10 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
   /** The signs that the agent works. While one is open, "typing" is sent every 4 seconds. */
   const signs = new Set<{ cap: unknown }>();
   let typingTimer: unknown;
+  /** The proposals of the scope check that show their buttons (§B.3). */
+  const proposals = new Map<string, ShownProposal>();
+  /** The last failure of the pinned line that was reported, so each one is reported once. */
+  let pinProblem: string | undefined;
 
   const report = (err: unknown) => {
     if (err instanceof StoppedError) return;
@@ -192,7 +215,7 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
 
   /**
    * The thread of the user's last message, or undefined for none. Before the first message, it is
-   * the general mission's thread of the old layout when one is stored, else none.
+   * the general agent's thread of the old layout when one is stored, else none.
    */
   function replyThread(): number | undefined {
     const h = requireHost();
@@ -231,9 +254,9 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
     }
   }
 
-  /** The first line of a message: the mission's name, for every mission except the general mission. */
+  /** The first line of a message: the mission's name, for every mission except the chat mission. */
   function labelLine(msg: OutgoingMessage): string | undefined {
-    if (msg.missionId === null || msg.missionId === general) return undefined;
+    if (msg.missionId === null || (chatMission !== undefined && msg.missionId === chatMission)) return undefined;
     return options.missionName(msg.missionId) ?? nameFromLabel(msg.label) ?? msg.missionId;
   }
 
@@ -335,6 +358,112 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
     }
   }
 
+  // ------------------------------------------------------------ the pinned line (§F.1)
+
+  function readPinned(): number | undefined {
+    const n = Number(requireHost().store.getState(PINNED_STATE_KEY));
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  }
+
+  function reportPin(err: unknown): void {
+    if (err instanceof StoppedError) return;
+    const text = err instanceof Error ? err.message : String(err);
+    if (text === pinProblem) return;
+    pinProblem = text;
+    report(new Error(`The pinned line with the current mission could not be updated: ${text}`));
+  }
+
+  /**
+   * Shows the current mission in one pinned message. It edits the stored message; when that
+   * message is gone, it sends and pins a new one. A failure is reported once, and nothing else
+   * stops.
+   */
+  async function showPinned(missionName: string): Promise<void> {
+    if (controller === undefined || controller.signal.aborted) return;
+    try {
+      await enqueue(async () => {
+        const chatId = requireUser();
+        const text = pinnedText(missionName);
+        const stored = readPinned();
+        if (stored !== undefined) {
+          try {
+            await call('editMessageText', { chat_id: chatId, message_id: stored, text }, 3);
+            pinProblem = undefined;
+            return;
+          } catch (err) {
+            if (isNotModified(err)) return;
+            // A refusal means the message is gone or can no longer be edited: a new one is sent.
+            if (!isRefused(err)) throw err;
+          }
+        }
+        const sent = await postText(text, { disable_notification: true });
+        requireHost().store.setState(PINNED_STATE_KEY, String(sent.message_id));
+        await call('pinChatMessage', { chat_id: chatId, message_id: sent.message_id, disable_notification: true }, 3);
+        pinProblem = undefined;
+      });
+    } catch (err) {
+      reportPin(err);
+    }
+  }
+
+  function showPinnedAtStart(): void {
+    let name: string | undefined;
+    try {
+      name = host?.currentMissionName?.();
+    } catch (err) {
+      reportPin(err);
+    }
+    if (name !== undefined) void showPinned(name);
+  }
+
+  // ------------------------------------------------------------ proposals (§B.3)
+
+  async function showProposal(p: ProposalView): Promise<void> {
+    requireHost();
+    requireUser();
+    await enqueue(async () => {
+      const markup = keyboard([
+        [
+          { text: p.switchText, data: `s:${p.id}` },
+          { text: p.stayText, data: `k:${p.id}` },
+        ],
+      ]);
+      const sent = await postText(p.text, { reply_markup: markup });
+      proposals.set(p.id, { id: p.id, messageId: sent.message_id, text: p.text });
+    });
+  }
+
+  async function closeProposal(id: string, outcome: string): Promise<void> {
+    const shown = proposals.get(id);
+    if (shown === undefined) return;
+    proposals.delete(id);
+    try {
+      await call('editMessageText', {
+        chat_id: requireUser(),
+        message_id: shown.messageId,
+        text: appendWithin(shown.text, `\n\n${outcome}`),
+        reply_markup: NO_BUTTONS,
+      });
+    } catch (err) {
+      if (!isNotModified(err)) report(err);
+    }
+  }
+
+  /** A press of "Switch" or "Stay". Code handles it, no model reads it (§B.3). */
+  async function handleProposalPress(query: TgCallbackQuery, kind: 's' | 'k', id: string): Promise<void> {
+    let ok = false;
+    try {
+      ok = requireHost().answerProposal?.(id, kind === 's' ? 'switch' : 'stay') ?? false;
+    } catch (err) {
+      report(err);
+    }
+    await answerQuery(query, ok ? (kind === 's' ? 'Switching.' : 'Staying.') : 'This proposal is no longer open.');
+    if (!ok) {
+      proposals.delete(id);
+      await dropButtons(query);
+    }
+  }
+
   // ------------------------------------------------------------ the sign that the agent works
 
   function sendTyping(): void {
@@ -392,11 +521,11 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
     if (data === undefined) return undefined;
     const at = data.indexOf(':');
     const kind = data.slice(0, at);
-    if (at < 1 || (kind !== 'a' && kind !== 'r' && kind !== 'n')) return undefined;
+    if (at < 1 || !['a', 'r', 'n', 's', 'k'].includes(kind)) return undefined;
     const rest = data.slice(at + 1);
     const id = rest.startsWith('~') ? approvalOfKey.get(rest) : rest;
     if (id === undefined || id === '') return undefined;
-    return { kind, id };
+    return { kind: kind as ButtonKind, id };
   }
 
   function keyboard(rows: { text: string; data: string }[][]): Record<string, unknown> {
@@ -520,6 +649,7 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
   async function handleCallback(query: TgCallbackQuery): Promise<void> {
     if (!isUserCallback(query, options.userId())) return;
     const parsed = parseCallbackData(query.data);
+    if (parsed !== undefined && (parsed.kind === 's' || parsed.kind === 'k')) return handleProposalPress(query, parsed.kind, parsed.id);
     const entry = parsed ? (approvals.get(parsed.id) ?? adopt(query, parsed.id)) : undefined;
     // A press without a message (callback_query_mode "inline") is accepted only for a request shown here.
     if (!query.message && !entry) {
@@ -531,6 +661,9 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
       return;
     }
     switch (parsed.kind) {
+      case 's':
+      case 'k':
+        return;
       case 'a': {
         const ok = answerApproval(parsed.id, { kind: 'approved' });
         await answerQuery(query, ok ? 'Approved.' : NOT_WAITING);
@@ -758,9 +891,10 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
       controller = new AbortController();
       const stop = controller.signal;
       loop = poll(stop).catch(report);
-      // Neither of these holds up the polling. Each reports its own errors.
+      // None of these holds up the polling. Each reports its own errors.
       void publishCommands();
       void sendOneChatNotice();
+      showPinnedAtStart();
     },
 
     async stop() {
@@ -782,6 +916,9 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
     closeApproval,
     missionsChanged: publishCommands,
     showWorking,
+    showProposal,
+    closeProposal,
+    currentMissionChanged: showPinned,
   };
 }
 

@@ -7,6 +7,9 @@ export {
   HARNESS_SERVER,
   mcpToolName,
   MESSAGE_SEND_ACTION,
+  MISSION_CALL_ACTION,
+  MISSION_CALL_SERVER,
+  MISSION_CALL_TOOL,
   MISSION_REGISTRY_SERVER,
   MISSION_REGISTRY_TOOL_ID,
   REGISTRY_ACTION_IDS,
@@ -24,3 +27,4 @@ export {
 } from './ids.js';
 export { missionRegistryTool, type MissionRegistryToolDeps } from './mission-registry.js';
 export { shellTool, webFetchTool, webSearchTool } from './sdk-tools.js';
+export { handOver, missionCallTool } from './mission-call.js';

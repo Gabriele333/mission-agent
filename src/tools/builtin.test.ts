@@ -49,7 +49,7 @@ describe('builtinTools', () => {
   it('declares every operation under the name the SDK reports for it', () => {
     for (const tool of h.tools.alwaysOn().concat(h.tools.toolIds().map((id) => h.tools.get(id) as ToolDefinition))) {
       const declared = tool.operations.map((o) => o.sdkToolName).sort();
-      expect(realNames(tool, SYS_MISSION_ADMIN), tool.id ?? 'always on').toEqual(declared);
+      expect(realNames(tool, tool.reservedFor?.[0] ?? SYS_MISSION_ADMIN), tool.id ?? 'always on').toEqual(declared);
     }
   });
 

@@ -2,14 +2,15 @@ import type { CanUseTool, HookCallback, McpServerConfig, Options } from '@anthro
 import { homedir, userInfo } from 'node:os';
 import type { Paths } from '../paths.js';
 import { DENIED_SDK_TOOLS, FILE_TOOL_NAMES, SKILL_TOOL_NAME } from '../safety/index.js';
-import type {
-  AgentConfig,
-  Effort,
-  LoadedConfig,
-  Manifest,
-  RunInput,
-  RunLimits,
-  ToolProvision,
+import {
+  SYS_CHAT,
+  type AgentConfig,
+  type Effort,
+  type LoadedConfig,
+  type Manifest,
+  type RunInput,
+  type RunLimits,
+  type ToolProvision,
 } from '../types.js';
 
 /** The options builder of §2.1: turns a manifest and the agent configuration into one `query()` call. */
@@ -140,6 +141,8 @@ export function coreMemoryLines(text: string, maxLines: number): string {
 export function buildInputText(input: RunInput, notices: string[], now: Date, timeZone: string): string {
   const parts = [`Date and time: ${formatLocalTime(now, timeZone)}`];
   if (input.kind === 'chat') {
+    // The data of the chat mission comes first, so the user's message is the last thing it reads (§B.3).
+    if (input.data !== undefined && input.data !== '') parts.push(input.data);
     parts.push(`Chat message from the user (${input.surface}):\n${input.text}`);
   } else {
     const count = input.events.length;
@@ -200,12 +203,15 @@ export function mcpServersOf(provisions: ToolProvision[]): Record<string, McpSer
   return out;
 }
 
+/** The chat mission runs on the fast model of the configuration (§4.1). Every other mission on its own or the default. */
 export function resolveModel(cfg: AgentConfig, manifest: Manifest): string {
+  if (manifest.id === SYS_CHAT) return cfg.triageModel;
   const m = manifest.model;
   return typeof m === 'string' && m !== '' && m !== 'default' ? m : cfg.defaultModel;
 }
 
 export function resolveEffort(cfg: AgentConfig, manifest: Manifest): Effort {
+  if (manifest.id === SYS_CHAT) return cfg.triageEffort;
   const e = manifest.effort as string | undefined;
   return typeof e === 'string' && e !== '' && e !== 'default' ? (e as Effort) : cfg.defaultEffort;
 }

@@ -194,7 +194,7 @@ describe('writeConfig', () => {
     expect(text).toContain('agent_name: Ada');
     expect(text).toContain('telegram_user_id: 42');
     expect(text).toContain('run_limits:\n  max_steps: 50');
-    expect(text).toContain('# Model of the triage classifier.');
+    expect(text).toContain('# Model of the chat mission and the scope check.');
     expect(text).not.toMatch(/agentName|runLimits/);
     expect(loadConfig(paths).config).toEqual(config);
   });

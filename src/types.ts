@@ -9,6 +9,9 @@
 /** `m_` plus 12 lowercase base32 characters, or `sys-<name>` for a system mission (§A.4). */
 export type MissionId = string;
 
+/** The chat mission: the first contact of the user in the chat (§4.1). */
+export const SYS_CHAT = 'sys-chat';
+/** The general agent: the mission for work that needs the web, current facts or more time (§4.1). */
 export const SYS_GENERAL = 'sys-general';
 export const SYS_MISSION_ADMIN = 'sys-mission-admin';
 
@@ -145,6 +148,9 @@ export interface MissionRegistry {
 
 // ---------------------------------------------------------------- tools (§A.5)
 
+/** What the hand-over tool tells the model. */
+export type HandOverResult = { ok: true; missionName: string } | { ok: false; reason: string };
+
 export interface OperationDeclaration {
   /** The tool name as the SDK reports it in a tool call, such as `mcp__gmail__send` or `WebSearch`. */
   sdkToolName: string;
@@ -189,6 +195,11 @@ export interface ToolHost {
   registry: MissionRegistry;
   /** Removes what belongs to a deleted mission outside its folder: session, approvals, queued work. */
   cleanUpDeletedMission(id: MissionId): Promise<void>;
+  /**
+   * The hand-over of the chat mission (§B.3): the user's message of the run in progress of
+   * `fromMissionId` goes to the mission named `target`. The harness checks the name.
+   */
+  handOver(fromMissionId: MissionId, target: string): Promise<HandOverResult>;
   /** Called after a mission is created, renamed, frozen or unfrozen, so that surfaces update their list of mission commands. */
   missionChanged(id: MissionId): Promise<void>;
 }
@@ -297,7 +308,16 @@ export interface TriggerDefinition {
 // ---------------------------------------------------------------- runs (§C, §D, §H)
 
 export type RunInput =
-  | { kind: 'chat'; text: string; surface: string }
+  | {
+      kind: 'chat';
+      text: string;
+      surface: string;
+      /**
+       * Data that the harness adds after the message, for the chat mission only: the missions that
+       * take chat and the recent lines of the chat (§B.3). It is not written to the logbook.
+       */
+      data?: string;
+    }
   | { kind: 'events'; events: TriggerEvent[] };
 
 export interface RunRequest {
@@ -325,14 +345,42 @@ export interface RunResult {
   endedAt: string;
   /** True when the run was tried a second time after a failure (§H). */
   retried: boolean;
+  /** When the SDK call of the last attempt reached each step (§H). Unset when no call started. */
+  timing?: CallTiming;
 }
 
-/** Makes one run of one mission through the SDK. The caller holds the mission's turn slot (§C.3). */
+/**
+ * The times of one SDK call, in milliseconds since 1970, and what slowed it (§H). The harness
+ * logs them as durations, with no content of the message.
+ */
+export interface CallTiming {
+  model: string;
+  /** The SDK call was made. */
+  startedAt: number;
+  /** The SDK process was ready: its init message arrived. */
+  readyAt?: number;
+  /** The first output of the model arrived. */
+  firstOutputAt?: number;
+  /** The result arrived. */
+  resultAt?: number;
+  /** How many `rate_limit_event` messages the SDK sent in the call. */
+  rateLimitEvents: number;
+  /** How many `api_retry` messages the SDK sent in the call. */
+  apiRetries: number;
+}
+
+/**
+ * Makes one run of one mission through the SDK. The caller holds the mission's turn slot (§C.3).
+ * A run counts as finished when the SDK's result arrives. Its SDK process may still be ending:
+ * the next run of the same mission waits for that, and `settled` waits for every process.
+ */
 export interface RunEngine {
   run(req: RunRequest): Promise<RunResult>;
   /** Stops the run in progress of a mission. Returns false when there is none. */
   stop(missionId: MissionId): Promise<boolean>;
   running(): MissionId[];
+  /** Resolves when no SDK process of a run is left. */
+  settled(): Promise<void>;
 }
 
 // ---------------------------------------------------------------- store (§E.2.2)
@@ -463,11 +511,32 @@ export interface OutgoingMessage {
   status?: true;
 }
 
+/** A proposal of the scope check to switch mission (§B.3). */
+export interface ProposalView {
+  /** Short and unique, so it fits in a button's data. */
+  id: string;
+  /** "This looks like a message for <P>. Switch?" */
+  text: string;
+  /** "Switch to <P>" */
+  switchText: string;
+  /** "Stay with <M>" */
+  stayText: string;
+}
+
+export type ProposalChoice = 'switch' | 'stay';
+
 /** What a surface can ask of the harness. */
 export interface SurfaceHost {
   /** A chat message or a command (a text that starts with `/`) from the user (§B.1). */
   incoming(msg: IncomingMessage): Promise<void>;
   answerApproval(id: string, answer: ApprovalAnswer): boolean;
+  /**
+   * The press of a button of a proposal. Code handles it, no model reads it. Returns false when
+   * the proposal is no longer open. Optional for tests.
+   */
+  answerProposal?(id: string, choice: ProposalChoice): boolean;
+  /** The display name of the current mission (§B.3). Optional for tests. */
+  currentMissionName?(): string;
   /** `<agent name> · <mission name>`. */
   label(missionId: MissionId | null): string;
   store: Store;
@@ -498,39 +567,47 @@ export interface Surface {
   missionsChanged?(): Promise<void>;
   /** Shows that the agent works, until the sign is stopped. Optional; errors are ignored. */
   showWorking?(): WorkingSign;
+  /** Shows a proposal with its two buttons. Optional: without it the harness sends one line of text. */
+  showProposal?(proposal: ProposalView): Promise<void>;
+  /** Removes the buttons of a proposal and says what happened. */
+  closeProposal?(id: string, outcome: string): Promise<void>;
+  /** The current mission is now the one with this display name (§B.3). Optional; errors are reported. */
+  currentMissionChanged?(displayName: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------- triage (§B.3)
 
-/** One line of the chat, for the fast first step only (§B.3). */
+/** One line of the chat, for the chat mission and the scope check (§B.3). */
 export interface RecentLine {
-  /** `user`, or the name of the mission that wrote the line. */
+  /** `user`, or the display name of the mission that wrote the line. */
   speaker: string;
   text: string;
 }
 
-export interface TriageInput {
+export interface ScopeCheckInput {
   /** The user's message. */
   text: string;
-  /** The active missions that list `trigger:chat`. */
+  /** The active missions that list `trigger:chat`, without the chat mission. `name` is the display name. */
   candidates: Pick<Manifest, 'id' | 'name' | 'description'>[];
-  /** The name of the mission that spoke last: the current mission. */
-  lastMission: string;
+  /** The display name of the current mission. */
+  currentMission: string;
   /** The last lines of the chat, oldest first. */
   recent: RecentLine[];
 }
 
-export interface TriageResult {
+export interface ScopeCheckResult {
   missionId: MissionId;
   /** Between 0 and 1. */
   confidence: number;
-  /** A short answer to send at once. Set only when the classifier picked the general mission. */
-  answer?: string;
   /** True when the model call failed, timed out or gave an answer that could not be read. */
   failed?: true;
+  /** Why it failed, for the log. */
+  error?: string;
+  /** The times of the model call, for the log. */
+  timing?: CallTiming;
 }
 
 export interface Triage {
-  /** Picks a mission among the candidates and, sometimes, answers the message itself (§B.3). */
-  classify(input: TriageInput): Promise<TriageResult>;
+  /** The scope check: does the message belong to another mission than the current one (§B.3)? */
+  checkScope(input: ScopeCheckInput): Promise<ScopeCheckResult>;
 }

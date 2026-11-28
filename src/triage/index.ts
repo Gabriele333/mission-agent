@@ -1,7 +1,6 @@
 export {
   buildTriagePrompt,
   createTriage,
-  MAX_ANSWER_CHARS,
   parseTriageAnswer,
   TRIAGE_TIMEOUT_MS,
   triageSystem,
@@ -10,7 +9,7 @@ export {
   type TriageDeps,
 } from './classify.js';
 export { COMMAND_NAMES, parseCommand, type CommandName, type ParsedCommand } from './commands.js';
-export { chatMissions, decideChatMission, type ChatDecision, type DecideInput } from './decide.js';
+export { chatMissions, decideProposal, type ProposalInput } from './decide.js';
 export {
   COMMAND_MAX_CHARS,
   commandOf,

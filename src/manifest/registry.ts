@@ -36,7 +36,7 @@ export interface MissionRegistryOptions {
   catalog: CodeCatalog;
   config: () => AgentConfig;
   /** Manifests that are part of the code, such as the mission admin's. Never read from or written to a file. */
-  codeManifests: Manifest[];
+  codeManifests: readonly Manifest[];
   /** Remembers the content hash of each manifest file between scans. */
   memory: { get(key: string): string | undefined; set(key: string, value: string): void };
   /** Wait after a file change before the registry scans again. Default 200 ms. */

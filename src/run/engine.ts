@@ -3,29 +3,33 @@ import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { pathsFor, type Paths } from '../paths.js';
 import { MissingCredentialError, MODEL_API_KEY, type SecretCache } from '../secrets/index.js';
-import type {
-  ApprovalAnswer,
-  ApprovalQueue,
-  Gate,
-  GateDecision,
-  LoadedConfig,
-  Manifest,
-  MissionId,
-  MissionRegistry,
-  Redactor,
-  RunEngine,
-  RunInput,
-  RunLimits,
-  RunRequest,
-  RunResult,
-  RunStatus,
-  Store,
-  ToolCall,
-  ToolCatalog,
-  ToolDefinition,
-  ToolHost,
-  ToolProvision,
+import {
+  SYS_CHAT,
+  type ApprovalAnswer,
+  type ApprovalQueue,
+  type Gate,
+  type GateDecision,
+  type LoadedConfig,
+  type Manifest,
+  type MissionId,
+  type MissionRegistry,
+  type Redactor,
+  type RunEngine,
+  type RunInput,
+  type RunLimits,
+  type RunRequest,
+  type RunResult,
+  type RunStatus,
+  type Store,
+  type ToolCall,
+  type ToolCatalog,
+  type ToolDefinition,
+  type ToolHost,
+  type ToolProvision,
+  type CallTiming,
 } from '../types.js';
+import { countChatRun, startFreshChatSession } from './chat-session.js';
+import { TimingRecorder } from './timing.js';
 import { RunClock } from './clock.js';
 import { configDirFor, notLoggedInText } from './login.js';
 import { MessageCollector, errorText, type UsageTotals } from './messages.js';
@@ -59,7 +63,10 @@ export interface RunEngineDeps {
   log?: (text: string) => void;
 }
 
-/** How long the engine waits for the SDK to end after an interrupt or a result before it closes it. */
+/**
+ * How long the engine waits for the SDK to end after an interrupt or a result before it closes it.
+ * After a result the run already counts as finished; this only ends a process that hangs.
+ */
 const CLOSE_AFTER_MS = 15_000;
 /** The longest input text kept in a logbook row. */
 const MAX_LOG_INPUT_CHARS = 2000;
@@ -91,6 +98,11 @@ function budgetLeft(limits: RunLimits, used: Pick<AttemptOutcome, 'steps' | 'usa
 }
 
 interface AttemptOutcome {
+  rateLimitEvents?: number;
+  apiRetries?: number;
+  /** Resolves when the SDK process of the attempt has ended. Never rejects. */
+  ended?: Promise<void>;
+  timing?: CallTiming;
   status: RunStatus;
   error?: string;
   loginFailure: boolean;
@@ -107,6 +119,22 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
   const now = deps.now ?? (() => new Date());
   const timeZone = deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
   const active = new Map<MissionId, ActiveRun>();
+  /**
+   * The SDK processes that may still be ending after their result, per mission. The next run of
+   * the same mission waits for its entry, so the session on disk is complete before it is resumed.
+   */
+  const ending = new Map<MissionId, Promise<void>>();
+  const allEnding = new Set<Promise<void>>();
+
+  function track(missionId: MissionId, ended: Promise<void>): void {
+    const p = ended.catch(() => undefined);
+    allEnding.add(p);
+    ending.set(missionId, p);
+    void p.then(() => {
+      allEnding.delete(p);
+      if (ending.get(missionId) === p) ending.delete(missionId);
+    });
+  }
 
   async function run(req: RunRequest): Promise<RunResult> {
     const startedAt = now();
@@ -119,6 +147,9 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     const entry: ActiveRun = {};
     active.set(req.missionId, entry);
     try {
+      // The SDK process of the mission's previous run may still be ending.
+      const previous = ending.get(req.missionId);
+      if (previous !== undefined) await previous;
       return await runMission(req, manifest, entry, startedAt);
     } finally {
       if (entry.closeTimer !== undefined) clearTimeout(entry.closeTimer);
@@ -160,6 +191,8 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     }
 
     const clock = new RunClock(limits.maxMinutes * 60_000, () => halt(entry, 'time'), () => now().getTime());
+    // The chat mission starts a new session after a long pause or many runs (§C.3).
+    if (manifest.id === SYS_CHAT) safe(() => void startFreshChatSession(deps.store, now()));
     let sessionId = deps.store.getSession(manifest.id);
     let notices = [...req.notices];
     let retriesLeft = Math.max(0, Math.floor(cfg.retriesAfterFailure));
@@ -185,6 +218,10 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       const outcome = await attempt({ req, manifest, loaded, provisions, sessionId, apiKey, notices, entry, clock, limits, budget });
       last = outcome;
       addUp(sum, outcome);
+      // A later attempt resumes the same session, so it waits until this process has ended.
+      const waitForEnd = async () => {
+        if (outcome.ended !== undefined) await outcome.ended;
+      };
 
       if (outcome.sessionNotFound && sessionId !== undefined && !freshSessionTried) {
         // The saved session is gone. Start a new one once. This is not a retry (§C.3).
@@ -196,6 +233,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
         budget = left;
         freshSessionTried = true;
         sessionNote = `The saved session ${sessionId} was not found, so a new session was started.`;
+        await waitForEnd();
         safe(() => deps.store.deleteSession(manifest.id));
         sessionId = undefined;
         notices = [...req.notices, 'The earlier conversation of this mission could not be found. This is a new conversation.'];
@@ -221,6 +259,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
         retriesLeft -= 1;
         retried = true;
         notices = [...req.notices, `The harness is trying this run again because the previous attempt failed: ${outcome.error ?? 'unknown error'}`];
+        await waitForEnd();
         continue;
       }
       break;
@@ -236,6 +275,12 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     } else final = { ...sum, status: last?.status ?? 'failed', error: last?.error, loginFailure: last?.loginFailure ?? false };
     final.finalText = last?.finalText ?? '';
     final.sessionId = sessionId;
+    // The run counts as finished now. Its SDK process may still be ending (§3.3).
+    if (last?.ended !== undefined) track(manifest.id, last.ended);
+    if (last?.timing !== undefined) {
+      final.timing = { ...last.timing, rateLimitEvents: sum.rateLimitEvents ?? 0, apiRetries: sum.apiRetries ?? 0 };
+    }
+    if (manifest.id === SYS_CHAT) safe(() => countChatRun(deps.store, sessionId, now()));
     if (final.status === 'failed' && sessionNote !== undefined) final.error = `${final.error ?? 'The run failed.'} Note: ${sessionNote}`;
     return finish(req, manifest, startedAt, final, retried);
   }
@@ -380,6 +425,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       await inputDone;
     }
 
+    const recorder = new TimingRecorder(built.model);
     let q: RunQuery;
     try {
       q = queryFn({ prompt: input(), options: built.options });
@@ -390,27 +436,59 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     entry.query = q;
     if (entry.stopReason !== undefined) halt(entry, entry.stopReason);
     clock.start();
-    try {
-      for await (const msg of q) {
-        collector.add(msg);
-        if (deps.onMessage) safe(() => deps.onMessage?.(missionId, msg));
-        if (msg.type === 'result') {
-          endInput();
-          armClose(entry);
+
+    // The run acts on the result at once. The SDK process then ends in the background: the
+    // messages after the result are still read, and a late error is kept out of the run.
+    let gotResult = false;
+    let resultArrived: () => void = () => {};
+    const resultSeen = new Promise<void>((resolve) => {
+      resultArrived = resolve;
+    });
+    let hangTimer: ReturnType<typeof setTimeout> | undefined;
+    const ended = (async () => {
+      try {
+        for await (const msg of q) {
+          if (gotResult) continue;
+          collector.add(msg);
+          recorder.note(msg);
+          if (deps.onMessage) safe(() => deps.onMessage?.(missionId, msg));
+          if (msg.type === 'result') {
+            gotResult = true;
+            endInput();
+            // A process that does not end by itself is closed.
+            hangTimer = setTimeout(() => {
+              try {
+                q.close();
+              } catch {
+                // Already closed.
+              }
+            }, CLOSE_AFTER_MS);
+            resultArrived();
+          }
         }
+      } catch (err) {
+        // After an error result the SDK also throws. The result is already read.
+        if (!gotResult) collector.thrown = err;
+      } finally {
+        endInput();
+        if (hangTimer !== undefined) clearTimeout(hangTimer);
       }
-    } catch (err) {
-      // After an error result the SDK also throws. The result is already read.
-      collector.thrown = err;
+    })();
+    try {
+      await Promise.race([ended, resultSeen]);
     } finally {
       clock.pause();
-      endInput();
       entry.query = undefined;
       if (entry.closeTimer !== undefined) clearTimeout(entry.closeTimer);
       entry.closeTimer = undefined;
     }
 
-    return classify(collector, entry, a.limits, a.loaded.config.modelLogin, configDir, missionId);
+    const outcome = classify(collector, entry, a.limits, a.loaded.config.modelLogin, configDir, missionId);
+    outcome.ended = ended;
+    outcome.timing = recorder.timing;
+    outcome.rateLimitEvents = recorder.timing.rateLimitEvents;
+    outcome.apiRetries = recorder.timing.apiRetries;
+    return outcome;
   }
 
   function classify(
@@ -507,6 +585,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     };
     if (o.sessionId !== undefined) result.sessionId = o.sessionId;
     if (error !== undefined) result.error = error;
+    if (o.timing !== undefined) result.timing = o.timing;
     try {
       deps.store.insertRun({
         missionId: manifest.id,
@@ -585,6 +664,9 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     },
     running() {
       return [...active.keys()];
+    },
+    async settled() {
+      while (allEnding.size > 0) await Promise.allSettled([...allEnding]);
     },
   };
 }
@@ -680,6 +762,8 @@ function addUp(sum: AttemptOutcome, o: AttemptOutcome): void {
     outputTokens: sum.usage.outputTokens + o.usage.outputTokens,
   };
   sum.steps += o.steps;
+  sum.rateLimitEvents = (sum.rateLimitEvents ?? 0) + (o.rateLimitEvents ?? 0);
+  sum.apiRetries = (sum.apiRetries ?? 0) + (o.apiRetries ?? 0);
   for (const t of o.toolsCalled) if (!sum.toolsCalled.includes(t)) sum.toolsCalled.push(t);
 }
 

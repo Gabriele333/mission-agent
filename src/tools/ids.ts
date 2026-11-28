@@ -31,6 +31,10 @@ export const HARNESS_SERVER = 'harness';
 export const SEND_MESSAGE_TOOL = 'send_message';
 export const DELETE_FILE_TOOL = 'delete_file';
 
+/** The server of the hand-over tool of the chat mission (§B.3). */
+export const MISSION_CALL_SERVER = 'mission_call';
+export const MISSION_CALL_TOOL = 'call_mission';
+
 export const MISSION_REGISTRY_SERVER = 'mission_registry';
 export const REGISTRY_TOOLS = {
   listMissions: 'list_missions',
@@ -48,6 +52,7 @@ export const REGISTRY_TOOLS = {
 // ---------------------------------------------------------------- action ids
 
 export const MESSAGE_SEND_ACTION = 'action:message.send';
+export const MISSION_CALL_ACTION = 'action:mission.call';
 export const FILE_DELETE_ACTION = 'action:file.delete';
 export const WEB_SEARCH_ACTION = 'action:web.search';
 export const WEB_FETCH_ACTION = 'action:web.fetch';

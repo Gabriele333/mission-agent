@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defaultConfig, DEFAULT_CORE_TEXT, initRootFolder } from '../../src/config/index.js';
 import { createMemoryStore } from '../../src/db/index.js';
-import { createMissionRegistry, generateMissionId, MISSION_ADMIN_MANIFEST } from '../../src/manifest/index.js';
+import { createMissionRegistry, generateMissionId, CODE_MANIFESTS } from '../../src/manifest/index.js';
 import { pathsFor, type Paths } from '../../src/paths.js';
 import { checkModelLogin, createRunEngine } from '../../src/run/index.js';
 import { createApprovalQueue, createGate } from '../../src/safety/index.js';
@@ -167,7 +167,7 @@ beforeAll(async () => {
     paths,
     catalog: codeCatalog,
     config: () => config,
-    codeManifests: [MISSION_ADMIN_MANIFEST],
+    codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => hashes.get(k), set: (k, v) => void hashes.set(k, v) },
   });
   registry.reload();
@@ -210,6 +210,7 @@ beforeAll(async () => {
       registry,
       cleanUpDeletedMission: async () => {},
       missionChanged: async () => {},
+      handOver: async () => ({ ok: false, reason: 'There is no hand-over in this test.' }),
     },
     secrets,
     redactor: createRedactor(() => secrets.valuesForRedaction()),

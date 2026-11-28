@@ -10,11 +10,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../src/harness/index.js';
+import { STATE_KEYS } from '../../src/harness/state.js';
 import { createMemorySecretStore } from '../../src/secrets/index.js';
 import { readServerFile } from '../../src/server/index.js';
 import { collectEvents, waitFor, type EventCollector } from '../../src/server/test-helpers.js';
 import { REGISTRY_ACTION_IDS } from '../../src/tools/index.js';
-import { SYS_GENERAL } from '../../src/types.js';
+import { SYS_CHAT, SYS_GENERAL } from '../../src/types.js';
 
 const MODEL = 'claude-haiku-5-5';
 const NEW_MISSION = 'haiku-notes';
@@ -112,19 +113,45 @@ describe('the harness with the real model', () => {
     expect(harness.status().paused).toBe(false);
   });
 
-  it('(a) the general mission answers a chat message', async () => {
+  it('(a) the chat mission answers a simple chat message itself', async () => {
     const from = events().length;
     await say('What is 2 plus 2? Answer with the digit only.');
-    const reply = await next(from, (e) => e.event === 'message' && e.data.missionId === SYS_GENERAL, 'the answer of sys-general');
-    expect(reply.data.label).toBe('Ada · sys-general');
+    const reply = await next(from, (e) => e.event === 'message' && e.data.missionId === SYS_CHAT, 'the answer of the chat mission');
+    expect(reply.data.label).toBe('Ada · chat');
     expect(reply.data.text).toContain('4');
     await harness.settle();
+    expect(events().slice(from).some((e) => isText(e) && (e.data.text ?? '').startsWith('Calling '))).toBe(false);
+  });
+
+  it('(a2) the chat mission hands a question about current facts over to the general agent', async () => {
+    let from = events().length;
+    await say('What changed in the newest Node.js release? Look it up and answer in two lines.');
+    const calling = await next(from, (e) => isText(e) && e.data.text === 'Calling agent.', 'the Calling line');
+    expect(calling.data.missionId ?? null).toBeNull();
+    const reply = await next(from, (e) => e.event === 'message' && e.data.missionId === SYS_GENERAL, 'the answer of the general agent');
+    expect(reply.data.label).toBe('Ada · agent');
+    expect(events().indexOf(calling)).toBeLessThan(events().indexOf(reply));
+    await harness.settle();
+    // The chat mission's own final text was not sent.
+    expect(events().slice(from).filter((e) => e.event === 'message' && e.data.missionId === SYS_CHAT)).toEqual([]);
+    expect(harness.store.getState(STATE_KEYS.currentChatMission)).toBe(SYS_GENERAL);
+    from = events().length;
+    await say('/chat');
+    await next(from, (e) => isText(e) && e.data.text === 'Your next messages go to chat.', 'the switch back');
+  });
+
+  it('(a3) back on the chat mission, a greeting gets its own answer, also after a hand-over', async () => {
+    const from = events().length;
+    await say('Hello again!');
+    await next(from, (e) => e.event === 'message' && e.data.missionId === SYS_CHAT, 'the answer of the chat mission');
+    await harness.settle();
+    expect(events().slice(from).some((e) => isText(e) && (e.data.text ?? '').startsWith('Calling '))).toBe(false);
   });
 
   it('(b) the mission admin creates a mission after an approval that shows the manifest', async () => {
     let from = events().length;
     await say('/mission sys-mission-admin');
-    await next(from, (e) => isText(e) && e.data.text === 'The current mission is now sys-mission-admin.', 'the switch');
+    await next(from, (e) => isText(e) && e.data.text === 'The current mission is now mission-admin.', 'the switch');
     from = events().length;
     await say(
       `Create a mission now, without questions. Name: ${NEW_MISSION}. Description: Writes short notes. ` +
@@ -149,7 +176,6 @@ describe('the harness with the real model', () => {
     await say(`/mission ${NEW_MISSION}`);
     await next(from, (e) => isText(e) && e.data.text === `The current mission is now ${NEW_MISSION}.`, 'the switch');
     from = events().length;
-    // A greeting could get a direct answer of the general mission (§B.3), so the message is a task of the mission.
     await say('Write a short note about tea.');
     const reply = await next(from, (e) => e.event === 'message' && e.data.missionId === newId, 'the answer of the new mission');
     expect(reply.data.label).toBe(`Ada · ${NEW_MISSION}`);
@@ -193,7 +219,7 @@ describe('the harness with the real model', () => {
   it('(f) the mission admin deletes the mission after an approval that lists what is removed', async () => {
     let from = events().length;
     await say('/mission sys-mission-admin');
-    await next(from, (e) => isText(e) && e.data.text === 'The current mission is now sys-mission-admin.', 'the switch');
+    await next(from, (e) => isText(e) && e.data.text === 'The current mission is now mission-admin.', 'the switch');
     from = events().length;
     await say(`Delete the mission ${NEW_MISSION} now, without questions.`);
     const approval = await next(from, (e) => e.event === 'approval', 'the approval request');

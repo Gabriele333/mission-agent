@@ -73,7 +73,7 @@ const limitsSchema = z
 
 const fields = {
   name: z.string().describe('Short, lowercase, words joined by hyphens, unique, such as "news-curator". Must not start with "sys-".'),
-  description: z.string().describe('One line that says what the mission is for. Triage reads it to route chat messages.'),
+  description: z.string().describe('One line that says what the mission is for. The chat mission and the scope check read it to route chat messages.'),
   triggers: z.array(triggerSchema).describe('What starts a run of the mission. List "trigger:chat" so the user can talk to it.'),
   tools: z.array(z.string()).describe('Tool ids from list_catalog. The message tool, the delete tool and the file tools are always there: do not list them.'),
   context: z
@@ -275,7 +275,7 @@ export function listCatalog(deps: MissionRegistryToolDeps): ToolResult {
         name:
           'Lowercase letters and digits, words joined by hyphens, at most 32 characters, unique, not starting with "sys-". ' +
           'The name gives the mission its chat command, with each hyphen replaced by an underscore, so it cannot be ' +
-          'general, mission, stop, pause, resume, improve, start, mission-admin or self-improve.',
+          'chat, agent, mission, stop, pause, resume, improve, start, mission-admin or self-improve.',
         descriptionMaxChars: config.maxDescriptionChars,
         instructionsMaxChars: config.maxInstructionsChars,
         limitsMax: {

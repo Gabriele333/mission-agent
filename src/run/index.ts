@@ -48,3 +48,5 @@ export {
   type SignInSpawnOptions,
   type SignInState,
 } from './sign-in.js';
+export { CHAT_SESSION_IDLE_MS, CHAT_SESSION_MAX_RUNS, CHAT_SESSION_STATE_KEY, countChatRun, startFreshChatSession } from './chat-session.js';
+export { TimingRecorder, timingLine } from './timing.js';

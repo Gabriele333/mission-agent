@@ -1,12 +1,12 @@
-import { isSystemMissionId, SYSTEM_MISSION_IDS } from '../manifest/ids.js';
+import { displayName, isSystemMissionId, SYSTEM_MISSION_IDS } from '../manifest/ids.js';
 import { CHAT_TRIGGER_ID } from '../triggers/chat.js';
-import { SYS_GENERAL, type Manifest } from '../types.js';
+import { SYS_CHAT, SYS_GENERAL, type Manifest } from '../types.js';
 import { COMMAND_NAMES, type CommandName } from './commands.js';
 
 /**
- * The command of each mission (§B.1, §F.1). It is the mission's name with each `-` replaced by
- * `_`. The general mission's command is `/general`. The other system missions drop the `sys-`
- * prefix in the same way, so `sys-mission-admin` has `/mission_admin`.
+ * The command of each mission (§B.1, §F.1). It is the mission's display name with each `-`
+ * replaced by `_`. A system mission shows without `sys-`, and the general agent shows as `agent`,
+ * so the system missions have `/chat`, `/agent`, `/mission_admin` and `/self_improve`.
  */
 
 /** Telegram's limit for a command: 1 to 32 characters of lowercase letters, digits and underscores. */
@@ -31,9 +31,7 @@ export const HARNESS_COMMAND_HELP: Record<(typeof MENU_HARNESS_COMMANDS)[number]
 
 /** The command word that a mission's name gives, before any check. */
 export function rawCommand(m: Pick<Manifest, 'id' | 'name'>): string {
-  if (m.id === SYS_GENERAL) return 'general';
-  const name = isSystemMissionId(m.id) && m.name.startsWith('sys-') ? m.name.slice(4) : m.name;
-  return name.replaceAll('-', '_');
+  return displayName(m).replaceAll('-', '_');
 }
 
 /** The commands of the system missions. No other mission may use one of them. */
@@ -85,13 +83,14 @@ export interface MenuCommand {
 
 /**
  * The list of commands for the menu of Telegram (§F.1): the harness commands, then one command
- * for each active mission that takes chat, the general mission first. `left` counts the commands
+ * for each active mission that takes chat, the chat mission first and the general agent second. `left` counts the commands
  * that did not fit in Telegram's limit of 100.
  */
 export function menuCommands(manifests: Manifest[]): { commands: MenuCommand[]; left: number } {
   const all: MenuCommand[] = MENU_HARNESS_COMMANDS.map((c) => ({ command: c, description: HARNESS_COMMAND_HELP[c] }));
   const chat = manifests.filter((m) => m.status === 'active' && m.triggers.some((t) => t.use === CHAT_TRIGGER_ID));
-  chat.sort((a, b) => Number(b.id === SYS_GENERAL) - Number(a.id === SYS_GENERAL));
+  const rank = (m: Manifest) => (m.id === SYS_CHAT ? 0 : m.id === SYS_GENERAL ? 1 : 2);
+  chat.sort((a, b) => rank(a) - rank(b));
   for (const m of chat) {
     const command = commandOf(m);
     if (command === undefined) continue;

@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultConfig, DEFAULT_CORE_TEXT } from '../config/index.js';
 import { pathsFor, type Paths } from '../paths.js';
 import { MODEL_API_KEY } from '../secrets/index.js';
-import type { AgentConfig, LoadedConfig } from '../types.js';
+import type { AgentConfig, CallTiming, LoadedConfig } from '../types.js';
 import { checkModelLogin, createModelCaller, ModelCallError, type ModelLoginDeps } from './login.js';
-import { errorAssistantMsg, fakeQuery, initMsg, resultMsg, type Script } from './test-helpers.js';
+import { errorAssistantMsg, fakeQuery, initMsg, resultMsg, textMsg, type Script } from './test-helpers.js';
 import { terminalClaudeCommand } from './sign-in.js';
 
 let tmp: string;
@@ -101,6 +101,32 @@ describe('createModelCaller', () => {
     expect(err).toBeInstanceOf(ModelCallError);
     expect((err as ModelCallError).notLoggedIn).toBe(true);
     expect((err as ModelCallError).message).toMatch(/^Not logged in: /);
+  });
+
+  it('returns at the result while the process still ends, and keeps a late error out', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let ended = false;
+    const { d } = deps('subscription', undefined, [async function* () {
+      yield initMsg('s');
+      yield textMsg('{"mission":"agent","confidence":0.9}');
+      yield resultMsg({ result: '{"mission":"agent","confidence":0.9}' });
+      await gate;
+      ended = true;
+      throw new Error('the process ended with code 1');
+    }]);
+    const timings: CallTiming[] = [];
+    const text = await createModelCaller(d)('x', { model: 'claude-haiku-5-5', effort: 'low', onTiming: (t) => timings.push(t) });
+    expect(text).toBe('{"mission":"agent","confidence":0.9}');
+    expect(ended).toBe(false);
+    expect(timings).toHaveLength(1);
+    expect(timings[0]).toMatchObject({ model: 'claude-haiku-5-5', rateLimitEvents: 0, apiRetries: 0 });
+    expect(timings[0]!.resultAt).toBeGreaterThanOrEqual(timings[0]!.readyAt!);
+    release();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(ended).toBe(true);
   });
 
   it('throws on another failure', async () => {

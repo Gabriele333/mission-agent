@@ -1,6 +1,7 @@
 import type { Paths } from '../paths.js';
 import type { ToolDefinition } from '../types.js';
 import { harnessTool } from './harness-tools.js';
+import { missionCallTool } from './mission-call.js';
 import { missionRegistryTool, type MissionRegistryToolDeps } from './mission-registry.js';
 import { shellTool, webFetchTool, webSearchTool } from './sdk-tools.js';
 
@@ -24,5 +25,6 @@ export function builtinTools(deps: BuiltinToolDeps): ToolDefinition[] {
     webFetchTool(),
     shellTool(),
     missionRegistryTool({ config: deps.config, catalog: deps.catalog, triggers: deps.triggers }),
+    missionCallTool(),
   ];
 }

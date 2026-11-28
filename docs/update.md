@@ -58,6 +58,14 @@ Version 0.2.1 changes how the agent writes to you on Telegram. It no longer uses
 
 Nothing in your root folder changes. The threads that the earlier version created stay in Telegram with their messages, and the harness deletes none of them. After the update, the agent sends you one message that explains this. It writes where you last wrote, so you can go on in an old thread or leave it. You can turn off Threaded Mode for the bot in BotFather, but you do not need to.
 
+## From version 0.2.1
+
+Version 0.2.2 makes the chat faster. A new system mission, the chat mission, is your first contact. It answers simple messages itself on a fast model, and hands the others over to the mission that fits. The general mission is now called the general agent, shown as `agent`. Its command `/general` is now `/agent`, and `/chat` goes back to the chat mission. See [Telegram](configure.md#telegram).
+
+Your messages go to the current mission, which a pinned line in Telegram shows. After the update, the current mission is the chat mission. When another mission is current and a message looks like it belongs elsewhere, the agent offers to switch, with two buttons.
+
+Nothing moves on disk. The general agent keeps its id, its folder, its manifest file, its memory and its session. The harness creates the folder `missions/sys-chat/` at the first start. The chat mission's manifest is part of the program and has no file. You do not need to do anything.
+
 ## Repair
 
 ```

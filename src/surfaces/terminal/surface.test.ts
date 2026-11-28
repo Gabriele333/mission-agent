@@ -129,6 +129,16 @@ describe('terminal surface', () => {
     ]);
   });
 
+  it('prints one line when the current mission changes, and shows no proposal buttons', async () => {
+    const h = await harness();
+    const c = await connect(h);
+    await waitFor(() => h.surface.clientCount() === 1, 'the client');
+    await h.surface.currentMissionChanged!('inbox-curator');
+    await waitFor(() => c.events.length === 1, 'the line');
+    expect(c.events[0]).toMatchObject({ event: 'notice', data: { text: 'Mission: inbox-curator' } });
+    expect(h.surface.showProposal).toBeUndefined();
+  });
+
   it('passes a message or a command to the host and answers at once', async () => {
     const h = await harness();
     let release: () => void = () => {};

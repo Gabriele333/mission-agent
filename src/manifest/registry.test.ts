@@ -15,7 +15,7 @@ import {
   SystemMissionError,
   type WatchingMissionRegistry,
 } from './registry.js';
-import { MISSION_ADMIN_MANIFEST } from './system.js';
+import { CODE_MANIFESTS, MISSION_ADMIN_MANIFEST } from './system.js';
 import { EXAMPLE_YAML, fakeCatalog } from './test-helpers.js';
 
 const EXAMPLE_ID = 'm_k7q3zp2xw9ha';
@@ -30,7 +30,7 @@ function makeRegistry(catalog: CodeCatalog = fakeCatalog()): WatchingMissionRegi
     paths,
     catalog,
     config: () => defaultConfig('Ada'),
-    codeManifests: [MISSION_ADMIN_MANIFEST],
+    codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => memory.get(k), set: (k, v) => void memory.set(k, v) },
     watchDebounceMs: 50,
   });
@@ -70,10 +70,11 @@ afterEach(() => {
 });
 
 describe('reload', () => {
-  it('lists the general mission from its file and the mission admin from the code', () => {
+  it('lists the general agent from its file, and the chat mission and the mission admin from the code', () => {
     registry.reload();
     expect(registry.errors()).toEqual([]);
-    expect(registry.list().map((m) => m.id)).toEqual(['sys-general', 'sys-mission-admin']);
+    expect(registry.list().map((m) => m.id)).toEqual(['sys-chat', 'sys-general', 'sys-mission-admin']);
+    expect(registry.get('sys-chat')?.tools).toEqual(['tool:mission_call']);
     expect(registry.get('sys-mission-admin')?.tools).toEqual(['tool:mission_registry']);
     expect(registry.getByName('sys-general')?.id).toBe('sys-general');
     expect(registry.get('m_none')).toBeUndefined();
@@ -129,7 +130,7 @@ describe('reload', () => {
   it('needs the folder name to equal the id', () => {
     writeMission('m_2vx8qm4rt6pc', EXAMPLE_YAML);
     registry.reload();
-    expect(registry.list()).toHaveLength(2);
+    expect(registry.list()).toHaveLength(3);
     expect(registry.errors()[0]?.message).toBe(`id "${EXAMPLE_ID}" must be the same as the folder name "m_2vx8qm4rt6pc".`);
   });
 
@@ -152,6 +153,7 @@ describe('reload', () => {
     registry.reload();
     expect(registry.get('sys-mission-admin')).toBeUndefined();
     expect(registry.errors()).toEqual([
+      { source: 'sys-chat', message: 'tools[0] "tool:mission_call" does not exist in the harness.' },
       { source: 'sys-mission-admin', message: 'tools[0] "tool:mission_registry" does not exist in the harness.' },
     ]);
   });
@@ -188,7 +190,7 @@ describe('reload', () => {
   it('works when the missions folder does not exist', () => {
     rmSync(paths.missionsDir, { recursive: true });
     registry.reload();
-    expect(registry.list().map((m) => m.id)).toEqual(['sys-mission-admin']);
+    expect(registry.list().map((m) => m.id)).toEqual(['sys-chat', 'sys-mission-admin']);
   });
 });
 
@@ -351,7 +353,7 @@ describe('create', () => {
   it('refuses a name that cannot be a chat command, with a clear message', () => {
     const long = 'a'.repeat(33);
     expect(() => registry.create(draft({ name: long }))).toThrow(/would have 33 characters.*at most 32 characters/);
-    for (const name of ['mission', 'stop', 'pause', 'resume', 'improve', 'start', 'general', 'mission-admin', 'self-improve']) {
+    for (const name of ['mission', 'stop', 'pause', 'resume', 'improve', 'start', 'chat', 'agent', 'mission-admin', 'self-improve']) {
       expect(() => registry.create(draft({ name })), name).toThrow(/command/);
     }
     expect(registry.create(draft({ name: 'a'.repeat(32) })).name).toBe('a'.repeat(32));
