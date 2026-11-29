@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
+import { callMcpTool, copyExampleTool, declaration, writeTool } from '../tools/own/test-helpers.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openStore } from '../db/index.js';
 import { initRootFolder } from '../config/index.js';
@@ -587,5 +588,102 @@ describe('the check for a newer release (chapter 7.4)', () => {
     await h.start();
     expect(h.status().version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(h.store.getState(STATE_KEYS.releaseCheckedAt)).toBeUndefined();
+  });
+});
+
+describe('own tools (chapter 7.6)', () => {
+  const WORD_KEY = 'credential:word_count.key';
+
+  it('starts with a broken tool, tells the user, and keeps the mission that lists it from loading', async () => {
+    agentYaml();
+    const paths = pathsFor(root);
+    copyExampleTool(paths.toolsDir);
+    writeTool(paths.toolsDir, 'broken', { 'tool.json': declaration('broken'), 'index.mjs': 'throw new Error("cannot start");' });
+    const id = 'm_bbbbbbbbbbbb';
+    mkdirSync(paths.missionDir(id), { recursive: true });
+    writeFileSync(
+      paths.manifestFile(id),
+      `id: ${id}\nname: uses-broken\ndescription: d\nversion: 1\nstatus: active\ntriggers:\n  - use: trigger:chat\ntools:\n  - tool:broken\ncontext:\n  instructions: x\nsignals: []\ngates: []\n`,
+    );
+    const h = make({ secrets: createMemorySecretStore({ [WORD_KEY]: 'k' }) });
+    await h.start();
+    expect(h.status().paused).toBe(false);
+    expect(h.ownTools().loaded.map((t) => t.id)).toEqual(['tool:word_count']);
+    expect(h.ownTools().broken).toEqual([expect.objectContaining({ name: 'broken', reason: 'The module index.mjs could not be loaded: cannot start' })]);
+    expect(h.catalogs.tools.toolIds()).toContain('tool:word_count');
+    expect(logs.some((l) => l.includes('Refused the own tool in tools/broken'))).toBe(true);
+    expect(h.registry.get(id)).toBeUndefined();
+    expect(h.registry.errors().map((e) => e.message).join('\n')).toContain('tools[0] "tool:broken" is not loaded: the tool is broken: The module index.mjs could not be loaded');
+  });
+
+  it('runs a mission with the example tool through the gate: a read runs, a change waits for the approval', async () => {
+    writeFileSync(join(root, 'agent.yaml'), 'agent_name: Ada\nmodel_login: subscription\ndefault_surface: terminal\n');
+    copyExampleTool(pathsFor(root).toolsDir);
+    const plain = scriptedQuery(simpleAnswers());
+    const results: { name: string; hook: string; text?: string; isError?: boolean }[] = [];
+    const run = fakeQuery([
+      async function* (ctx) {
+        yield initMsg('s1');
+        const server = ctx.call.options.mcpServers?.tool_word_count as McpSdkServerConfigWithInstance;
+        const read = await ctx.useTool('mcp__tool_word_count__count_words', { text: 'a b c d' });
+        results.push({ name: 'count_words', hook: read.hook, ...(read.ran ? await callMcpTool(server, 'count_words', { text: 'a b c d' }) : {}) });
+        const change = await ctx.useTool('mcp__tool_word_count__save_count', { count: 4, label: 'four' });
+        results.push({ name: 'save_count', hook: change.hook, ...(change.ran ? await callMcpTool(server, 'save_count', { count: 4, label: 'four' }) : {}) });
+        yield resultMsg({ result: 'done', sessionId: 's1' });
+      },
+    ]);
+    const queryFn: QueryFn = (p) => (Array.isArray(p.options.tools) && p.options.tools.length === 0 ? plain.queryFn(p) : run.queryFn(p));
+    const h = createHarness({ root, secretStore: createMemorySecretStore({ [WORD_KEY]: 'word-count-test-key-value' }), queryFn, log: (t) => logs.push(t), stopWaitMs: 2000 });
+    started.push(h);
+    await h.start();
+    const m = h.registry.create({
+      name: 'counter',
+      description: 'Counts words',
+      triggers: [{ use: 'trigger:chat' }],
+      tools: ['tool:word_count'],
+      context: { instructions: 'Count words.' },
+      signals: [],
+      gates: [],
+    });
+    await h.settle();
+    const stream = await chatStream(h);
+    await post(h, '/api/chat/message', { text: `/mission ${m.name}` });
+    await waitFor(() => textsOf(stream).some((t) => t.includes('current mission is now')), 'the switch');
+    await post(h, '/api/chat/message', { text: 'count a b c d' });
+    await waitFor(() => stream.events.some((e) => e.event === 'approval'), 'the approval request');
+    const approval = stream.events.find((e) => e.event === 'approval')?.data as { id: string; text: string };
+    expect(approval.text).toContain('action:text.save_count');
+    expect(results).toEqual([{ name: 'count_words', hook: 'allow', text: 'The text has 4 words.', isError: false }]);
+    await post(h, `/api/chat/approvals/${approval.id}`, { decision: 'approve' });
+    await waitFor(() => results.length === 2, 'the change');
+    expect(results[1]).toMatchObject({ name: 'save_count', hook: 'ask', isError: false });
+    expect(results[1]?.text).toMatch(/^Saved the count 4 with the receipt [0-9a-f]{16}\.$/);
+    const csv = readFileSync(join(pathsFor(root).dataDir(m.id), 'word-counts.csv'), 'utf8');
+    expect(csv).toContain(',4,four,');
+    expect(csv).not.toContain('word-count-test-key-value');
+    await h.settle();
+    expect(h.store.listRuns({ missionId: m.id })[0]?.status).toBe('success');
+  });
+
+  it('does not start a run of a mission whose tool has no credential value', async () => {
+    agentYaml();
+    copyExampleTool(pathsFor(root).toolsDir);
+    const h = make();
+    await h.start();
+    const m = h.registry.create({
+      name: 'counter',
+      description: 'Counts words',
+      triggers: [{ use: 'trigger:cron', at: '0 7 * * *' }],
+      tools: ['tool:word_count'],
+      context: { instructions: 'Count words.' },
+      signals: [],
+      gates: [],
+    });
+    await h.settle();
+    h.handleEvent(m.id, { triggerId: 'trigger:cron', key: 'k1', time: new Date().toISOString(), summary: 'The timer fired.', data: {} });
+    await h.settle();
+    const row = h.store.listRuns({ missionId: m.id })[0];
+    expect(row?.status).toBe('failed');
+    expect(row?.error).toContain('The run did not start: Missing credential: credential:word_count.key');
   });
 });

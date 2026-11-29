@@ -6,7 +6,7 @@ import type { Paths } from '../paths.js';
 import type { AgentConfig } from '../types.js';
 
 /**
- * What the Settings page reads and writes in the agent configuration (§A.1, §5.6).
+ * What the Settings page reads and writes in the agent configuration (§A.1, §5.8).
  * Keys are the keys of agent.yaml. A key of `run_limits` is written with a dot, as `run_limits.max_steps`.
  * The configuration module checks every value. Its error texts are shown next to the field.
  */

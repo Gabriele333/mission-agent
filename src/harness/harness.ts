@@ -44,7 +44,8 @@ import {
   type TelegramSurfaceOptions,
 } from '../surfaces/telegram/index.js';
 import { createTerminalSurface, TERMINAL_SURFACE_ID, type TerminalSurface } from '../surfaces/terminal/index.js';
-import { builtinTools, createCodeCatalog, createToolCatalog } from '../tools/index.js';
+import { builtinTools, createCodeCatalog, createSwitchableToolCatalog, createToolCatalog } from '../tools/index.js';
+import { catalogWithOwnTools, loadOwnTools, ownToolProblem, type OwnToolsState } from '../tools/own/index.js';
 import { createTriage, menuCommands } from '../triage/index.js';
 import type { ReleaseCheck } from '../update/check.js';
 import { compareVersions, parseVersion } from '../update/version.js';
@@ -218,6 +219,10 @@ export interface Harness {
   signIn: SignIn;
   /** The tools and triggers of the harness (§A.5, §B.2). */
   catalogs: { tools: ToolCatalog; triggers: TriggerCatalog };
+  /** The own tools that loaded at the last start, and those that were refused (chapter 7.6). */
+  ownTools(): OwnToolsState;
+  /** The ids of the tools that come with the harness. */
+  builtinToolIds(): string[];
   /** The timer runs that were missed while the harness was stopped, reported at this start. */
   missedTimerRuns(): MissedTimerRun[];
   /** Replaces any stored secret value found in a text with the credential's id. */
@@ -339,8 +344,7 @@ export function createHarness(options: HarnessOptions): Harness {
   const triggerDefs = [cronTrigger, chatTrigger];
   // `catalog` is read only when a tool runs, after the catalog below exists.
   let tools: ToolCatalog | undefined;
-  const toolCatalog: ToolCatalog = createToolCatalog(
-    builtinTools({
+  const builtinDefs = builtinTools({
       paths,
       config: cfg,
       catalog: () => {
@@ -348,11 +352,15 @@ export function createHarness(options: HarnessOptions): Harness {
         return tools;
       },
       triggers: () => triggerDefs,
-    }),
-  );
+    });
+  const builtinCatalog = createToolCatalog(builtinDefs);
+  // The own tools join at each start (chapter 7.6). Every part of the harness keeps this one object.
+  const toolCatalog = createSwitchableToolCatalog(builtinCatalog);
   tools = toolCatalog;
+  let ownTools: OwnToolsState = { loaded: [], broken: [] };
+  const reportedBrokenTools = new Set<string>();
   const triggerCatalog = createTriggerCatalog(triggerDefs);
-  const codeCatalog = createCodeCatalog(toolCatalog, triggerCatalog);
+  const codeCatalog = createCodeCatalog(toolCatalog, triggerCatalog, (id) => ownToolProblem(paths, ownTools, id));
   const sources: CredentialSources = { tools: toolCatalog, triggers: triggerCatalog };
   const registry = createMissionRegistry({
     paths,
@@ -762,6 +770,33 @@ export function createHarness(options: HarnessOptions): Harness {
     known.delete(id);
   }
 
+  /** Loads the user's own tools from `tools/` (chapter 7.6). A broken tool never stops the start. */
+  async function loadOwn(): Promise<void> {
+    let load;
+    try {
+      load = await loadOwnTools({ paths, takenIds: builtinCatalog.toolIds(), redact: safeRedact });
+    } catch (err) {
+      load = { loaded: [], broken: [{ name: 'tools', reason: `The own tools could not be loaded: ${errorText(err)}` }] };
+    }
+    const result = catalogWithOwnTools(builtinDefs, load);
+    toolCatalog.replace(result.catalog);
+    ownTools = { loaded: result.loaded, broken: result.broken, loadedAt: now().toISOString() };
+    for (const t of result.loaded) log(`Loaded the own tool ${t.id} from tools/${t.name}.`);
+    for (const b of result.broken) log(`Refused the own tool in tools/${b.name}: ${b.reason}`);
+  }
+
+  /** Tells the user once about each own tool that could not be loaded at this start. */
+  async function reportBrokenTools(): Promise<void> {
+    for (const b of ownTools.broken) {
+      const key = `${b.name}: ${b.reason}`;
+      if (reportedBrokenTools.has(key)) continue;
+      reportedBrokenTools.add(key);
+      await dispatcher.notifyUser(
+        `The own tool in tools/${b.name} was not loaded: ${b.reason} A mission that lists it does not run. See the Tools section of the Settings page.`,
+      );
+    }
+  }
+
   function reportManifestErrors(): void {
     const current = new Set<string>();
     for (const e of registry.errors()) {
@@ -1054,6 +1089,7 @@ export function createHarness(options: HarnessOptions): Harness {
     missed = [];
     configSeen = configFingerprint();
     readConfig();
+    await loadOwn();
     registry.reload();
     known = snapshot(registry.list());
 
@@ -1129,6 +1165,7 @@ export function createHarness(options: HarnessOptions): Harness {
         registry.get(r.missionId) === undefined ? null : r.missionId,
       );
     }
+    await reportBrokenTools();
     reportManifestErrors();
     if (loaded !== undefined) await checkAllCredentials();
 
@@ -1333,6 +1370,8 @@ export function createHarness(options: HarnessOptions): Harness {
     checkLogin: checkLoginNow,
     signIn,
     catalogs: { tools: toolCatalog, triggers: triggerCatalog },
+    ownTools: () => ownTools,
+    builtinToolIds: () => builtinCatalog.toolIds(),
     missedTimerRuns: () => [...missed],
     redact: (text) => redactor.redact(text),
     release: { checkNow: checkReleaseNow, last: releaseInfo },

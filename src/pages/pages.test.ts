@@ -12,6 +12,8 @@ import { DASHBOARD_HTML, PROGRESS_HTML, SETTINGS_HTML } from './assets/html.js';
 import { PROGRESS_JS } from './assets/progress.js';
 import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
+import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
+import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { STYLE_CSS } from './assets/style.js';
 import { PAGE_CSP } from './index.js';
@@ -71,6 +73,8 @@ describe('the rules of both pages (§J.3)', () => {
         '/pages/dashboard.js',
         '/pages/settings.js',
         '/pages/settings-missions.js',
+        '/pages/settings-memory.js',
+        '/pages/settings-tools.js',
         '/pages/settings-records.js',
         '/pages/settings-start.js',
         '/pages/style.css',
@@ -100,7 +104,7 @@ describe('the rules of both pages (§J.3)', () => {
     );
     for (const html of [SETTINGS_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-      expect(scripts.length).toBe(html === SETTINGS_HTML ? 5 : 2);
+      expect(scripts.length).toBe(html === SETTINGS_HTML ? 7 : 2);
       for (const s of scripts) {
         expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z-]+\.js"/);
         expect(s[2]).toBe('');
@@ -116,6 +120,8 @@ describe('the rules of both pages (§J.3)', () => {
       ['common.js', COMMON_JS],
       ['settings.js', SETTINGS_JS],
       ['settings-missions.js', SETTINGS_MISSIONS_JS],
+      ['settings-memory.js', SETTINGS_MEMORY_JS],
+      ['settings-tools.js', SETTINGS_TOOLS_JS],
       ['settings-records.js', SETTINGS_RECORDS_JS],
       ['settings-start.js', SETTINGS_START_JS],
       ['dashboard.js', DASHBOARD_JS],

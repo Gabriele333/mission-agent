@@ -25,13 +25,20 @@ import {
   MAX_SHARE_FILE_BYTES,
   MAX_SHARED_CONTENT_BYTES,
   MAX_SHARED_FILES,
+  ownToolsOf,
   readShareFile,
   setManifestKeys,
   shareList,
   writeSharedFiles,
   type ReadShare,
+  type SharedTool,
 } from './mission-file.js';
+import { manifestsOnDisk } from './settings-tools.js';
+import { installTool } from './tool-file.js';
+import { checkDeclaration } from '../tools/own/format.js';
+import { fingerprintOfContents } from '../tools/own/folder.js';
 import type { PageRoute } from './setup-routes.js';
+import { sendBuiltShare } from './share-file.js';
 
 /**
  * The routes of the Missions section of the Settings page (§5.2). The user acts in person, behind
@@ -88,7 +95,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   const now = options.now ?? (() => new Date());
   const windowMs = options.transferWindowMs ?? 30 * 60_000;
   // The last download of the shared file of each mission, for the second step of a transfer.
-  const shared = new Map<MissionId, number>();
+  const shared = new Map<MissionId, { at: number; tools: { id: string; name: string }[] }>();
   const record = (action: string, target: string, summary: string) =>
     h.recordChange({ source: 'settings', section: 'missions', action, target, summary });
 
@@ -220,7 +227,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       manifest: m,
       text: text ?? null,
       removal: isSystemMissionId(m.id) ? null : removal(m),
-      share: shareList(h.paths, m.id, { memory: true, data: true }),
+      share: shareList(h.paths, m.id, { memory: true, data: true, tools: true }, m.tools),
+      ownTools: ownToolsOf(h.paths, m),
       catalog: catalog(),
     });
   };
@@ -398,24 +406,21 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (m === undefined) return;
     if (refuseSystem(m, res, 'shared or transferred')) return;
     const body = bodyObject(req.body);
-    const choice = { memory: body?.memory === true, data: body?.data === true };
+    const choice = { memory: body?.memory === true, data: body?.data === true, tools: body?.tools === true };
     const built = buildShareFile(h.paths, m, choice, programVersion() ?? 'unknown', now());
     if (!built.ok) return fail(res, 400, built.error);
     // Only the download of step 1 of a transfer opens step 2. A plain share removes nothing.
-    if (body?.transfer === true) shared.set(m.id, now().getTime());
-    const parts = ['the manifest', 'the skills', ...(choice.memory ? ['the memory'] : []), ...(choice.data ? ['the data'] : [])];
+    const tools = choice.tools ? ownToolsOf(h.paths, m) : [];
+    if (body?.transfer === true) shared.set(m.id, { at: now().getTime(), tools });
+    const parts = [
+      'the manifest',
+      'the skills',
+      ...(choice.memory ? ['the memory'] : []),
+      ...(choice.data ? ['the data'] : []),
+      ...(tools.length > 0 ? [`the own tools ${tools.map((t) => t.id).join(', ')}`] : []),
+    ];
     record(body?.transfer === true ? 'transfer-download' : 'share', m.id, `Wrote the shared file of ${m.name}, with ${parts.join(', ')}: ${built.value.files.length} file(s).`);
-    // The answer is the file itself. Its parts are sent one after the other, so no second copy is
-    // made. The headers name the file and say what is in it. They hold ASCII only.
-    const r = res.raw;
-    r.statusCode = 200;
-    r.setHeader('Content-Type', 'application/json; charset=utf-8');
-    r.setHeader('Content-Length', built.value.bytes);
-    r.setHeader('X-Mission-File-Name', encodeURIComponent(built.value.fileName));
-    r.setHeader('X-Mission-Files', String(built.value.files.length));
-    r.setHeader('X-Mission-Skipped', encodeURIComponent(JSON.stringify(built.value.skipped)));
-    for (const part of built.value.parts) r.write(part);
-    r.end();
+    sendBuiltShare(res.raw, built.value, 'Mission');
   };
 
   const postTransfer: RouteHandler = async (req, res) => {
@@ -423,8 +428,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (m === undefined) return;
     if (refuseSystem(m, res, 'transferred')) return;
     const body = bodyObject(req.body);
-    const at = shared.get(m.id);
-    if (at === undefined || now().getTime() - at > windowMs) {
+    const step1 = shared.get(m.id);
+    if (step1 === undefined || now().getTime() - step1.at > windowMs) {
       return fail(res, 409, 'Do step 1 first: download the file for the transfer. A transfer removes the mission only after that download, in the last 30 minutes.');
     }
     if (body?.saved !== true) return fail(res, 400, 'Confirm that the shared file is saved.');
@@ -436,11 +441,59 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       return registryFail(res, err, 'The transfer');
     }
     shared.delete(m.id);
-    record('transfer', m.id, `Transferred the mission ${m.name}: its file was downloaded, and the mission is removed here.`);
-    res.json({ ok: true, notice: notice ?? null });
+    // An own tool that went with the file is removed here when no other mission lists it (§5.2).
+    const others = manifestsOnDisk(h.paths);
+    const removedTools: string[] = [];
+    const keptTools: { id: string; missions: string[] }[] = [];
+    for (const t of step1.tools) {
+      const users = others.filter((o) => o.id !== m.id && o.tools.includes(t.id)).map((o) => o.name);
+      if (users.length > 0) {
+        keptTools.push({ id: t.id, missions: users });
+        continue;
+      }
+      rmSync(h.paths.toolDir(t.name), { recursive: true, force: true });
+      removedTools.push(t.id);
+      h.recordChange({ source: 'settings', section: 'tools', action: 'remove', target: t.id, summary: `Removed the own tool ${t.id} with the transfer of the mission ${m.name}.` });
+    }
+    record(
+      'transfer',
+      m.id,
+      `Transferred the mission ${m.name}: its file was downloaded, and the mission is removed here.` +
+        (removedTools.length > 0 ? ` Removed its own tools ${removedTools.join(', ')}.` : '') +
+        (keptTools.length > 0 ? ` Kept ${keptTools.map((k) => k.id).join(', ')}, which other missions list.` : ''),
+    );
+    res.json({ ok: true, notice: notice ?? null, removedTools, keptTools, restart: removedTools.length > 0 });
   };
 
   // ------------------------------------------------------------ add from a shared file
+
+  /** What happens to each own tool of a shared mission here: new, or kept because this agent has its id. */
+  function toolsOf(read: ReadShare) {
+    return read.tools.map((t: SharedTool) => {
+      const decl = t.files.find((f) => f.path === 'tool.json');
+      let parsed: ReturnType<typeof checkDeclaration>;
+      try {
+        parsed = checkDeclaration(JSON.parse(decl?.content.toString('utf8') ?? 'null'));
+      } catch {
+        parsed = { ok: false, problems: ['tool.json is not valid JSON.'] };
+      }
+      const exists =
+        h.builtinToolIds().includes(t.id) ||
+        h.catalogs.tools.get(t.id) !== undefined ||
+        existsSync(h.paths.toolDir(t.name)) ||
+        existsSync(join(h.paths.archivedToolsDir, t.name));
+      const problems = parsed.ok ? (parsed.declaration.id === t.id ? [] : [`Its tool.json declares ${parsed.declaration.id}.`]) : parsed.problems;
+      return {
+        id: t.id,
+        name: t.name,
+        files: t.files.map((f) => ({ path: f.path, size: f.size })),
+        exists,
+        problems: exists ? [] : problems,
+        actions: parsed.ok ? parsed.declaration.operations.map((o) => o.action) : [],
+        declarationText: decl?.content.toString('utf8') ?? null,
+      };
+    });
+  }
 
   function previewOf(read: ReadShare) {
     const takenId = h.registry.get(read.mission.id) !== undefined || existsSync(h.paths.missionDir(read.mission.id));
@@ -452,7 +505,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       createdAt: read.createdAt,
       manifestText: read.manifestText,
       removedAllows: read.removedAllows,
-      files: [{ path: 'manifest.yaml', size: Buffer.byteLength(read.manifestText) }, ...read.files.map((f) => ({ path: f.path, size: f.size }))],
+      files: [
+        { path: 'manifest.yaml', size: Buffer.byteLength(read.manifestText) },
+        ...read.files.map((f) => ({ path: f.path, size: f.size })),
+        ...read.tools.flatMap((t) => t.files.map((f) => ({ path: `tools/${t.name}/${f.path}`, size: f.size }))),
+      ],
+      tools: toolsOf(read),
+      formatVersion: read.formatVersion,
       idTaken: takenId || !isValidMissionId(read.mission.id),
       name: nameInManifest,
       nameTaken: h.registry.getByName(nameInManifest) !== undefined,
@@ -480,16 +539,42 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       do id = generateMissionId();
       while (h.registry.get(id) !== undefined || existsSync(h.paths.missionDir(id)));
     }
+    // Each own tool that is new here is code. The user types the ids of these tools to confirm (§5.2).
+    const tools = preview.tools;
+    const fresh = tools.filter((t) => !t.exists);
+    const broken = fresh.filter((t) => t.problems.length > 0);
+    if (broken.length > 0) return fail(res, 400, `The tool ${broken[0]?.id} in the file cannot be added: ${broken[0]?.problems.join(' ')}`);
+    const typed = (req.query.get('confirmTools') ?? '').split(',').map((x) => x.trim()).filter((x) => x !== '');
+    const want = fresh.map((t) => t.id).sort();
+    if (fresh.length > 0 && JSON.stringify([...typed].sort()) !== JSON.stringify(want)) {
+      return fail(res, 400, `Type the id of each new tool to confirm: ${want.join(', ')}.`, { needsTools: want });
+    }
     const statusInFile = /^status:\s*(\w+)/m.exec(read.value.manifestText)?.[1];
     const text = setManifestKeys(read.value.manifestText, { id, name, version: 1, status: statusInFile === 'frozen' ? 'frozen' : 'active' });
+    const written: string[] = [];
+    for (const t of fresh) {
+      const files = read.value.tools.find((x) => x.id === t.id)?.files ?? [];
+      const done = installTool(h.paths, t.name, { files }, fingerprintOfContents(files));
+      if (!done.ok) {
+        for (const name of written) rmSync(h.paths.toolDir(name), { recursive: true, force: true });
+        return fail(res, 400, `The tool ${t.id} could not be written, so the mission was not added: ${done.error}`);
+      }
+      written.push(t.name);
+    }
+    // A tool that is not loaded yet loads at the next start. The mission waits for it (§A.4).
+    const pendingTools = tools.filter((t) => h.catalogs.tools.get(t.id) === undefined).map((t) => ({ id: t.id, actions: t.actions }));
+    const undoTools = () => {
+      for (const name of written) rmSync(h.paths.toolDir(name), { recursive: true, force: true });
+    };
     const stage = mkdtempSync(join(h.paths.stateDir, 'import-'));
     let added: Manifest;
     try {
       const head = read.value.files.filter((f) => f.path === 'README.md' || f.path.startsWith('skills/'));
       writeSharedFiles(stage, [{ path: 'manifest.yaml', content: Buffer.from(text) }, ...head]);
       try {
-        added = h.registry.install(stage);
+        added = h.registry.install(stage, { pendingTools });
       } catch (err) {
+        undoTools();
         return registryFail(res, err, 'The mission');
       }
       const rest = read.value.files.filter((f) => f.path.startsWith('memory/') || f.path.startsWith('data/'));
@@ -498,6 +583,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
         writeSharedFiles(h.paths.missionDir(added.id), rest, new Set(['memory/MEMORY.md']));
       } catch (err) {
         await removeMission(added).catch(() => undefined);
+        undoTools();
         return fail(res, 400, `The memory and the data could not be written, so the mission was not added: ${errorText(err)}`);
       }
     } finally {
@@ -509,10 +595,24 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       added.id,
       `Added the mission ${added.name} from a shared file, with ${read.value.files.length + 1} file(s).` +
         (id !== read.value.mission.id ? ` It got the new id ${id}.` : '') +
-        (allows.length > 0 ? ` Removed gate:allow for ${allows.join(', ')}.` : ''),
+        (allows.length > 0 ? ` Removed gate:allow for ${allows.join(', ')}.` : '') +
+        (written.length > 0 ? ` Added the own tools ${fresh.map((t) => t.id).join(', ')}, which load at the next start.` : '') +
+        (tools.some((t) => t.exists) ? ` Kept the tools that this agent has: ${tools.filter((t) => t.exists).map((t) => t.id).join(', ')}.` : ''),
     );
+    for (const t of fresh) {
+      h.recordChange({ source: 'settings', section: 'tools', action: 'add-from-mission-file', target: t.id, summary: `Added the own tool ${t.id} with the mission ${name}. It loads at the next start.` });
+    }
     const notice = await changed();
-    res.json({ ok: true, mission: summaryOf(added), removedAllows: allows, newId: id !== read.value.mission.id, notice: notice ?? null });
+    res.json({
+      ok: true,
+      mission: summaryOf(added),
+      removedAllows: allows,
+      newId: id !== read.value.mission.id,
+      notice: notice ?? null,
+      toolsAdded: fresh.map((t) => t.id),
+      toolsKept: tools.filter((t) => t.exists).map((t) => t.id),
+      restart: pendingTools.length > 0,
+    });
   };
 
   // Paths without a mission id come first, so "import" and "library" are never read as an id.

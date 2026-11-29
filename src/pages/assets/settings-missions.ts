@@ -342,9 +342,14 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       const name = el('input', { id: 'import-name', type: 'text', value: p.name, autocomplete: 'off', spellcheck: false });
       const nameError = el('div');
       if (p.nameTaken) nameError.appendChild(el('p', { className: 'error', attrs: { role: 'alert' }, text: 'The name ' + p.name + ' is taken by a mission here. Choose another name.' }));
+      const fresh = (p.tools || []).filter(function (t) { return !t.exists; });
+      const toolInputs = fresh.map(function (t, i) {
+        return { id: t.id, input: el('input', { id: 'import-tool-' + i, type: 'text', autocomplete: 'off', spellcheck: false }) };
+      });
       const add = el('button', { type: 'button', text: 'Add this mission', on: { click: async function () {
         add.disabled = true;
-        const r = await MA.api('POST', '/api/settings/missions/import?name=' + encodeURIComponent(name.value.trim()), file, { sendAsIs: true });
+        const confirmTools = toolInputs.map(function (t) { return t.input.value.trim(); }).join(',');
+        const r = await MA.api('POST', '/api/settings/missions/import?name=' + encodeURIComponent(name.value.trim()) + '&confirmTools=' + encodeURIComponent(confirmTools), file, { sendAsIs: true });
         add.disabled = false;
         if (!r.ok) {
           MA.replace(nameError, el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }));
@@ -353,6 +358,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         const parts = ['The mission ' + r.data.mission.name + ' is added from the shared file.'];
         if (r.data.newId) parts.push('Its id was taken here, so it got a new id.');
         if (r.data.removedAllows.length > 0) parts.push('gate:allow was removed for ' + r.data.removedAllows.join(', ') + '. Those actions ask you first.');
+        if (r.data.toolsAdded && r.data.toolsAdded.length > 0) parts.push('The own tools ' + r.data.toolsAdded.join(', ') + ' are added. They load at the next start of the agent, and the mission waits for them. Restart the agent in Tools.');
+        if (r.data.toolsKept && r.data.toolsKept.length > 0) parts.push('This agent has ' + r.data.toolsKept.join(', ') + ' already. Those tools are kept as they are here.');
         say('ok', parts.join(' '));
         shell.go('/settings/missions/' + r.data.mission.id);
       } } });
@@ -369,6 +376,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         p.idTaken ? el('p', { className: 'help', text: 'This agent already has a mission with the id of the file, so the new mission gets a new id. Nothing is replaced.' }) : null,
         el('h3', { text: 'The manifest' }),
         el('pre', { className: 'log', text: p.manifestText }),
+        (p.tools || []).length > 0 ? toolsPart(p.tools, toolInputs) : null,
         el('h3', { text: 'The files' }),
         table([{ text: 'Path' }, { text: 'Size', num: true }], fileRows),
         el('div', { className: 'field' }, [el('label', { htmlFor: 'import-name', text: 'Name of the new mission' }), name, nameError]),
@@ -381,6 +389,26 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       el('p', { className: 'help', text: 'A file that another agent wrote with Share or Transfer. Its name ends in .mission.json. It has at most ' + MA.bytes(limits.fileBytes) + ', and its files add up to at most ' + MA.bytes(limits.contentBytes) + '.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: 'import-file', text: 'Shared file' }), input]),
       result,
+    ]);
+  }
+
+  /** The own tools of a shared mission: the warning about code, and a typed id for each new tool. */
+  function toolsPart(tools, inputs) {
+    return el('div', null, [
+      el('h3', { text: 'The own tools' }),
+      el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [
+        el('strong', { text: 'This file holds code. ' }),
+        'An own tool runs inside the agent, with the same access as the agent: the files of every mission, the database and the credentials. Add it only when you trust who wrote it.',
+      ]),
+      el('ul', { className: 'facts' }, tools.map(function (t) {
+        return el('li', null, [
+          el('code', { text: t.id }),
+          t.exists ? ': this agent has a tool with this id. It is kept, and the one in the file is not written.' : ': new here, ' + t.files.length + ' file(s). It loads at the next start of the agent.',
+        ]);
+      })),
+      inputs.map(function (t) {
+        return el('div', { className: 'field' }, [el('label', { htmlFor: t.input.id, text: 'Type the id of the tool, ' + t.id + ', to add its code' }), t.input]);
+      }),
     ]);
   }
 
@@ -533,10 +561,12 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     const files = d.share.files;
     const memory = el('input', { id: 'share-memory', type: 'checkbox' });
     const data = el('input', { id: 'share-data', type: 'checkbox' });
+    const own = d.ownTools || [];
+    const tools = el('input', { id: 'share-tools', type: 'checkbox', disabled: own.length === 0 });
     const result = el('div');
     async function download(transfer) {
       MA.replace(result, el('p', { className: 'muted', attrs: { role: 'status' }, text: 'Writing the shared file.' }));
-      const r = await MA.api('POST', '/api/settings/missions/' + m.id + '/share', { memory: !!memory.checked, data: !!data.checked, transfer: !!transfer }, { file: true });
+      const r = await MA.api('POST', '/api/settings/missions/' + m.id + '/share', { memory: !!memory.checked, data: !!data.checked, tools: !!tools.checked, transfer: !!transfer }, { file: true });
       if (!r.ok) {
         MA.replace(result, el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }));
         return false;
@@ -571,7 +601,10 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
           MA.replace(transferBox, el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }));
           return;
         }
-        say('ok', 'The mission ' + m.name + ' is transferred. It is removed here. Add it to the other agent from the shared file.');
+        const parts = ['The mission ' + m.name + ' is transferred. It is removed here. Add it to the other agent from the shared file.'];
+        if (r.data.removedTools && r.data.removedTools.length > 0) parts.push('Its own tools ' + r.data.removedTools.join(', ') + ' are removed here. The change waits for a restart of the agent.');
+        (r.data.keptTools || []).forEach(function (k) { parts.push('The tool ' + k.id + ' stays here, because ' + k.missions.join(', ') + ' list it.'); });
+        say('ok', parts.join(' '));
         shell.go('/settings/missions');
       } } }),
       transferBox,
@@ -584,6 +617,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         el('p', { className: 'help', text: 'One file that another agent can add. The manifest and the skills always go in. The file never holds a secret value, the session or the logbook rows.' }),
         el('p', { className: 'check-box' }, [el('label', { htmlFor: 'share-memory' }, [memory, ' The memory: ' + sizeOf(files, 'memory')])]),
         el('p', { className: 'check-box' }, [el('label', { htmlFor: 'share-data' }, [data, ' The data: ' + sizeOf(files, 'data')])]),
+        el('p', { className: 'check-box' }, [el('label', { htmlFor: 'share-tools' }, [tools, own.length === 0 ? ' The own tools it uses: none' : ' The own tools it uses: ' + own.map(function (t) { return t.id; }).join(', ') + ', ' + sizeOf(files, 'tools')])]),
+        own.length > 0 ? el('p', { className: 'help', text: 'An own tool is code. Whoever adds the file runs that code inside their agent. A transfer removes a tool here only when no other mission lists it.' }) : null,
         el('button', { type: 'button', text: 'Download the shared file', on: { click: function () { download(false); } } }),
         result,
       ]),

@@ -11,6 +11,9 @@ import { DASHBOARD_JS } from './assets/dashboard.js';
 import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
+import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
+import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
+import { copyExampleTool, EXAMPLE_TOOL_DIR } from '../tools/own/test-helpers.js';
 import { qrEncode } from './qr.js';
 import { pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
 
@@ -63,7 +66,7 @@ function everything(page: Awaited<ReturnType<typeof runPageScript>>): string {
 }
 
 /** The scripts of the Settings page, in the order of its HTML file. */
-const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_RECORDS_JS, SETTINGS_START_JS];
+const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_MEMORY_JS, SETTINGS_TOOLS_JS, SETTINGS_RECORDS_JS, SETTINGS_START_JS];
 
 /** Opens the Settings page at an address. */
 function settingsPage(r: PagesRig, path = '/settings', extra: Record<string, unknown> = {}) {
@@ -607,7 +610,7 @@ describe('the Missions section script (§5.2)', () => {
   });
 });
 
-describe('the Cost center and Audit scripts (§5.4, §5.5)', () => {
+describe('the Cost center and Audit scripts (§5.6, §5.7)', () => {
   it('shows the totals, the bars and the runs, says what is left out, and gives the CSV file', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
     const now = new Date().toISOString();
@@ -678,3 +681,145 @@ function MA_TIME(page: Awaited<ReturnType<typeof runPageScript>>, _iso: string):
   if (a === undefined) throw new Error('No run link.');
   return a.textContent;
 }
+
+describe('the Tools section script (§5.4)', () => {
+  it('lists the tools, adds the example from a folder after the typed id, assigns it, sets its credential, shares, archives and removes it', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', before: (root) => void copyExampleTool(join(root, 'tools'), 'word_count') });
+    await r.harness.settle();
+    const m = r.harness.registry.create({ name: 'counter', description: 'Counts', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
+    const page = await settingsPage(r, '/settings/tools');
+    await page.waitForText('Own tools');
+    expect(page.text()).toContain('tool:word_count');
+    expect(page.text()).toContain('action:text.save_count');
+    expect(page.text()).toContain('Tools that come with the agent');
+    expect(page.text()).toContain('The agent does not run as the service, so this page cannot restart it.');
+    // The side bar has the two new sections after Missions.
+    const nav = page.app.all().filter((n) => n.tagName === 'A' && typeof n.className === 'string' && n.className.includes('nav-item')).map((n) => n.textContent);
+    expect(nav.slice(0, 6)).toEqual(['Missions', 'Memory', 'Tools', 'Integrations', 'Cost center', 'Audit']);
+
+    // Add a copy of the example under another name from a folder: the page shows the warning and the files first.
+    const src = join(r.tmp, 'src', 'letters');
+    const { cpSync } = await import('node:fs');
+    cpSync(EXAMPLE_TOOL_DIR, src, { recursive: true });
+    writeFileSync(join(src, 'tool.json'), readFileSync(join(src, 'tool.json'), 'utf8').replace('tool:word_count', 'tool:letters').replace('credential:word_count.key', 'credential:letters.key'));
+    await link(page, 'Add a tool').fire('click');
+    await page.waitForText('From a folder on this computer');
+    page.byId('tool-folder').value = src;
+    await page.button('Show what will be copied').fire('click');
+    await page.waitForText('This is code.');
+    expect(page.text()).toContain('with the same access as the agent');
+    expect(page.text()).toContain('index.mjs');
+    page.byId('tool-confirm-id').value = 'tool:wrong';
+    await page.button('Add this tool').fire('click');
+    await page.waitForText('Type the id of the tool, tool:letters, to add it.');
+    page.byId('tool-confirm-id').value = 'tool:letters';
+    await page.button('Add this tool').fire('click');
+    await page.waitForText('The tool tool:letters is added to tools/letters.');
+    expect(page.path()).toBe('/settings/tools/letters');
+    expect(page.text()).toContain('waits for a restart');
+
+    // Assign the loaded example to the mission, and set its credential.
+    await link(page, 'Back to the tools').fire('click');
+    await page.waitForText('Own tools');
+    await link(page, 'tool:word_count').fire('click');
+    await page.waitForText('Missions that list it');
+    const label = page.find((n) => n.tagName === 'LABEL' && typeof n.htmlFor === 'string' && n.htmlFor.startsWith('tool-mission-') && n.textContent.trim() === 'counter')!;
+    page.byId(label.htmlFor as string).checked = true;
+    await page.button('Save').fire('click');
+    await page.waitForText('Saved: added to counter.');
+    expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:word_count']);
+    await link(page, 'Credentials').fire('click');
+    await page.waitForText('The values go to the macOS Keychain.');
+    page.byId('tool-cred-0').value = 'word-count-browser-test-value';
+    await page.button('Save the value').fire('click');
+    await page.waitForText('The value of credential:word_count.key is stored in the Keychain.');
+    expect(await r.secrets.get('credential:word_count.key')).toBe('word-count-browser-test-value');
+    expect(everything(page)).not.toContain('word-count-browser-test-value');
+
+    await link(page, 'Share and transfer').fire('click');
+    await page.waitForText('Moves the tool to another agent in two steps.');
+    await page.button('Download the shared file').fire('click');
+    await page.waitForText('The browser saves word_count.tool.json');
+    expect(page.downloads.map((d) => d.name)).toEqual(['word_count.tool.json']);
+
+    await link(page, 'Archive').fire('click');
+    await page.waitForText('After the next restart, these missions do not load until the tool is restored: counter.');
+    await page.button('Archive the tool').fire('click');
+    await page.waitForText('The tool tool:word_count is archived.');
+    await link(page, 'Archive').fire('click');
+    await page.waitForText('Restore moves the folder back');
+    await page.button('Restore the tool').fire('click');
+    await page.waitForText('The tool tool:word_count is back in tools/.');
+
+    await link(page, 'Remove').fire('click');
+    await page.waitForText('These missions list the tool: counter.');
+    page.byId('tool-remove-id').value = 'tool:word_count';
+    await page.button('Remove the tool').fire('click');
+    await page.waitForText('is listed by counter');
+    page.byId('tool-remove-also').checked = true;
+    await page.button('Remove the tool').fire('click');
+    await page.waitForText('The tool tool:word_count is removed. It was removed from counter first.');
+    expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
+  });
+});
+
+describe('the Memory section script (§5.3)', () => {
+  it('edits core memory, adds a hostile note that stays text, edits, archives, restores, moves and deletes it, and clears the memory', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    await r.harness.settle();
+    const m = r.harness.registry.create({ name: 'notes', description: 'd', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
+    r.harness.registry.create({ name: 'other', description: 'd', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
+    const page = await settingsPage(r, '/settings/memory');
+    await page.waitForText('Core memory');
+    page.byId('core-text').value = Array.from({ length: 51 }, (_, i) => 'fact ' + i).join('\n');
+    await page.byId('core-text').fire('input');
+    expect(page.text()).toContain('51 of 50 lines.');
+    await page.button('Save core memory').fire('click');
+    await page.waitForText('Core memory would have 51 lines.');
+    page.byId('core-text').value = 'The user is Ada.';
+    await page.button('Save core memory').fire('click');
+    await page.waitForText('Core memory is saved.');
+
+    await link(page, 'notes').fire('click');
+    await page.waitForText('The index of notes');
+    await page.button('Add a note').fire('click');
+    page.byId('note-file').value = 'web.md';
+    page.byId('note-name').value = 'From the web';
+    page.byId('note-description').value = 'A page it read';
+    page.byId('note-type').value = 'reference';
+    page.byId('note-body').value = HOSTILE;
+    await page.button('Add the note').fire('click');
+    await page.waitForText('The note web.md is added, with its line in the index.');
+    expect(page.text()).toContain('- [From the web](web.md): A page it read');
+    await page.button('Read and edit').fire('click');
+    await until(() => page.find((n) => n.id === 'note-text') !== undefined, 'the editor');
+    expect(page.byId('note-text').value).toContain(HOSTILE);
+    expect(page.tags.has('img')).toBe(false);
+    expect(page.tags.has('script')).toBe(false);
+    page.byId('note-line').value = '- [From the web](web.md): checked by hand';
+    await page.button('Save the note').fire('click');
+    await page.waitForText('The note web.md and its index line are saved.');
+
+    await page.button('Archive').fire('click');
+    await page.waitForText('The note web.md is archived.');
+    expect(page.text()).toContain('Archived notes');
+    await page.button('Restore').fire('click');
+    await page.waitForText('The note web.md is restored, with its index line.');
+    await page.button('Download').fire('click');
+    await until(() => page.downloads.length === 1, 'the download');
+    expect(page.downloads[0]?.name).toBe('web.md');
+
+    const other = r.harness.registry.getByName('other')!;
+    page.find((n) => n.tagName === 'SELECT' && n.id === 'move-web.md')!.value = other.id;
+    await page.button('Move').fire('click');
+    await page.waitForText('The note web.md is moved with its index line.');
+    expect(readFileSync(join(r.root, 'missions', other.id, 'memory', 'MEMORY.md'), 'utf8')).toBe('- [From the web](web.md): checked by hand\n');
+
+    writeFileSync(join(r.root, 'missions', m.id, 'memory', 'left.md'), 'x');
+    await page.button('Clear the memory').fire('click');
+    await page.waitForText('Type the name of the mission, notes, to clear its memory.');
+    page.byId('clear-name').value = 'notes';
+    await page.button('Clear the memory').fire('click');
+    await page.waitForText('The memory is cleared: 1 file(s) removed.');
+  });
+});

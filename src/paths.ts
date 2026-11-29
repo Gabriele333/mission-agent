@@ -23,6 +23,16 @@ export interface Paths {
   sdkConfigDir: string;
   /** The port and the token of the local connection (§J.3). */
   serverFile: string;
+  /** The user's own tools, one folder per tool (chapter 7.6). It may not exist. */
+  toolsDir: string;
+  /** What the user archived in the Settings page. No run can read it (§E.2.3). */
+  archiveDir: string;
+  /** Archived own tools, which the harness does not load (chapter 5.4). */
+  archivedToolsDir: string;
+  /** The folder of one own tool: `tools/<name>`. */
+  toolDir(name: string): string;
+  /** The archived notes of one mission, with their index lines (chapter 5.3). */
+  archivedMemoryDir(id: MissionId): string;
   missionDir(id: MissionId): string;
   manifestFile(id: MissionId): string;
   memoryDir(id: MissionId): string;
@@ -37,6 +47,8 @@ export function pathsFor(root: string): Paths {
   const stateDir = join(r, 'state');
   const coreDir = join(r, 'core');
   const missionDir = (id: MissionId) => join(missionsDir, id);
+  const toolsDir = join(r, 'tools');
+  const archiveDir = join(r, 'archive');
   return {
     root: r,
     agentYaml: join(r, 'agent.yaml'),
@@ -52,6 +64,11 @@ export function pathsFor(root: string): Paths {
     dbFile: join(stateDir, 'agent.db'),
     sdkConfigDir: join(stateDir, 'claude'),
     serverFile: join(stateDir, 'server'),
+    toolsDir,
+    archiveDir,
+    archivedToolsDir: join(archiveDir, 'tools'),
+    toolDir: (name) => join(toolsDir, name),
+    archivedMemoryDir: (id) => join(archiveDir, 'memory', id),
     missionDir,
     manifestFile: (id) => join(missionDir(id), 'manifest.yaml'),
     memoryDir: (id) => join(missionDir(id), 'memory'),

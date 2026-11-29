@@ -1,6 +1,6 @@
 /**
  * The browser code of the Settings page (chapter 5): the side bar, the first setup (§5.1), the
- * Integrations section and the four pages of the Admin group (§5.3, §5.6). The Missions, Cost center and Audit sections are
+ * Integrations section and the four pages of the Admin group (§5.5, §5.8). The Missions, Cost center and Audit sections are
  * in their own files. Each of those adds its section to `window.MAS.sections` before
  * `settings-start.js` starts the page. Each answer is saved when the user gives it. A credential
  * value goes in one POST and is never shown again (§J.3). With a Claude plan, the page asks the
@@ -1173,7 +1173,7 @@ window.MAS = window.MAS || { sections: {} };
     ]);
   }
 
-  // ------------------------------------------------------------ the version and the pause (§5.6)
+  // ------------------------------------------------------------ the version and the pause (§5.8)
 
   // While a button of the Version part works, the part shows what it does.
   let versionWork = null;
@@ -1279,9 +1279,9 @@ window.MAS = window.MAS || { sections: {} };
   // ------------------------------------------------------------ the side bar and the sections (chapter 5)
 
   // The order of the side bar. Each item is a page, and its id is its address after /settings/.
-  // Part B adds Memory and Tools after Missions: one id each here, and one script that registers them.
+  // Memory and Tools come after Missions. Their scripts register them (§5.3, §5.4).
   const NAV = [
-    { label: null, keys: ['missions', 'integrations', 'cost', 'audit'] },
+    { label: null, keys: ['missions', 'memory', 'tools', 'integrations', 'cost', 'audit'] },
     { label: 'Admin', shield: true, keys: ['admin/agent', 'admin/models', 'admin/computer', 'admin/version'] },
   ];
 
@@ -1297,8 +1297,8 @@ window.MAS = window.MAS || { sections: {} };
     'admin/computer': 'M4 5h16v11H4Z M9 20h6 M12 16v4',
     'admin/version': 'M12 20V8 M7 12l5-5l5 5 M5 4h14',
     shield: 'M12 3l7 3v5.5c0 4.5-3 8-7 9.5c-4-1.5-7-5-7-9.5V6Z',
-    memory: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z',
-    tools: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z',
+    memory: 'M6 3.5h11.5A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5H6Z M9 3.5v17 M12 8h4 M12 11.5h4',
+    tools: 'M14.5 4.2a4 4 0 0 0-4.8 5.3L4.3 14.9a1.9 1.9 0 0 0 2.7 2.7l5.4-5.4a4 4 0 0 0 5.3-4.8l-2.5 2.5l-2.4-.6l-.6-2.4Z',
   };
 
   function icon(name) {
@@ -1323,11 +1323,11 @@ window.MAS = window.MAS || { sections: {} };
       title: 'Integrations',
       description: 'The connections of the agent. A credential goes to the macOS Keychain, and the page never shows it.',
       draw: function () {
-        // Part B adds the card of the MCP servers after the credentials.
+        // The card of the MCP servers that the user connects is not built yet. Tools lists the tools (§5.4).
         return [loginCard(), telegramPart(), credentialsPart()];
       },
     },
-    // The Admin group: four pages (§5.6).
+    // The Admin group: four pages (§5.8).
     'admin/agent': {
       title: 'Agent',
       description: 'The name of the agent, where it writes to you, its core system prompt, and how to reach it. A new value applies from the next run.',

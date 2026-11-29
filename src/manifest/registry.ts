@@ -103,6 +103,31 @@ interface Candidate {
   file?: { path: string; text: string };
 }
 
+/**
+ * An own tool that is written to `tools/` but loads only at the next start (chapter 7.6). A
+ * mission that lists it can be installed, and stays not loaded until that start.
+ */
+export interface PendingTool {
+  id: string;
+  actions: string[];
+}
+
+export interface InstallOptions {
+  pendingTools?: readonly PendingTool[];
+}
+
+/** The catalog with the ids and actions of the pending tools added. */
+function withPending(catalog: CodeCatalog, pending: readonly PendingTool[]): CodeCatalog {
+  return {
+    ...catalog,
+    toolIds: () => [...new Set([...catalog.toolIds(), ...pending.map((p) => p.id)])],
+    actionIds: () => [...new Set([...catalog.actionIds(), ...pending.flatMap((p) => p.actions)])],
+    toolReservedFor: (id) => catalog.toolReservedFor(id),
+    triggerIds: () => catalog.triggerIds(),
+    validateTriggerParams: (sub) => catalog.validateTriggerParams(sub),
+  };
+}
+
 export function createMissionRegistry(options: MissionRegistryOptions): WatchingMissionRegistry {
   const { paths, catalog, memory } = options;
   const debounceMs = options.watchDebounceMs ?? 200;
@@ -121,10 +146,10 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
   const relSource = (dir: string) => `missions/${dir}/${MANIFEST_FILE}`;
 
   /** Schema and catalog checks for a manifest object. Does not check the name against other missions. */
-  function check(data: unknown): { manifest?: Manifest; problems: string[] } {
+  function check(data: unknown, pending: readonly PendingTool[] = []): { manifest?: Manifest; problems: string[] } {
     const parsed = checkManifestData(data);
     if (!parsed.ok) return { problems: parsed.errors };
-    const problems = validateManifest(parsed.manifest, ctx());
+    const problems = validateManifest(parsed.manifest, pending.length === 0 ? ctx() : { ...ctx(), catalog: withPending(catalog, pending) });
     return problems.length > 0 ? { problems } : { manifest: parsed.manifest, problems: [] };
   }
 
@@ -282,8 +307,8 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
    * A new name must also give a chat command (§B.1). Loading a manifest from its file does not
    * check that, so an agent whose mission has a longer or clashing name still starts.
    */
-  function checkForWrite(data: Record<string, unknown>, selfId: MissionId | undefined, newName: boolean): Manifest {
-    const { manifest, problems } = check(data);
+  function checkForWrite(data: Record<string, unknown>, selfId: MissionId | undefined, newName: boolean, pending: readonly PendingTool[] = []): Manifest {
+    const { manifest, problems } = check(data, pending);
     if (manifest === undefined) throw new ManifestValidationError(problems);
     const owner = nameUser(manifest.name, selfId);
     if (owner !== undefined) {
@@ -313,7 +338,7 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     return structuredClone(manifest);
   }
 
-  function install(sourceDir: string): Manifest {
+  function install(sourceDir: string, installOptions: InstallOptions = {}): Manifest {
     reload();
     let text: string;
     try {
@@ -336,7 +361,7 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     if (parsed.manifest.gates.some((g) => g.use === 'gate:allow')) {
       throw new ManifestValidationError(['A mission that is added with its files must have no gate:allow.']);
     }
-    const manifest = checkForWrite(manifestToPlain(parsed.manifest), undefined, true);
+    const manifest = checkForWrite(manifestToPlain(parsed.manifest), undefined, true, installOptions.pendingTools ?? []);
     mkdirSync(paths.memoryDir(id), { recursive: true });
     mkdirSync(paths.dataDir(id), { recursive: true });
     mkdirSync(paths.skillsDir(id), { recursive: true });

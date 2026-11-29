@@ -39,7 +39,8 @@ export function validateManifest(m: Manifest, ctx: ValidationContext): string[] 
     if (seenTools.has(tool)) problems.push(`tools[${i}] "${tool}" is listed twice.`);
     seenTools.add(tool);
     if (!toolIds.has(tool)) {
-      problems.push(`tools[${i}] "${tool}" does not exist in the harness.`);
+      const why = catalog.toolProblem?.(tool);
+      problems.push(why === undefined ? `tools[${i}] "${tool}" does not exist in the harness.` : `tools[${i}] "${tool}" is not loaded: ${why}`);
       return;
     }
     const reserved = catalog.toolReservedFor(tool);

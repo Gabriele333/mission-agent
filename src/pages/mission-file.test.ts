@@ -105,7 +105,7 @@ describe('the shared file of a mission (§5.2)', () => {
     if (!all.ok) throw new Error(all.error);
     expect(all.value.files.map((f) => f.path).sort()).toEqual(['data/cache/x.json', 'manifest.yaml', 'memory/MEMORY.md', 'memory/a.md', 'skills/brief/SKILL.md']);
     const parsed = JSON.parse(shareText(all.value)) as { format: string; format_version: number; program_version: string };
-    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 1, program_version: '0.2.4' });
+    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 2, program_version: '0.2.4' });
   });
 
   it('leaves out links and other files that are not regular files', () => {
@@ -131,7 +131,7 @@ describe('the shared file of a mission (§5.2)', () => {
     expect(read.value.manifestText).toContain('gate:require_approval');
     expect(parseManifest(read.value.manifestText, 'x').gates).toEqual([{ use: 'gate:require_approval', for: 'action:email.apply_label' }]);
     expect(read.value.files.map((f) => f.path).sort()).toEqual(['memory/MEMORY.md', 'memory/a.md', 'skills/brief/SKILL.md']);
-    expect(read.value.contains).toEqual({ manifest: true, skills: true, memory: true, data: false });
+    expect(read.value.contains).toEqual({ manifest: true, skills: true, memory: true, data: false, tools: false });
   });
 
   it('refuses a path that leaves the folder, is absolute, or is not one the format allows', () => {
@@ -197,8 +197,8 @@ describe('the shared file of a mission (§5.2)', () => {
       error: expect.stringContaining('also a file'),
     });
     expect(readShareFile('{"format":"other"}')).toEqual({ ok: false, error: expect.stringContaining('format') });
-    const newer = JSON.stringify({ ...JSON.parse(file([entry('manifest.yaml', MANIFEST)])), format_version: 2 });
-    expect(readShareFile(newer)).toEqual({ ok: false, error: expect.stringContaining('format version 2') });
+    const newer = JSON.stringify({ ...JSON.parse(file([entry('manifest.yaml', MANIFEST)])), format_version: 3 });
+    expect(readShareFile(newer)).toEqual({ ok: false, error: expect.stringContaining('format version 3. This program reads version 1 and 2') });
     expect(readShareFile('not json')).toEqual({ ok: false, error: expect.stringContaining('not JSON') });
     expect(readShareFile(42)).toEqual({ ok: false, error: expect.stringContaining('format') });
   });

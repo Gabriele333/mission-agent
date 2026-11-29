@@ -303,7 +303,7 @@ describe('freeze_mission', () => {
   });
 });
 
-describe('the record of changes (§5.5)', () => {
+describe('the record of changes (§5.7)', () => {
   it('records each change of the mission admin, and nothing for a read or a change that changes nothing', async () => {
     const m = await created();
     listMissions(ctx);

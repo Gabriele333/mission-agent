@@ -8,7 +8,7 @@ import { errorText, fail } from './http.js';
 import type { PageRoute } from './setup-routes.js';
 
 /**
- * The routes of the Cost center and the Audit section of the Settings page (§5.4, §5.5). They
+ * The routes of the Cost center and the Audit section of the Settings page (§5.6, §5.7). They
  * only read the logbook (§E.2.2), the harness state and the log file of the service, except the
  * two buttons that pause and resume the agent, which do what /pause and /resume do (§B.1).
  */
@@ -109,7 +109,7 @@ export function recordRoutes(h: Harness, options: RecordRoutesOptions = {}): Pag
     };
   }
 
-  // ------------------------------------------------------------ the Cost center (§5.4)
+  // ------------------------------------------------------------ the Cost center (§5.6)
 
   const getCost: RouteHandler = (req, res) => {
     const n = now();
@@ -193,7 +193,7 @@ export function recordRoutes(h: Harness, options: RecordRoutesOptions = {}): Pag
     res.json({ ok: true, fileName: `runs-${period.from}-to-${period.to}.csv`, csv: `${lines.join('\r\n')}\r\n`, rows: lines.length - 1 });
   };
 
-  // ------------------------------------------------------------ the Audit section (§5.5)
+  // ------------------------------------------------------------ the Audit section (§5.7)
 
   const getRuns: RouteHandler = (req, res) => {
     const q: RunQuery = { limit: 100 };

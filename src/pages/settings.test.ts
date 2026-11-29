@@ -196,7 +196,7 @@ describe('the Missions section (§5.2)', () => {
     expect(shared.headers.get('x-mission-files')).toBe('4');
     const file = await shared.text();
     expect(Number(shared.headers.get('content-length'))).toBe(Buffer.byteLength(file));
-    expect(JSON.parse(file)).toMatchObject({ format: 'mission-agent.mission', format_version: 1 });
+    expect(JSON.parse(file)).toMatchObject({ format: 'mission-agent.mission', format_version: 2 });
 
     // The page sends the file as the body, and the name in the address.
     const preview = await sendFile(r, '/api/settings/missions/import/preview', file);
@@ -312,7 +312,7 @@ function runRow(fields: Partial<RunRow>): RunRow {
   };
 }
 
-describe('the Cost center (§5.4)', () => {
+describe('the Cost center (§5.6)', () => {
   it('adds up the runs and the scope checks by mission, model and day, and gives them as CSV', async () => {
     const r = await rig();
     const s = r.harness.store;
@@ -362,7 +362,7 @@ describe('the Cost center (§5.4)', () => {
   });
 });
 
-describe('the Audit section (§5.5)', () => {
+describe('the Audit section (§5.7)', () => {
   it('filters the runs, shows one with its timing, and lists the approvals and the record of changes', async () => {
     const r = await rig();
     const s = r.harness.store;
@@ -426,7 +426,7 @@ describe('the Audit section (§5.5)', () => {
   });
 });
 
-describe('the Admin section (§5.6)', () => {
+describe('the Admin section (§5.8)', () => {
   it('pauses and resumes the agent as the commands do, and records both', async () => {
     const r = await rig();
     const paused = await post(r, '/api/settings/admin/pause', {});

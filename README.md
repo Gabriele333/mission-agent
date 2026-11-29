@@ -17,7 +17,8 @@ Built and tested:
 - The safety layer. A run reads only its own folder and `core/`. Every tool call passes one check. An action that changes something outside the agent waits for your approval.
 - Triggers (a timer and the chat), triage of chat messages, and the commands `/mission`, `/stop`, `/pause` and `/resume`.
 - The mission admin, a system mission that creates, edits, freezes and deletes missions from the chat. Every change waits for your approval.
-- The Settings page, where you manage the agent in person: missions (including archive, share and transfer), integrations, cost, the record of changes, and the configuration.
+- The Settings page, where you manage the agent in person: missions (including archive, share and transfer), memory, tools, integrations, cost, the record of changes, and the configuration.
+- A user's own tools: a folder in `tools/` with a declaration and an ES module, which the harness loads at its start. The Settings page adds one from a folder or a shared file, and shares, transfers, archives and removes it. See [Own tools](docs/tools.md).
 - Secrets in the macOS Keychain.
 - A chat in the terminal, the Settings page and a dashboard. All three are local.
 - The mission library: the `library` commands, and the mission admin's tools that list, read and add a published mission.
@@ -34,13 +35,15 @@ Built, but never run against the real service:
 Not built yet:
 
 - The self-improvement loop of the design (chapter I), signals and the rating buttons.
-- Any tool for an outside system, such as mail or a calendar. A developer adds a tool as code (design, §A.5).
-- The data format number, and the `tools/` and `triggers/` folders for a user's own code (design, chapter 7).
+- Any tool for an outside system, such as mail or a calendar, that comes with the program. You can write one as an [own tool](docs/tools.md).
+- A tool that runs as its own process, and MCP servers that you connect.
+- The data format number, and the `triggers/` folder for a user's own triggers (design, chapter 7.6).
 
 ## Documentation
 
 - [Install](docs/install.md): what you need, the install script, and the service that starts the agent at login.
 - [Configure](docs/configure.md): the model login, the secrets, Telegram and the missions.
+- [Own tools](docs/tools.md): how to write a tool of your own, with an example, and how to add it.
 - [Update](docs/update.md): how to move to a newer version, how to repair the program, and how to go back.
 - [Mission library](mission-library/README.md): missions that people publish, how to add one to your agent, and how to publish yours.
 - [Design](docs/design.md): how the harness works, and why.

@@ -1,5 +1,5 @@
 /**
- * The browser code of the Cost center and the Audit section of the Settings page (§5.4, §5.5).
+ * The browser code of the Cost center and the Audit section of the Settings page (§5.6, §5.7).
  * Both only read, with GET routes. The bars are SVG shapes drawn here, from the figures of the
  * harness: no library, and nothing from the internet. Every text from the harness is set with
  * `textContent` through `MA.el`. The text below is JavaScript, not TypeScript, and has no backtick.
@@ -79,7 +79,7 @@ export const SETTINGS_RECORDS_JS = `'use strict';
     }));
   }
 
-  // ------------------------------------------------------------ the Cost center (§5.4)
+  // ------------------------------------------------------------ the Cost center (§5.6)
 
   const period = { from: '', to: '' };
 
@@ -172,7 +172,7 @@ export const SETTINGS_RECORDS_JS = `'use strict';
     MA.replace(node, out);
   }
 
-  // ------------------------------------------------------------ the Audit section (§5.5)
+  // ------------------------------------------------------------ the Audit section (§5.7)
 
   const filter = { mission: '', status: '', from: '', to: '', text: '' };
   let runLimit = 50;

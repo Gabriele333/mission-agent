@@ -5,6 +5,7 @@ import { requiredCredentialIds, type CredentialSources } from '../harness/index.
 import { CODE_MANIFESTS, isSystemMissionId, parseManifest } from '../manifest/index.js';
 import type { Paths } from '../paths.js';
 import { builtinTools, createCodeCatalog, createToolCatalog } from '../tools/index.js';
+import { declaredOwnTools } from '../tools/own/index.js';
 import { chatTrigger, createTriggerCatalog, cronTrigger } from '../triggers/index.js';
 import type { AgentConfig, CodeCatalog, Manifest, ToolCatalog } from '../types.js';
 
@@ -42,14 +43,20 @@ export function readMissionsFromFiles(paths: Pick<Paths, 'missionsDir'>): FileMi
 
 function buildCatalogs(paths: Paths, config: AgentConfig) {
   const triggers = [cronTrigger, chatTrigger];
-  const tools: ToolCatalog = createToolCatalog(
-    builtinTools({
-      paths,
-      config: () => config,
-      catalog: () => tools,
-      triggers: () => triggers,
-    }),
-  );
+  const builtin = builtinTools({
+    paths,
+    config: () => config,
+    catalog: () => tools,
+    triggers: () => triggers,
+  });
+  const builtinIds = builtin.flatMap((t) => (t.id === undefined ? [] : [t.id]));
+  // The own tools are read from their declarations only. No code of them is imported here (chapter 7.6).
+  let tools: ToolCatalog;
+  try {
+    tools = createToolCatalog([...builtin, ...declaredOwnTools(paths, builtinIds)]);
+  } catch {
+    tools = createToolCatalog(builtin);
+  }
   return { tools, triggers: createTriggerCatalog(triggers) };
 }
 

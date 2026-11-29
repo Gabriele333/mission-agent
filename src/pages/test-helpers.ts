@@ -27,6 +27,8 @@ export interface PagesRig {
   surfaceOptions: TelegramSurfaceOptions[];
   logs: string[];
   launchctlCalls: string[][];
+  /** The arguments of each restart of the service that the page started. None is real. */
+  restarts: string[][];
   /** What the fake launchctl answers to `print`. */
   printAnswer: LaunchctlResult;
   launchAgentsDir: string;
@@ -114,6 +116,7 @@ export async function pagesRig(options: RigOptions = {}): Promise<PagesRig> {
     surfaceOptions,
     logs,
     launchctlCalls: [] as string[][],
+    restarts: [] as string[][],
     printAnswer: { code: 113, stdout: '', stderr: 'Could not find service' } as LaunchctlResult,
     launchAgentsDir,
     signIns: signIn.children,
@@ -136,6 +139,7 @@ export async function pagesRig(options: RigOptions = {}): Promise<PagesRig> {
       run: async (program) => rig.commandAnswers[program.split('/').pop() as string] ?? { code: 127, stdout: '', stderr: 'not found' },
     },
     openUrl: async (url) => void rig.opened.push(url),
+    restart: (args) => void rig.restarts.push(args),
     update: options.update ?? { programDir: tmp, home: null },
     service: {
       cliPath,

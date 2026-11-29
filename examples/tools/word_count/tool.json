@@ -1,0 +1,28 @@
+{
+  "tool_format": 1,
+  "id": "tool:word_count",
+  "description": "Counts the words of a text, and saves a count to a file of the mission.",
+  "start": { "module": "index.mjs" },
+  "operations": [
+    {
+      "name": "count_words",
+      "action": "action:text.count",
+      "effect": "read",
+      "description": "Counts the words of a text. Returns the number of words.",
+      "input": {
+        "text": { "type": "string", "description": "The text to count." }
+      }
+    },
+    {
+      "name": "save_count",
+      "action": "action:text.save_count",
+      "effect": "change",
+      "description": "Adds one line with today's date, a count and a receipt to data/word-counts.csv of the mission.",
+      "input": {
+        "count": { "type": "integer", "description": "The number of words." },
+        "label": { "type": "string", "description": "A short name for what was counted.", "optional": true }
+      }
+    }
+  ],
+  "credentials": ["credential:word_count.key"]
+}

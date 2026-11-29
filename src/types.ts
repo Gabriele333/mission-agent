@@ -127,6 +127,11 @@ export interface CodeCatalog {
   toolReservedFor(toolId: string): MissionId[] | undefined;
   /** Returns an error text, or null when the parameters of a subscription are valid. */
   validateTriggerParams(sub: TriggerSubscription): string | null;
+  /**
+   * Why a tool id that a manifest lists is not loaded, when the harness knows: an own tool that is
+   * broken, archived or waits for a restart (chapter 7.6). Undefined when it knows nothing.
+   */
+  toolProblem?(toolId: string): string | undefined;
 }
 
 export interface EditOptions {
@@ -156,7 +161,8 @@ export interface MissionRegistry {
    * Adds a mission that comes with its own id and files, such as one of the mission library.
    * `sourceDir` holds its `manifest.yaml`, and optionally a `README.md` and a `skills/` folder.
    */
-  install(sourceDir: string): Manifest;
+  /** `pendingTools`: own tools written to `tools/` that load at the next start (chapter 7.6). */
+  install(sourceDir: string, options?: { pendingTools?: readonly { id: string; actions: string[] }[] }): Manifest;
   edit(id: MissionId, patch: Partial<ManifestDraft>, options?: EditOptions): Manifest;
   /** Replaces the manifest with a whole YAML text, for the Settings page (§5.2). The id must stay the same. */
   editText(id: MissionId, text: string, options?: EditOptions): Manifest;

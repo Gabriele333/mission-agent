@@ -12,9 +12,11 @@ The harness must be running. Then:
 mission-agent settings --root ~/agents/ada
 ```
 
-`mission-agent setup` does the same. The page opens in the browser. It has a side bar with four sections and a group named Admin:
+`mission-agent setup` does the same. The page opens in the browser. It has a side bar with six sections and a group named Admin:
 
 - Missions: add, edit, freeze, archive, share, transfer and remove missions.
+- Memory: core memory, and the notes of each mission with their index lines. Add, edit, archive, restore, move, download and delete a note, and clear the memory of a mission.
+- Tools: every tool, with its operations, credentials, missions and state. Add your own tool from a folder or a shared file, give a tool to missions, set its credentials, and share, transfer, archive or remove an own tool. See [Own tools](tools.md).
 - Integrations: the model login, Telegram and the credentials.
 - Cost center: the cost by mission, by model and by day, and a download of the runs.
 - Audit: the runs, the approvals, the record of changes, the log, and how fast and how reliable each mission is.
@@ -134,7 +136,13 @@ A new agent has three missions: the chat mission, the general agent and the miss
 
 In the Missions section you also edit a mission, by form or as text, and freeze, archive, restore or remove it. An archived mission does nothing, and keeps its folder, memory and data until you restore it.
 
-Share writes a mission to one file, `<name>.mission.json`, that another agent can add. You choose whether its memory and its data go in. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then removes the mission here once you confirm that the file is saved. When you add a mission from a file, the page removes every `gate:allow` and says so. Read the memory and skills of a file from someone else first: the model will read them.
+Share writes a mission to one file, `<name>.mission.json`, that another agent can add. You choose whether its memory, its data and the own tools it uses go in. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then removes the mission here once you confirm that the file is saved. When you add a mission from a file, the page removes every `gate:allow` and says so. Read the memory and skills of a file from someone else first: the model will read them. An own tool in the file is code. The page names it and asks you to type its id before it adds the code. A tool whose id your agent already has is kept as it is.
+
+## Memory
+
+Each mission keeps notes in `missions/<id>/memory/`, and one index, `MEMORY.md`, with one line for each note. The model reads the index at the start of each run, and a note when it needs it. Core memory, `core/memory.md`, holds facts that every mission reads. It has at most 50 lines of 200 characters.
+
+In the Memory section you read and change both. A note keeps its index line: when you add, archive, move or delete a note, the page changes its line too. An archived note goes to `archive/memory/<id>/`, where no run can read it. The page refuses a change to the memory of a mission while that mission has a run in progress, because the model may be writing the same files.
 
 ## Check it
 

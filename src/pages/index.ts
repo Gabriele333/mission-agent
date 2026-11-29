@@ -21,6 +21,10 @@ import {
 import { fail, sendPageFile } from './http.js';
 import { missionRoutes } from './settings-missions.js';
 import { recordRoutes } from './settings-records.js';
+import { toolRoutes } from './settings-tools.js';
+import { memoryRoutes } from './settings-memory.js';
+import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
+import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { setupRoutes, type PageRoute, type SetupOptions } from './setup-routes.js';
 import { updateRoutes, type UpdateRoutesOptions } from './update-routes.js';
 import { homeOfProgram } from '../maintenance/layout.js';
@@ -55,6 +59,8 @@ export interface PagesOptions {
   update?: UpdateRoutesOptions;
   /** The folder of the mission library. Default: the one of the program. */
   libraryDir?: string;
+  /** Starts `launchctl` for the restart of the service (chapter 5.4). Default: the real one, in a session of its own. */
+  restart?: (args: string[]) => void;
   now?: () => Date;
   log?: (text: string) => void;
 }
@@ -94,6 +100,8 @@ function fileRoutes(): PageRoute[] {
     file('/pages/common.js', js, COMMON_JS),
     file('/pages/settings.js', js, SETTINGS_JS),
     file('/pages/settings-missions.js', js, SETTINGS_MISSIONS_JS),
+    file('/pages/settings-memory.js', js, SETTINGS_MEMORY_JS),
+    file('/pages/settings-tools.js', js, SETTINGS_TOOLS_JS),
     file('/pages/settings-records.js', js, SETTINGS_RECORDS_JS),
     file('/pages/settings-start.js', js, SETTINGS_START_JS),
     file('/pages/dashboard.js', js, DASHBOARD_JS),
@@ -150,6 +158,8 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
     ['settings', setupRoutes(harness, setupOptions)],
     ['settings', missionRoutes(harness, { libraryDir: options.libraryDir ?? libraryDir(dir), now })],
     ['settings', recordRoutes(harness, { now })],
+    ['settings', memoryRoutes(harness, { now })],
+    ['settings', toolRoutes(harness, { now, ...(options.restart !== undefined ? { restart: options.restart } : {}) }, options.service ?? {})],
     // The Version part only reads. Its two buttons are the routes of the update group.
     ['dashboard', [...dashboardRoutes(src), ...update.filter((r) => r.method === 'GET')]],
     ['update', update.filter((r) => r.method === 'POST')],

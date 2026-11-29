@@ -85,6 +85,19 @@ The harness changes the database at the first start. It adds the model, the trig
 
 To go back to version 0.2.3, use the copy of the root folder that the update made. Version 0.2.3 cannot open the changed database. It stops with "The database has schema version 2, which is newer than this program supports (1)." It also refuses a manifest with `status: archived`. See [Go back to the old version](#go-back-to-the-old-version).
 
+## From version 0.2.4
+
+Version 0.2.5 adds two sections to the Settings page, after Missions: Memory and Tools.
+
+- Memory shows core memory and the notes of each mission. You can add, edit, archive, restore, move, download and delete a note, and clear the memory of a mission. See [Memory](configure.md#memory).
+- Tools lists every tool. You can add a tool of your own from a folder or from a shared file. Its code runs inside the agent, with the same access as the agent. See [Own tools](tools.md).
+
+The harness now reads a `tools/` folder in the root folder at each start. An agent without one works as before, and the harness does not create it. What you archive in the Settings page goes to a new `archive/` folder in the root folder.
+
+A shared mission file now has format version 2, which can hold the own tools of the mission. The harness still reads the files of version 1 that 0.2.4 wrote. The database does not change. You do not need to do anything.
+
+To go back to version 0.2.4, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.4 does not read `tools/` or `archive/`. A mission that lists an own tool does not load there, and its error says that the tool does not exist. Version 0.2.4 refuses a shared mission file of version 2.
+
 ## Repair
 
 ```

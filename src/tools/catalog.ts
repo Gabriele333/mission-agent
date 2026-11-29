@@ -99,12 +99,38 @@ export interface TriggerIds {
 }
 
 /** The ids that a manifest can refer to. The mission registry validates manifests against it. */
-export function createCodeCatalog(tools: ToolCatalog, triggers: TriggerIds): CodeCatalog {
+export function createCodeCatalog(
+  tools: ToolCatalog,
+  triggers: TriggerIds,
+  toolProblem?: (toolId: string) => string | undefined,
+): CodeCatalog {
   return {
+    ...(toolProblem !== undefined ? { toolProblem } : {}),
     toolIds: () => tools.toolIds(),
     triggerIds: () => triggers.ids(),
     actionIds: () => tools.actionIds(),
     toolReservedFor: (toolId) => tools.toolReservedFor(toolId),
     validateTriggerParams: (sub) => triggers.validateParams(sub),
+  };
+}
+
+/** A tool catalog whose content the harness replaces at its start, when it has loaded the own tools (chapter 7.6). */
+export interface SwitchableToolCatalog extends ToolCatalog {
+  replace(next: ToolCatalog): void;
+}
+
+/** Every part of the harness keeps this one object, and each call reads the current catalog. */
+export function createSwitchableToolCatalog(initial: ToolCatalog): SwitchableToolCatalog {
+  let current = initial;
+  return {
+    replace: (next) => {
+      current = next;
+    },
+    toolIds: () => current.toolIds(),
+    actionIds: () => current.actionIds(),
+    toolReservedFor: (toolId) => current.toolReservedFor(toolId),
+    get: (toolId) => current.get(toolId),
+    alwaysOn: () => current.alwaysOn(),
+    findOperation: (sdkToolName) => current.findOperation(sdkToolName),
   };
 }

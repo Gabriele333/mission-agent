@@ -1,5 +1,5 @@
 export { builtinTools, type BuiltinToolDeps } from './builtin.js';
-export { createCodeCatalog, createToolCatalog, ToolCatalogError, type TriggerIds } from './catalog.js';
+export { createCodeCatalog, createSwitchableToolCatalog, createToolCatalog, ToolCatalogError, type SwitchableToolCatalog, type TriggerIds } from './catalog.js';
 export { harnessTool } from './harness-tools.js';
 export {
   DELETE_FILE_TOOL,
