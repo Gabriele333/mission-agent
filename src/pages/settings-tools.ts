@@ -1,15 +1,18 @@
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import YAML from 'yaml';
 import type { Harness } from '../harness/index.js';
 import { CODE_ONLY_SYSTEM_IDS, displayName } from '../manifest/ids.js';
-import type { Paths } from '../paths.js';
 import { programVersion } from '../program.js';
 import type { RouteHandler, RouteRequest, RouteResponse } from '../server/index.js';
 import { serviceStatus, type ServiceOptions } from '../service/index.js';
 import { checkToolFolder, isToolName, toolFolderNames, toolName, type ToolDeclaration } from '../tools/own/index.js';
+import { mcpToolId } from '../tools/mcp/index.js';
+import { brokenSummary, connectionSummary } from './settings-mcp.js';
+import { manifestsOnDisk, missionChoices, missionsListing, removeToolFromFile, unlistTool } from './tool-missions.js';
+
+export { manifestsOnDisk, removeToolFromFile };
 import { fingerprintOf, MAX_TOOL_BYTES, MAX_TOOL_FILES, MAX_TOOL_PATH_CHARS, readToolFolder } from '../tools/own/folder.js';
 import { bodyObject, errorText, fail } from './http.js';
 import { sendBuiltShare } from './share-file.js';
@@ -35,39 +38,6 @@ export interface ToolRoutesOptions {
 export const TOOL_IMPORT_BODY_BYTES = MAX_TOOL_SHARE_FILE_BYTES;
 
 export type ToolState = 'loaded' | 'broken' | 'archived' | 'restart';
-
-/** The manifest files of `missions/`, valid or not, with the tools they list. */
-export function manifestsOnDisk(paths: Paths): { id: string; name: string; tools: string[] }[] {
-  const out: { id: string; name: string; tools: string[] }[] = [];
-  if (!existsSync(paths.missionsDir)) return out;
-  for (const dir of readdirSync(paths.missionsDir).sort()) {
-    const file = paths.manifestFile(dir);
-    try {
-      if (!lstatSync(file).isFile()) continue;
-      const data = YAML.parse(readFileSync(file, 'utf8'), { maxAliasCount: 100 }) as Record<string, unknown> | null;
-      const tools = Array.isArray(data?.tools) ? (data.tools as unknown[]).filter((t): t is string => typeof t === 'string') : [];
-      out.push({ id: dir, name: typeof data?.name === 'string' ? data.name : dir, tools });
-    } catch {
-      continue;
-    }
-  }
-  return out;
-}
-
-/** Removes one tool id from the `tools` list of a manifest file, keeping its comments. For a manifest that the registry cannot load. */
-export function removeToolFromFile(file: string, toolId: string): boolean {
-  const doc = YAML.parseDocument(readFileSync(file, 'utf8'));
-  const tools = YAML.isMap(doc.contents) ? doc.contents.get('tools', true) : undefined;
-  if (!YAML.isSeq(tools)) return false;
-  const before = tools.items.length;
-  tools.items = tools.items.filter((item) => !(YAML.isScalar(item) && item.value === toolId));
-  if (tools.items.length === before) return false;
-  const tmp = `${file}.tmp-${process.pid}`;
-  // writeFileSync then rename: the file is never half written.
-  writeFileSync(tmp, doc.toString());
-  renameSync(tmp, file);
-  return true;
-}
 
 /** Starts `launchctl` detached. Its output is not kept: the new harness writes its own log. */
 function spawnLaunchctl(args: string[]): void {
@@ -177,15 +147,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     return undefined;
   };
 
-  function missionsUsing(id: string) {
-    const valid = new Map(h.registry.list().map((m) => [m.id, m]));
-    return manifestsOnDisk(paths)
-      .filter((m) => m.tools.includes(id))
-      .map((m) => {
-        const v = valid.get(m.id);
-        return { id: m.id, name: v === undefined ? m.name : displayName(v), loaded: v !== undefined };
-      });
-  }
+  const missionsUsing = (id: string) => missionsListing(h, id);
 
   async function credentialsOf(ids: readonly string[]) {
     const out: { id: string; present: boolean }[] = [];
@@ -218,6 +180,28 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     const rows = [];
     for (const id of h.builtinToolIds()) rows.push(await row('builtin', id));
     for (const e of ownEntries()) rows.push(await row('own', e.id, e));
+    // A connected MCP server is a tool of its own kind. Its page is in Integrations (§5.4, §5.5).
+    const st = h.mcp.state();
+    for (const c of st.connections) {
+      const x = await connectionSummary(h, c);
+      rows.push({
+        kind: 'mcp' as const,
+        id: x.id,
+        name: c.name,
+        description: null,
+        state: x.state,
+        reason: x.error ?? x.blocked,
+        operations: x.operations,
+        credentials: x.credentials.map((cr) => ({ id: cr.id, present: cr.present })),
+        reservedFor: null,
+        missions: x.missions,
+        transport: x.transport,
+      });
+    }
+    for (const b of st.broken) {
+      const x = brokenSummary(h, b);
+      rows.push({ kind: 'mcp' as const, id: x.id ?? b.name, name: b.name, description: null, state: 'broken', reason: x.error, operations: [], credentials: [], reservedFor: null, missions: x.missions, transport: null });
+    }
     return rows;
   }
 
@@ -268,13 +252,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     const builtin = h.builtinToolIds().includes(id);
     const entry = builtin ? undefined : ownEntries().find((e) => e.name === name);
     if (!builtin && entry === undefined) return fail(res, 404, `There is no tool named ${name}.`);
-    const using = new Set(missionsUsing(id).map((m) => m.id));
-    const reserved = h.catalogs.tools.toolReservedFor(id);
-    const missions = h.registry.list().map((m) => {
-      const editable = !CODE_ONLY_SYSTEM_IDS.includes(m.id) && h.registry.textOf(m.id) !== undefined;
-      const allowed = reserved === undefined || reserved.includes(m.id);
-      return { id: m.id, name: displayName(m), lists: using.has(m.id), editable: editable && allowed, why: !editable ? 'Its manifest is part of the program.' : !allowed ? 'The tool is reserved for another mission.' : null };
-    });
+    const missions = missionChoices(h, id);
     res.json({
       tool: await row(builtin ? 'builtin' : 'own', id, entry),
       declarationText: entry?.folder === 'tools' ? readText(join(paths.toolDir(name), 'tool.json')) : entry?.folder === 'archive' ? readText(join(paths.archivedToolsDir, name, 'tool.json')) : null,
@@ -360,7 +338,8 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     const name = req.params.name ?? '';
     const id = `tool:${name}`;
     const builtin = h.builtinToolIds().includes(id);
-    if (!builtin && !ownEntries().some((e) => e.name === name && e.state !== 'archived')) return fail(res, 404, `There is no tool named ${name} that missions can list.`);
+    const connection = h.mcp.state().connections.some((c) => mcpToolId(c.name) === id);
+    if (!builtin && !connection && !ownEntries().some((e) => e.name === name && e.state !== 'archived')) return fail(res, 404, `There is no tool named ${name} that missions can list.`);
     const list = bodyObject(req.body)?.missions;
     if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) return fail(res, 400, 'The body must be {"missions": ["<mission id>", ...]}.');
     const wanted = new Set(list as string[]);
@@ -377,7 +356,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
       try {
         const next = h.registry.edit(m.id, { tools: want ? [...m.tools, id] : m.tools.filter((t) => t !== id) }, { systemFile: true });
         changes.push(`${want ? 'added to' : 'removed from'} ${displayName(next)}`);
-        h.recordChange({ source: 'settings', section: 'tools', action: want ? 'assign' : 'unassign', target: m.id, summary: `${want ? 'Added' : 'Removed'} ${id} ${want ? 'to' : 'from'} the tools of ${displayName(next)}. Now version ${next.version}.` });
+        h.recordChange({ source: 'settings', section: connection ? 'integrations' : 'tools', action: want ? 'assign' : 'unassign', target: m.id, summary: `${want ? 'Added' : 'Removed'} ${id} ${want ? 'to' : 'from'} the tools of ${displayName(next)}. Now version ${next.version}.` });
       } catch (err) {
         const detail = (err as { problems?: string[] }).problems;
         problems.push(`${displayName(m)}: ${detail !== undefined ? detail.join(' ') : errorText(err)}`);
@@ -416,33 +395,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     res.json({ ok: true, restart: true });
   };
 
-  /** Removes the tool from every manifest that lists it. Returns what was done and what failed. */
-  async function unlist(id: string): Promise<{ done: string[]; problems: string[] }> {
-    const done: string[] = [];
-    const problems: string[] = [];
-    for (const m of missionsUsing(id)) {
-      const v = h.registry.get(m.id);
-      try {
-        if (v !== undefined) {
-          if (CODE_ONLY_SYSTEM_IDS.includes(v.id)) {
-            problems.push(`${m.name}: its manifest is part of the program.`);
-            continue;
-          }
-          h.registry.edit(v.id, { tools: v.tools.filter((t) => t !== id) }, { systemFile: true });
-        } else {
-          // A manifest that does not load is edited as a file. The registry reads it again.
-          removeToolFromFile(paths.manifestFile(m.id), id);
-        }
-        done.push(m.name);
-        h.recordChange({ source: 'settings', section: 'tools', action: 'unassign', target: m.id, summary: `Removed ${id} from the tools of ${m.name}.` });
-      } catch (err) {
-        problems.push(`${m.name}: ${errorText(err)}`);
-      }
-    }
-    h.registry.reload();
-    if (done.length > 0) await h.missions.changed().catch(() => undefined);
-    return { done, problems };
-  }
+  const unlist = (id: string) => unlistTool(h, id, 'tools');
 
   /** Removes the folder of an own tool, after the missions that list it, when the user chose that. */
   async function removeTool(e: OwnEntry, alsoFromMissions: boolean, res: RouteResponse): Promise<{ unlisted: string[] } | undefined> {

@@ -22,6 +22,8 @@ import { fail, sendPageFile } from './http.js';
 import { missionRoutes } from './settings-missions.js';
 import { recordRoutes } from './settings-records.js';
 import { toolRoutes } from './settings-tools.js';
+import { mcpRoutes } from './settings-mcp.js';
+import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { memoryRoutes } from './settings-memory.js';
 import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
@@ -84,6 +86,8 @@ function fileRoutes(): PageRoute[] {
     file(`${SETTINGS_PATH}/:section`, html, SETTINGS_HTML),
     file(`${SETTINGS_PATH}/:section/:part`, html, SETTINGS_HTML),
     file(`${SETTINGS_PATH}/:section/:part/:item`, html, SETTINGS_HTML),
+    // A part of the page of one MCP server, such as /settings/integrations/mcp/notes/tools (5.5).
+    file(`${SETTINGS_PATH}/:section/:part/:item/:sub`, html, SETTINGS_HTML),
     // The install script and the setup command of earlier versions open /setup.
     {
       method: 'GET',
@@ -102,6 +106,7 @@ function fileRoutes(): PageRoute[] {
     file('/pages/settings-missions.js', js, SETTINGS_MISSIONS_JS),
     file('/pages/settings-memory.js', js, SETTINGS_MEMORY_JS),
     file('/pages/settings-tools.js', js, SETTINGS_TOOLS_JS),
+    file('/pages/settings-mcp.js', js, SETTINGS_MCP_JS),
     file('/pages/settings-records.js', js, SETTINGS_RECORDS_JS),
     file('/pages/settings-start.js', js, SETTINGS_START_JS),
     file('/pages/dashboard.js', js, DASHBOARD_JS),
@@ -159,6 +164,7 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
     ['settings', missionRoutes(harness, { libraryDir: options.libraryDir ?? libraryDir(dir), now })],
     ['settings', recordRoutes(harness, { now })],
     ['settings', memoryRoutes(harness, { now })],
+    ['settings', mcpRoutes(harness, { now })],
     ['settings', toolRoutes(harness, { now, ...(options.restart !== undefined ? { restart: options.restart } : {}) }, options.service ?? {})],
     // The Version part only reads. Its two buttons are the routes of the update group.
     ['dashboard', [...dashboardRoutes(src), ...update.filter((r) => r.method === 'GET')]],

@@ -201,6 +201,12 @@ export interface ToolProvision {
   sdkTools?: string[];
   /** MCP servers to pass to the run, keyed by server name. Values are SDK MCP server configs. */
   mcpServers?: Record<string, unknown>;
+  /**
+   * MCP servers that run as their own process or are reached by HTTP, keyed by server name. Their
+   * configuration can hold credential values, so the run gives them to Claude Code with
+   * `setMcpServers()` on its standard input, never on its command line (§A.5).
+   */
+  processMcpServers?: Record<string, unknown>;
 }
 
 /** One tool of the harness: its declaration and the code that provides it to a run. */
@@ -212,6 +218,11 @@ export interface ToolDefinition {
   credentials: string[];
   /** Mission ids that may list this tool. Undefined means any mission. */
   reservedFor?: MissionId[];
+  /**
+   * Set when no run may use the tool now, such as a disabled MCP server (§A.5). The gate denies
+   * its operations with this text, and a run of a mission that lists it does not start.
+   */
+  blocked?: string;
   provide(ctx: ToolContext): ToolProvision;
 }
 

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createConfigHolder, defaultConfig, initRootFolder } from '../config/index.js';
@@ -45,7 +46,22 @@ import {
 } from '../surfaces/telegram/index.js';
 import { createTerminalSurface, TERMINAL_SURFACE_ID, type TerminalSurface } from '../surfaces/terminal/index.js';
 import { builtinTools, createCodeCatalog, createSwitchableToolCatalog, createToolCatalog } from '../tools/index.js';
-import { catalogWithOwnTools, loadOwnTools, ownToolProblem, type OwnToolsState } from '../tools/own/index.js';
+import { catalogWithOwnTools, loadOwnTools, ownToolProblem, type LoadedOwnTool, type OwnToolsState } from '../tools/own/index.js';
+import {
+  catalogWithConnections,
+  connectionProblem,
+  credentialIdFor,
+  mcpServerName,
+  readConnections,
+  readServerTools,
+  secretNamesOf,
+  type BrokenConnection,
+  type McpConnection,
+  type McpDefinitionOptions,
+  type McpSettings,
+  type ReadToolsResult,
+} from '../tools/mcp/index.js';
+import { hostEnvFromProcess } from '../run/options.js';
 import { createTriage, menuCommands } from '../triage/index.js';
 import type { ReleaseCheck } from '../update/check.js';
 import { compareVersions, parseVersion } from '../update/version.js';
@@ -137,6 +153,8 @@ export interface HarnessOptions {
   releaseCheckPollMs?: number;
   /** Replaces how the sign-in with a Claude plan starts its program, for tests. */
   signIn?: Pick<SignInDeps, 'spawn' | 'program' | 'timeoutMs' | 'hostEnv'>;
+  /** How long a read of the tools of an MCP server may take. Default 30 seconds. For tests. */
+  mcpReadTimeoutMs?: number;
 }
 
 /** A timer run that was missed while the harness was stopped (§B.2), as the scheduler reported it at the start. */
@@ -223,6 +241,23 @@ export interface Harness {
   ownTools(): OwnToolsState;
   /** The ids of the tools that come with the harness. */
   builtinToolIds(): string[];
+  /** The MCP servers that the user connected (§A.5). Only the Settings page changes them. */
+  mcp: {
+    /** The connections in the catalog, and the files that are not, as the harness last read them. */
+    state(): { connections: McpConnection[]; broken: BrokenConnection[] };
+    /**
+     * Reads `mcp-servers/` again and applies it at once: the catalog is built again and the
+     * registry reads the manifests again (§A.5). Call it after a file was written or removed.
+     */
+    reload(): Promise<void>;
+    /** Starts the server once with its credentials and reads its tools. No model takes part. A value is never returned. */
+    readTools(settings: McpSettings): Promise<ReadToolsResult & { missing?: string[] }>;
+    /** The last error of the server in a run, when its last start in a run failed. */
+    runError(name: string): { at: string; missionId: string; error: string } | undefined;
+    clearRunError(name: string): void;
+    /** Why an address may not be used, such as the local server of this harness. */
+    refuseUrl(url: string): string | undefined;
+  };
   /** The timer runs that were missed while the harness was stopped, reported at this start. */
   missedTimerRuns(): MissedTimerRun[];
   /** Replaces any stored secret value found in a text with the credential's id. */
@@ -358,9 +393,15 @@ export function createHarness(options: HarnessOptions): Harness {
   const toolCatalog = createSwitchableToolCatalog(builtinCatalog);
   tools = toolCatalog;
   let ownTools: OwnToolsState = { loaded: [], broken: [] };
+  let ownLoaded: LoadedOwnTool[] = [];
+  let mcpState: { connections: McpConnection[]; broken: BrokenConnection[] } = { connections: [], broken: [] };
   const reportedBrokenTools = new Set<string>();
   const triggerCatalog = createTriggerCatalog(triggerDefs);
-  const codeCatalog = createCodeCatalog(toolCatalog, triggerCatalog, (id) => ownToolProblem(paths, ownTools, id));
+  const codeCatalog = createCodeCatalog(
+    toolCatalog,
+    triggerCatalog,
+    (id) => ownToolProblem(paths, ownTools, id) ?? connectionProblem(mcpState.broken, id),
+  );
   const sources: CredentialSources = { tools: toolCatalog, triggers: triggerCatalog };
   const registry = createMissionRegistry({
     paths,
@@ -503,6 +544,7 @@ export function createHarness(options: HarnessOptions): Harness {
     ...(options.startupFn !== undefined ? { startupFn: options.startupFn } : {}),
     // No process is kept ready while the agent is paused, which covers a model login that is not ready (§3.3).
     mayKeepReady: () => running && !dispatcher.isPaused(),
+    onProcessServers: (missionId, results) => noteProcessServers(missionId, results),
     now,
     ...(options.timeZone !== undefined ? { timeZone: options.timeZone } : {}),
     log,
@@ -779,10 +821,109 @@ export function createHarness(options: HarnessOptions): Harness {
       load = { loaded: [], broken: [{ name: 'tools', reason: `The own tools could not be loaded: ${errorText(err)}` }] };
     }
     const result = catalogWithOwnTools(builtinDefs, load);
-    toolCatalog.replace(result.catalog);
+    ownLoaded = result.loaded;
     ownTools = { loaded: result.loaded, broken: result.broken, loadedAt: now().toISOString() };
     for (const t of result.loaded) log(`Loaded the own tool ${t.id} from tools/${t.name}.`);
     for (const b of result.broken) log(`Refused the own tool in tools/${b.name}: ${b.reason}`);
+    rebuildCatalog();
+    for (const c of mcpState.connections) log(`Connected the MCP server ${c.name}, with ${c.tools?.length ?? 0} tool(s) in its list.`);
+    for (const b of mcpState.broken) log(`Refused the MCP server in mcp-servers/${b.name}.json: ${safeRedact(b.reason)}`);
+  }
+
+  // ------------------------------------------------------------ MCP servers that the user connected (§A.5)
+
+  const MCP_RUN_ERROR = 'mcp.run_error:';
+  const homeFolder = () => process.env.HOME || homedir();
+
+  function refuseUrl(url: string): string | undefined {
+    try {
+      const u = new URL(url);
+      const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+      const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+      if (local && server.port !== undefined && port === server.port) {
+        return 'The address is the local server of this harness. A tool may not reach the routes of the pages.';
+      }
+    } catch {
+      return 'The address is not valid.';
+    }
+    return undefined;
+  }
+  const mcpOptions: McpDefinitionOptions = { home: homeFolder, refuseUrl };
+
+  /**
+   * Builds the catalog from the tools of the harness, the own tools loaded at the start and the
+   * files of `mcp-servers/` now. A connection imports no code, so this can run at any time (§A.5).
+   */
+  function rebuildCatalog(): void {
+    const base = [...builtinDefs, ...ownLoaded.map((t) => t.definition)];
+    try {
+      const result = catalogWithConnections(base, readConnections(paths), mcpOptions);
+      toolCatalog.replace(result.catalog);
+      mcpState = { connections: result.connections, broken: result.broken };
+    } catch (err) {
+      toolCatalog.replace(createToolCatalog(base));
+      mcpState = { connections: [], broken: [{ name: 'mcp-servers', reason: `The MCP servers could not be read: ${errorText(err)}` }] };
+    }
+  }
+
+  async function reloadMcp(): Promise<void> {
+    rebuildCatalog();
+    registry.reload();
+    await loadSecrets();
+    await syncMissions();
+  }
+
+  function noteProcessServers(missionId: MissionId, results: { server: string; error?: string }[]): void {
+    for (const r of results) {
+      const c = mcpState.connections.find((x) => mcpServerName(x.name) === r.server);
+      if (c === undefined) continue;
+      try {
+        if (r.error === undefined) store.deleteState(MCP_RUN_ERROR + c.name);
+        else {
+          store.setState(MCP_RUN_ERROR + c.name, JSON.stringify({ at: now().toISOString(), missionId, error: safeRedact(r.error) }));
+          log(`The MCP server ${c.name} could not be started for a run of ${missionId}: ${safeRedact(r.error)}`);
+        }
+      } catch (err) {
+        log(`The state of the MCP server ${c.name} could not be written: ${errorText(err)}`);
+      }
+    }
+  }
+
+  function mcpRunError(name: string): { at: string; missionId: string; error: string } | undefined {
+    try {
+      const raw = store.getState(MCP_RUN_ERROR + name);
+      if (raw === undefined) return undefined;
+      const v = JSON.parse(raw) as { at?: unknown; missionId?: unknown; error?: unknown };
+      return { at: String(v.at ?? ''), missionId: String(v.missionId ?? ''), error: String(v.error ?? '') };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function readMcpTools(settings: McpSettings): Promise<ReadToolsResult & { missing?: string[] }> {
+    const names = secretNamesOf(settings);
+    const ids = names.map((n) => credentialIdFor(settings.name, n));
+    await loadSecrets(ids);
+    const missing = ids.filter((id) => cache.get(id) === undefined);
+    if (missing.length > 0) {
+      return { ok: false, error: `The credential${missing.length === 1 ? '' : 's'} ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no value. Enter ${missing.length === 1 ? 'it' : 'them'} first, then read the tools.`, missing };
+    }
+    const values: Record<string, string> = {};
+    names.forEach((n, i) => (values[n] = cache.get(ids[i] as string) as string));
+    if (settings.transport === 'address') {
+      const refused = refuseUrl(settings.url as string);
+      if (refused !== undefined) return { ok: false, error: refused };
+    }
+    const host = hostEnvFromProcess();
+    const result = await readServerTools(
+      settings.transport === 'command'
+        ? { transport: 'command', command: settings.command as string, args: settings.args ?? [], env: values }
+        : { transport: 'address', url: settings.url as string, headers: values },
+      { hostEnv: host, cwd: homeFolder(), ...(options.mcpReadTimeoutMs !== undefined ? { timeoutMs: options.mcpReadTimeoutMs } : {}) },
+    );
+    // A text of the server is text from outside. No stored value may reach the page or a log.
+    if (!result.ok) return { ok: false, error: safeRedact(result.error) };
+    return { ...result, notes: result.notes.map(safeRedact) };
   }
 
   /** Tells the user once about each own tool that could not be loaded at this start. */
@@ -1371,6 +1512,20 @@ export function createHarness(options: HarnessOptions): Harness {
     signIn,
     catalogs: { tools: toolCatalog, triggers: triggerCatalog },
     ownTools: () => ownTools,
+    mcp: {
+      state: () => ({ connections: [...mcpState.connections], broken: [...mcpState.broken] }),
+      reload: () => reloadMcp(),
+      readTools: (settings) => readMcpTools(settings),
+      runError: (name) => mcpRunError(name),
+      clearRunError: (name) => {
+        try {
+          store.deleteState(MCP_RUN_ERROR + name);
+        } catch {
+          // Nothing to clear.
+        }
+      },
+      refuseUrl,
+    },
     builtinToolIds: () => builtinCatalog.toolIds(),
     missedTimerRuns: () => [...missed],
     redact: (text) => redactor.redact(text),

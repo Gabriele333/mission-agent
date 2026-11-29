@@ -125,6 +125,39 @@ In the terminal it works the same way. The terminal prints `Mission: <name>` whe
 
 The Telegram part has only been tested with a fake Telegram service so far.
 
+## MCP servers
+
+An MCP server is a program that offers tools in the format of the Model Context Protocol. You can connect one in Integrations, in the Settings page, under "MCP servers". Only you can do this, in person. No model can connect, change or remove a server, the mission admin included.
+
+Press "Connect a server" and choose how the agent reaches it:
+
+- By a command. The agent starts a program on this computer, which speaks MCP on its standard input and output. You give the program, its arguments one on each line, and the names of the variables it needs. The page asks you to type the name of the connection again before it saves a command.
+- By an address. The server runs somewhere else, and the agent reaches it over HTTP. The address must use `https`. Plain `http` works only for `127.0.0.1` and `localhost`. You give the names of the headers it needs, such as `Authorization`.
+
+The value of each variable or header is a credential in the macOS Keychain. Its id is `credential:mcp_<name>.<variable or header name in lowercase>`, such as `credential:mcp_notes.api_token` for the variable `API_TOKEN`. Enter it on the page of the server, or with `mission-agent secret set`. No file holds a value. Never put a key in the arguments or the address: they are written to a file.
+
+A server that needs a sign-in in a browser (OAuth) is not supported in this version. The older SSE transport of MCP is not supported either.
+
+Read the three warnings on the page before you connect a server:
+
+- A command server runs with the access of your own account. The path rules of the missions do not apply to it.
+- An address server receives everything that the model sends to its tools.
+- The names, descriptions and answers of a server reach the model, and can be written to mislead it. The approval request for each call is your check.
+
+When no credential is missing, the agent starts the server once and reads its tools: their names, descriptions and input shapes. No model takes part in this. "Read the tools again" does it again later. The page of the server has five parts:
+
+- Tools: the stored list. Every tool starts marked `change`, so each call asks for your approval. Mark a tool `read` and its calls run at once. The page shows when the server says that a tool only reads, but the agent never applies that by itself. A `gate:allow` in a mission works as for any action. A tool that the server adds later can be called only after you read the tools again.
+- Credentials: whether each value is present. Set, replace or delete it.
+- Missions: the missions that may use the server, chosen as in the Tools section.
+- Edit: change the command, its arguments and its variables, or the address and its headers. A change of the command, its arguments or the address sets every mark back to `change`.
+- Remove: type the name of the server. The page refuses while a mission lists it, unless you choose to remove it from those missions too.
+
+You can also disable a server and enable it again. A mission that lists a disabled server does not start a run.
+
+A change applies at once, with no restart. The next run uses it, and a run in progress uses the new list and marks from its next call. A server that cannot start in a run leaves the run without its tools, and the page of the server shows the error.
+
+Each connection is a file in `mcp-servers/` in the root folder. A mission that you share holds the id of the server, such as `tool:mcp_notes`, but never the connection. When you add such a mission, the page names the servers that are missing here. The mission loads once you connect each of them under the same name.
+
 ## Missions
 
 A new agent has three missions: the chat mission, the general agent and the mission admin. You get more in three ways:

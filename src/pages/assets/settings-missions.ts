@@ -360,6 +360,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         if (r.data.removedAllows.length > 0) parts.push('gate:allow was removed for ' + r.data.removedAllows.join(', ') + '. Those actions ask you first.');
         if (r.data.toolsAdded && r.data.toolsAdded.length > 0) parts.push('The own tools ' + r.data.toolsAdded.join(', ') + ' are added. They load at the next start of the agent, and the mission waits for them. Restart the agent in Tools.');
         if (r.data.toolsKept && r.data.toolsKept.length > 0) parts.push('This agent has ' + r.data.toolsKept.join(', ') + ' already. Those tools are kept as they are here.');
+        if (r.data.missingServers && r.data.missingServers.length > 0) parts.push('The mission loads once you connect these MCP servers in Integrations: ' + r.data.missingServers.map(function (x) { return x.name; }).join(', ') + '.');
         say('ok', parts.join(' '));
         shell.go('/settings/missions/' + r.data.mission.id);
       } } });
@@ -377,6 +378,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         el('h3', { text: 'The manifest' }),
         el('pre', { className: 'log', text: p.manifestText }),
         (p.tools || []).length > 0 ? toolsPart(p.tools, toolInputs) : null,
+        (p.missingServers || []).length > 0 ? serversPart(p.missingServers) : null,
         el('h3', { text: 'The files' }),
         table([{ text: 'Path' }, { text: 'Size', num: true }], fileRows),
         el('div', { className: 'field' }, [el('label', { htmlFor: 'import-name', text: 'Name of the new mission' }), name, nameError]),
@@ -389,6 +391,17 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       el('p', { className: 'help', text: 'A file that another agent wrote with Share or Transfer. Its name ends in .mission.json. It has at most ' + MA.bytes(limits.fileBytes) + ', and its files add up to at most ' + MA.bytes(limits.contentBytes) + '.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: 'import-file', text: 'Shared file' }), input]),
       result,
+    ]);
+  }
+
+  /** The MCP servers that the shared mission lists and that are not connected here (§5.2). */
+  function serversPart(servers) {
+    return el('div', null, [
+      el('h3', { text: 'MCP servers that are not connected here' }),
+      el('div', { className: 'banner warn', attrs: { role: 'status' } }, [
+        el('span', { text: 'A shared file never holds a connection to an MCP server. The mission is added, but it loads only once you connect each of these servers under the same name, in Integrations:' }),
+        el('ul', null, servers.map(function (x) { return el('li', null, [el('strong', { text: x.name }), ' (', el('code', { text: x.id }), ')']); })),
+      ]),
     ]);
   }
 

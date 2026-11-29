@@ -160,6 +160,28 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       el('p', { className: 'help', text: 'Tools that you added. Each one is a folder in tools/ of the root folder. ' + CODE_WARNING }),
       own.length === 0 ? el('p', { className: 'muted', text: 'No own tool yet. docs/tools.md says how to write one.' }) : table(headers, rowsOf(own)),
     ]));
+    const mcp = d.tools.filter(function (t) { return t.kind === 'mcp'; });
+    const MCP_STATES = { ready: ['ready', 'ok'], error: ['error', 'bad'], not_read: ['tools not read', 'warn'], disabled: ['disabled', ''], broken: ['broken', 'bad'] };
+    out.push(el('section', { className: 'card', id: 'tools-mcp' }, [
+      el('div', { className: 'card-head' }, [
+        el('h2', { text: 'MCP servers' }),
+        shell.link('/settings/integrations/mcp', 'Connect a server', 'button'),
+      ]),
+      el('p', { className: 'help', text: 'Servers that you connected in Integrations. Each server is one tool. Its page in Integrations holds its tools, their marks, its credentials and its missions.' }),
+      mcp.length === 0 ? el('p', { className: 'muted', text: 'No server is connected.' }) : table(headers, mcp.map(function (t) {
+        const st = MCP_STATES[t.state] || [t.state, ''];
+        return el('tr', null, [
+          td(el('div', null, [
+            shell.link('/settings/integrations/mcp/' + t.name, t.id, 'strong-link'),
+            el('div', { className: 'muted small', text: t.transport === 'command' ? 'MCP server, by command' : t.transport === 'address' ? 'MCP server, by address' : 'MCP server' }),
+          ])),
+          td(el('div', null, [badge(st[0], st[1]), t.reason ? el('div', { className: 'cell-text small', text: t.reason }) : null])),
+          td(operationsNode(t.operations)),
+          td(credentialsNode(t.credentials)),
+          td(missionsNode(t.missions)),
+        ]);
+      })),
+    ]));
     out.push(restartCard(d.restart, waiting));
     out.push(el('section', { className: 'card' }, [
       el('h2', { text: 'Tools that come with the agent' }),
@@ -512,7 +534,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
 
   window.MAS.sections.tools = {
     title: 'Tools',
-    description: 'The tools of the agent, and the tools that you add yourself. You act in person here: no model takes part. A change to an own tool waits for the next start of the agent.',
+    description: 'The tools of the agent, the tools that you add yourself, and the MCP servers that you connect. You act in person here: no model takes part. A change to an own tool waits for the next start of the agent. A change to an MCP server applies at once.',
     mount: function (node, rest, s) {
       shell = s;
       if (rest.length === 0) drawList(node);

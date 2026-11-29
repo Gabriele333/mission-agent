@@ -98,6 +98,14 @@ A shared mission file now has format version 2, which can hold the own tools of 
 
 To go back to version 0.2.4, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.4 does not read `tools/` or `archive/`. A mission that lists an own tool does not load there, and its error says that the tool does not exist. Version 0.2.4 refuses a shared mission file of version 2.
 
+## From version 0.2.5
+
+Version 0.2.6 lets you connect an MCP server in Integrations, in the Settings page: a program on this computer, or a server at an address. Its tools become tools that a mission can list. Each call asks for your approval until you mark the tool as read. See [MCP servers](configure.md#mcp-servers).
+
+A connection is a file in a new folder, `mcp-servers/`, in the root folder. The harness creates the folder only for the first connection. An agent without it works as before. The database does not change. You do not need to do anything.
+
+To go back to version 0.2.5, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.5 does not read `mcp-servers/`. A mission that lists a connected server, such as `tool:mcp_notes`, does not load there, and its error says that the tool does not exist.
+
 ## Repair
 
 ```

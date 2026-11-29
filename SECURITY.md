@@ -28,7 +28,11 @@ Any way around a rule that the design states. For example:
 - The install script, the maintenance program or the `update` command runs code that is not from the release it names. This covers the Install button of the dashboard, which starts the maintenance program.
 - The Install button, or the progress page of an update, can be used without the access token, or from a tool of the agent.
 - A mission added from the mission library does more than its manifest shows.
-- Text that comes from outside, such as a web page or a message, makes the harness itself skip one of these rules.
+- A call of a tool of a connected MCP server runs without your approval, when you did not mark the tool as read and no `gate:allow` covers it.
+- A tool of a connected MCP server that is not in the list the harness stored can be called.
+- A connected MCP server, a model or a page other than the Settings page in your own browser can connect, change or remove a connection.
+- The value of a credential of a connected MCP server is written to a file, appears on a command line, or reaches a page, a log or the record of changes.
+- Text that comes from outside, such as a web page, a message or the text of an MCP server, makes the harness itself skip one of these rules.
 
 ## What the harness does not protect against
 
@@ -39,6 +43,9 @@ These are limits of the design, not faults to report:
 - **A shell command that you approve.** A mission has no shell tool unless its manifest lists one. A shell command can read or change any file your account can, and the harness cannot check it. Every one waits for your approval.
 - **An action that you allowed in advance.** A `gate:allow` in a manifest lets that action run without asking.
 - **Your own tools and triggers.** Code in the `tools/` and `triggers/` folders runs inside the harness with the harness's own access. The harness does not isolate it.
+- **A command server that you connect.** An MCP server that runs as a command is a program on your computer. It runs with the access of your own account, and the path rules of the missions do not apply to it. The harness gives it only its own variables and `PATH`, `HOME` and `USER`, but it can read and change every file that you can.
+- **An address server that you connect.** An MCP server reached by an address receives what the model sends to its tools. That can include text from your files, your messages and your memory. What it does with it is up to its owner.
+- **The text of an MCP server.** The names, descriptions and answers of a server reach the model, and a server can write them to mislead the model. The harness shows them as text and never follows them itself. The approval request for each call is your check.
 - **Automatic login.** With automatic login, the disk is not encrypted and the session is open to anyone at the computer. The `check` command says so, and the choice is yours.
 - **The services that the agent uses.** The Claude Agent SDK, the model, Telegram and every outside system have their own security. Report a problem in one of them to its owner.
 

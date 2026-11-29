@@ -4,6 +4,13 @@ An own tool is a tool that you add to your agent yourself. It is code that the h
 
 **An own tool runs inside the harness, with the same access as the harness.** It can read and change the files of every mission, the database and the credentials. The harness does not isolate it. Add only code that you wrote or that you trust.
 
+## Own tool or MCP server
+
+There are two ways to give your missions a tool of your own.
+
+- Write an own tool when you write the code yourself, it is small, and it needs no program of its own. It runs inside the agent, and its declaration says which operations only read.
+- Connect an MCP server when a program that speaks MCP already does the job, or when the tool lives on another server. It runs as its own program or behind an address, not inside the agent. You connect it in Integrations, in the Settings page, with no code and no restart. Every one of its tools asks for your approval until you mark it as read. See [MCP servers](configure.md#mcp-servers).
+
 ## What a tool is
 
 A tool is one folder with two parts:

@@ -426,6 +426,8 @@ button.danger:hover { background: var(--bad-bg); }
 .row { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .row > p { margin: 0; }
 .row select { width: auto; min-width: 160px; }
+/* A select in a table cell keeps room for its words. */
+td select { width: auto; min-width: 7.5rem; }
 .actions {
   display: flex;
   flex-wrap: wrap;

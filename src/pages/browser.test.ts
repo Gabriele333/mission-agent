@@ -13,8 +13,10 @@ import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
+import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { copyExampleTool, EXAMPLE_TOOL_DIR } from '../tools/own/test-helpers.js';
 import { qrEncode } from './qr.js';
+import { STDIO_SERVER } from '../tools/mcp/test-helpers.js';
 import { pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
@@ -66,7 +68,7 @@ function everything(page: Awaited<ReturnType<typeof runPageScript>>): string {
 }
 
 /** The scripts of the Settings page, in the order of its HTML file. */
-const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_MEMORY_JS, SETTINGS_TOOLS_JS, SETTINGS_RECORDS_JS, SETTINGS_START_JS];
+const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_MEMORY_JS, SETTINGS_TOOLS_JS, SETTINGS_MCP_JS, SETTINGS_RECORDS_JS, SETTINGS_START_JS];
 
 /** Opens the Settings page at an address. */
 function settingsPage(r: PagesRig, path = '/settings', extra: Record<string, unknown> = {}) {
@@ -410,7 +412,7 @@ describe('the Telegram part of the Settings page script', () => {
     await token.parent?.fire('submit');
     await page.waitForText('Telegram refused the bot token. Copy the token from BotFather again.');
     expect(page.byId('secret-credential-telegram-bot-token').value).toBe('');
-    expect(page.text()).not.toContain('connected');
+    expect(page.byId('part-telegram').textContent).not.toContain('connected');
     expect(r.telegram.calls('getUpdates')).toHaveLength(0);
   });
 
@@ -760,6 +762,120 @@ describe('the Tools section script (§5.4)', () => {
     await page.button('Remove the tool').fire('click');
     await page.waitForText('The tool tool:word_count is removed. It was removed from counter first.');
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
+  });
+});
+
+/** A tab of a page by its text. */
+function tab(page: Awaited<ReturnType<typeof runPageScript>>, text: string) {
+  const n = page.find((x) => x.tagName === 'A' && x.textContent === text && typeof x.className === 'string' && x.className.split(' ').includes('tab'));
+  if (n === undefined) throw new Error(`No tab "${text}".`);
+  return n;
+}
+
+describe('the MCP servers in Integrations (§5.5)', () => {
+  it('connects a command server after the warnings and the typed name, reads its tools, marks one, sets a credential, gives it to a mission and removes it', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    await r.harness.settle();
+    const m = r.harness.registry.create({ name: 'keeper', description: 'Keeps notes', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
+    const dir = join(r.tmp, 'notes');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(dir);
+    const page = await settingsPage(r, '/settings/integrations');
+    await page.waitForText('No server is connected.');
+    await link(page, 'Connect a server').fire('click');
+    await page.waitForText('Connect an MCP server');
+    expect(page.path()).toBe('/settings/integrations/mcp');
+    // The three warnings and the note about a sign-in.
+    expect(page.text()).toContain('runs on this computer with the access of your own account');
+    expect(page.text()).toContain('can write them to mislead the model');
+    expect(page.text()).toContain('(OAuth) is not supported');
+    page.byId('mcp-kind-address').checked = true;
+    await page.byId('mcp-kind-address').fire('change');
+    await page.waitForText('receives everything that the model sends to its tools');
+    page.byId('mcp-kind-command').checked = true;
+    await page.byId('mcp-kind-command').fire('change');
+    await until(() => page.find((n) => n.id === 'mcp-command') !== undefined, 'the command field');
+
+    page.byId('mcp-name').value = 'notes';
+    page.byId('mcp-command').value = process.execPath;
+    page.byId('mcp-args').value = [STDIO_SERVER, '--dir', dir].join('\n');
+    page.byId('mcp-env').value = 'NOTES_KEY';
+    await page.button('Connect the server').fire('click');
+    await page.waitForText('Type the name of the connection, notes, to connect it.');
+    page.byId('mcp-confirm').value = 'notes';
+    await page.button('Connect the server').fire('click');
+    await page.waitForText('The server notes is connected. Enter the values of its credentials, then read its tools.');
+    expect(page.path()).toBe('/settings/integrations/mcp/notes/credentials');
+    page.byId('mcp-cred-0').value = 'notes-browser-test-value-1234';
+    await page.button('Save the value').fire('click');
+    await page.waitForText('The value of NOTES_KEY is stored in the Keychain.');
+    expect(await r.secrets.get('credential:mcp_notes.notes_key')).toBe('notes-browser-test-value-1234');
+    expect(everything(page)).not.toContain('notes-browser-test-value-1234');
+
+    await page.button('Read the tools again').fire('click');
+    await page.waitForText('The agent read 2 tool(s).');
+    await tab(page, 'Tools').fire('click');
+    await page.waitForText('The server says it only reads.');
+    expect(page.text()).toContain('action:mcp_notes.write_note');
+    page.byId('mcp-mark-0').value = 'read';
+    await page.button('Save the marks').fire('click');
+    await page.waitForText('Saved: read_note as read.');
+    expect(r.harness.catalogs.tools.findOperation('mcp__mcp_notes__read_note')?.operation.effect).toBe('read');
+
+    await tab(page, 'Missions').fire('click');
+    await page.waitForText('The missions that may use the tools of the server.');
+    const label = page.find((n) => n.tagName === 'LABEL' && typeof n.htmlFor === 'string' && n.htmlFor.startsWith('mcp-mission-') && n.textContent.trim() === 'keeper')!;
+    page.byId(label.htmlFor as string).checked = true;
+    await page.button('Save').fire('click');
+    await page.waitForText('Saved: added to keeper.');
+    expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:mcp_notes']);
+
+    await page.button('Disable').fire('click');
+    await page.waitForText('The server notes is disabled.');
+    await page.button('Enable').fire('click');
+    await page.waitForText('The server notes is enabled.');
+
+    // The Tools section lists the server with its kind, and links to its page.
+    await link(page, 'Back to Integrations').fire('click');
+    await page.waitForText('1 connected');
+    expect(page.text()).toContain('MCP server, by command');
+    const tools = await settingsPage(r, '/settings/tools');
+    await tools.waitForText('Servers that you connected in Integrations.');
+    expect(tools.text()).toContain('tool:mcp_notes');
+    await link(tools, 'tool:mcp_notes').fire('click');
+    expect(tools.path()).toBe('/settings/integrations/mcp/notes');
+
+    await page.find((n) => n.tagName === 'A' && n.textContent === 'notes')!.fire('click');
+    await page.waitForText('Missions that list it: keeper');
+    await tab(page, 'Remove').fire('click');
+    await page.waitForText('These missions list the server: keeper.');
+    page.byId('mcp-remove-name').value = 'notes';
+    await page.button('Remove the server').fire('click');
+    await page.waitForText('Choose \"also remove it from these missions\"'.replace(/\\/g, ''));
+    page.byId('mcp-remove-also').checked = true;
+    await page.button('Remove the server').fire('click');
+    await page.waitForText('The server notes is removed. It was removed from keeper first.');
+    expect(page.path()).toBe('/settings/integrations');
+  });
+
+  it('shows the names and descriptions of a server as text', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    await r.harness.settle();
+    const { mkdirSync } = await import('node:fs');
+    const paths = r.harness.paths;
+    mkdirSync(paths.mcpServersDir, { recursive: true });
+    const at = '2026-11-28T10:00:00.000Z';
+    writeFileSync(paths.mcpServerFile('hostile'), JSON.stringify({
+      mcp_format: 1, name: 'hostile', enabled: true, transport: 'address', url: 'https://example.com/mcp', headers: [],
+      tools: [{ name: 'x_tool', description: HOSTILE, input_schema: { title: HOSTILE }, read_only_hint: false, effect: 'change' }],
+      tools_read_at: at, read_error: HOSTILE, read_tried_at: '2026-11-28T11:00:00.000Z', created_at: at, changed_at: at,
+    }));
+    await r.harness.mcp.reload();
+    const page = await settingsPage(r, '/settings/integrations/mcp/hostile/tools');
+    await page.waitForText('x_tool');
+    expect(page.text()).toContain(HOSTILE);
+    expect(page.tags.has('img')).toBe(false);
+    expect(page.tags.has('script')).toBe(false);
   });
 });
 

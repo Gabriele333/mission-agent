@@ -37,7 +37,7 @@ export const DASHBOARD_HTML = page('Dashboard', 'dashboard.js', { href: '/settin
  * setup, and one script for each group of sections. Each section script adds its sections to
  * `MAS.sections` before the shell starts. A later section adds one more script here.
  */
-export const SETTINGS_SCRIPTS = ['settings.js', 'settings-missions.js', 'settings-memory.js', 'settings-tools.js', 'settings-records.js', 'settings-start.js'];
+export const SETTINGS_SCRIPTS = ['settings.js', 'settings-missions.js', 'settings-memory.js', 'settings-tools.js', 'settings-mcp.js', 'settings-records.js', 'settings-start.js'];
 
 export const SETTINGS_HTML = `<!doctype html>
 <html lang="en">

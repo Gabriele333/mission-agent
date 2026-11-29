@@ -6,6 +6,8 @@ import { CODE_MANIFESTS, isSystemMissionId, parseManifest } from '../manifest/in
 import type { Paths } from '../paths.js';
 import { builtinTools, createCodeCatalog, createToolCatalog } from '../tools/index.js';
 import { declaredOwnTools } from '../tools/own/index.js';
+import { catalogWithConnections, readConnections } from '../tools/mcp/index.js';
+import { homedir } from 'node:os';
 import { chatTrigger, createTriggerCatalog, cronTrigger } from '../triggers/index.js';
 import type { AgentConfig, CodeCatalog, Manifest, ToolCatalog } from '../types.js';
 
@@ -52,10 +54,19 @@ function buildCatalogs(paths: Paths, config: AgentConfig) {
   const builtinIds = builtin.flatMap((t) => (t.id === undefined ? [] : [t.id]));
   // The own tools are read from their declarations only. No code of them is imported here (chapter 7.6).
   let tools: ToolCatalog;
+  let base: typeof builtin;
   try {
-    tools = createToolCatalog([...builtin, ...declaredOwnTools(paths, builtinIds)]);
+    base = [...builtin, ...declaredOwnTools(paths, builtinIds)];
+    tools = createToolCatalog(base);
   } catch {
+    base = builtin;
     tools = createToolCatalog(builtin);
+  }
+  // The MCP servers that the user connected are files, read the same way as in the harness (§A.5).
+  try {
+    tools = catalogWithConnections(base, readConnections(paths), { home: () => process.env.HOME || homedir() }).catalog;
+  } catch {
+    // The catalog without them.
   }
   return { tools, triggers: createTriggerCatalog(triggers) };
 }

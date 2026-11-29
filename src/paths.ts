@@ -31,6 +31,10 @@ export interface Paths {
   archivedToolsDir: string;
   /** The folder of one own tool: `tools/<name>`. */
   toolDir(name: string): string;
+  /** The MCP servers that the user connected, one file each (§A.5). It may not exist. */
+  mcpServersDir: string;
+  /** The file of one connected MCP server: `mcp-servers/<name>.json`. */
+  mcpServerFile(name: string): string;
   /** The archived notes of one mission, with their index lines (chapter 5.3). */
   archivedMemoryDir(id: MissionId): string;
   missionDir(id: MissionId): string;
@@ -68,6 +72,8 @@ export function pathsFor(root: string): Paths {
     archiveDir,
     archivedToolsDir: join(archiveDir, 'tools'),
     toolDir: (name) => join(toolsDir, name),
+    mcpServersDir: join(r, 'mcp-servers'),
+    mcpServerFile: (name) => join(r, 'mcp-servers', `${name}.json`),
     archivedMemoryDir: (id) => join(archiveDir, 'memory', id),
     missionDir,
     manifestFile: (id) => join(missionDir(id), 'manifest.yaml'),

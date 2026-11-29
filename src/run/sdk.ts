@@ -1,4 +1,13 @@
-import { query, startup, type AccountInfo, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  query,
+  startup,
+  type AccountInfo,
+  type McpServerConfig,
+  type McpSetServersResult,
+  type Options,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 
 /** The part of the SDK's `Query` object that the run engine uses. Tests pass a fake. */
 export interface RunQuery extends AsyncIterable<SDKMessage> {
@@ -6,6 +15,11 @@ export interface RunQuery extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>;
   close(): void;
   accountInfo(): Promise<AccountInfo>;
+  /**
+   * Gives the run its MCP servers on the standard input of Claude Code (§A.5). The run calls it
+   * only when it has an MCP server that the user connected. A fake without it cannot run one.
+   */
+  setMcpServers?(servers: Record<string, McpServerConfig>): Promise<McpSetServersResult>;
 }
 
 export type QueryFn = (params: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }) => RunQuery;

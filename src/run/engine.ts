@@ -35,7 +35,7 @@ import { TimingRecorder } from './timing.js';
 import { RunClock } from './clock.js';
 import { configDirFor, notLoggedInText } from './login.js';
 import { MessageCollector, errorText, type UsageTotals } from './messages.js';
-import { buildRunOptions, hostEnvFromProcess, resolveLimits, type HostEnv } from './options.js';
+import { buildInputText, buildRunOptions, hostEnvFromProcess, resolveLimits, type HostEnv } from './options.js';
 import { sdkQuery, sdkStartup, userMessage, type QueryFn, type ReadyQuery, type RunQuery, type StartupFn } from './sdk.js';
 
 /** The run engine: one run of one mission through the SDK (§2.1, §C, §D, §H). */
@@ -73,6 +73,11 @@ export interface RunEngineDeps {
   onMessage?: (missionId: MissionId, message: SDKMessage) => void;
   /** Receives problems that do not change a run's outcome, such as a logbook write that failed. */
   log?: (text: string) => void;
+  /**
+   * Hears how each MCP server that the user connected started for a run (§A.5): with no error, or
+   * with the error of Claude Code, already redacted. Must not throw.
+   */
+  onProcessServers?: (missionId: MissionId, results: { server: string; error?: string }[]) => void;
 }
 
 /**
@@ -446,6 +451,8 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     const collector = new MessageCollector();
     let built: ReturnType<typeof buildRunOptions>;
     let runPaths: Paths;
+    // One time for the input, so a notice added below keeps the same date (§C.4).
+    const at = now();
     try {
       runPaths = realPaths(deps.paths);
       built = buildRunOptions({
@@ -461,7 +468,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
         hooks: { preToolUse, canUseTool },
         input: a.req.input,
         notices: a.notices,
-        now: now(),
+        now: at,
         timeZone,
       });
     } catch (err) {
@@ -469,20 +476,60 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     }
     built.options.maxTurns = a.budget.maxSteps;
     built.options.maxBudgetUsd = a.budget.maxCostUsd;
+    const processServers = built.processMcpServers;
+    const hasProcessServers = Object.keys(processServers).length > 0;
 
     let endInput: () => void = () => {};
     const inputDone = new Promise<void>((resolve) => {
       endInput = resolve;
     });
+    let queryReady: (q: RunQuery) => void = () => {};
+    const queryKnown = new Promise<RunQuery>((resolve) => {
+      queryReady = resolve;
+    });
+
+    /**
+     * Gives the run its connected MCP servers on the standard input of Claude Code, before the
+     * prompt (§A.5). The SDK would put the servers of `mcpServers` on its command line, where a
+     * credential value could be read. Returns a notice for each server that did not start.
+     */
+    async function giveProcessServers(): Promise<string[]> {
+      const q = await queryKnown;
+      const names = Object.keys(processServers);
+      const results: { server: string; error?: string }[] = [];
+      try {
+        if (q.setMcpServers === undefined) throw new Error('this SDK query cannot add MCP servers');
+        // The servers inside the harness are named again, so the SDK keeps them (§A.5).
+        const answer = await q.setMcpServers({ ...(built.options.mcpServers ?? {}), ...processServers });
+        for (const server of names) {
+          const e = answer.errors?.[server];
+          results.push(e === undefined ? { server } : { server, error: deps.redactor.redact(String(e)).slice(0, 500) });
+        }
+      } catch (err) {
+        const text = deps.redactor.redact(errorText(err)).slice(0, 500);
+        for (const server of names) results.push({ server, error: text });
+      }
+      safe(() => deps.onProcessServers?.(missionId, results));
+      return results
+        .filter((r) => r.error !== undefined)
+        .map((r) => `The MCP server ${r.server} could not be started for this run, so its tools are not available: ${r.error}`);
+    }
+
     // The prompt is a stream so that interrupt() works. It stays open until the result arrives.
     async function* input(): AsyncGenerator<ReturnType<typeof userMessage>> {
-      yield userMessage(built.prompt);
+      if (hasProcessServers) {
+        const extra = await giveProcessServers();
+        yield userMessage(extra.length === 0 ? built.prompt : buildInputText(a.req.input, [...a.notices, ...extra], at, timeZone));
+      } else {
+        yield userMessage(built.prompt);
+      }
       await inputDone;
     }
 
     const recorder = new TimingRecorder(built.model);
     let q: RunQuery | undefined;
-    if (a.mayUseReady) {
+    // A process kept ready has its MCP servers already. A run with a connected server starts its own.
+    if (a.mayUseReady && !hasProcessServers) {
       // The process kept ready is used only when it fits this run. Any failure before the prompt
       // is handed over falls back to a new process (§3.3).
       const warm = await takeReady(built.options, credentialDigest(manifest), { preToolUse, canUseTool });
@@ -505,6 +552,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       }
     }
     const runQuery = q;
+    queryReady(q);
     entry.query = q;
     if (entry.stopReason !== undefined) halt(entry, entry.stopReason);
     clock.start();
@@ -829,6 +877,8 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       now: now(),
       timeZone,
     });
+    // A connected MCP server is given at the start of each run, so no process waits with one (§A.5).
+    if (Object.keys(built.processMcpServers).length > 0) return;
     // As on the first attempt of a run, which gets the whole of each limit.
     const limits = resolveLimits(cfg.runLimits, manifest);
     built.options.maxTurns = limits.maxSteps;

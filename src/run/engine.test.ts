@@ -40,9 +40,11 @@ import {
   textDelta,
   textMsg,
   toolUseMsg,
+  type FakeMcpAnswer,
   type Script,
   type ToolOutcome,
 } from './test-helpers.js';
+import { mcpToolDefinition, MCP_FORMAT, type McpConnection } from '../tools/mcp/index.js';
 
 const ID = 'm_k7q3zp2xw9ha';
 const TOKEN_ID = 'credential:gmail.token';
@@ -176,10 +178,12 @@ interface Setup {
   ready?: Parameters<typeof fakeStartup>[1];
   /** What `mayKeepReady` answers. Default true. */
   mayKeepReady?: () => boolean;
+  /** How the fake answers `setMcpServers()`. */
+  mcp?: FakeMcpAnswer;
 }
 
 async function setup(s: Setup) {
-  const fake = fakeQuery(s.scripts);
+  const fake = fakeQuery(s.scripts, {}, s.mcp ?? {});
   const store = s.store ?? createMemoryStore();
   const cache: SecretCache = createSecretCache(createMemorySecretStore(s.secrets ?? {}));
   await cache.load(Object.keys(s.secrets ?? {}));
@@ -219,8 +223,10 @@ async function setup(s: Setup) {
     deps.startupFn = startup.startupFn;
     deps.mayKeepReady = s.mayKeepReady ?? (() => true);
   }
+  const serverResults: { missionId: string; results: { server: string; error?: string }[] }[] = [];
+  deps.onProcessServers = (missionId, results) => void serverResults.push({ missionId, results });
   const engine = createRunEngine(deps);
-  return { engine, store, calls: fake.calls, approvals, gateCalls, gateManifests, registry, logs, starts: startup?.starts ?? [], loaded };
+  return { engine, store, calls: fake.calls, approvals, gateCalls, gateManifests, registry, logs, starts: startup?.starts ?? [], loaded, serverResults };
 }
 
 const chat = (text = 'Hello'): RunRequest => ({ missionId: ID, input: { kind: 'chat', text, surface: 'surface:terminal' }, notices: [] });
@@ -1164,5 +1170,80 @@ describe('the process kept ready for the chat mission (§3.3)', () => {
     await plain.engine.run(chatRun());
     await ticks();
     expect(plain.logs.filter((l) => l.includes('kept ready'))).toEqual([]);
+  });
+});
+
+describe('a run with an MCP server that the user connected (§A.5)', () => {
+  const KEY_ID = 'credential:mcp_notes.notes_key';
+  const KEY = 'notes-key-value-0123456789';
+  function notes(over: Partial<McpConnection> = {}): McpConnection {
+    return {
+      mcp_format: MCP_FORMAT,
+      name: 'notes',
+      enabled: true,
+      transport: 'command',
+      command: '/usr/local/bin/notes-server',
+      args: [],
+      env: ['NOTES_KEY'],
+      tools: [{ name: 'read_note', description: 'Reads.', inputSchema: null, readOnlyHint: true, effect: 'read' }],
+      toolsReadAt: '2026-11-28T10:00:00.000Z',
+      readError: null,
+      readTriedAt: null,
+      createdAt: '2026-11-28T10:00:00.000Z',
+      changedAt: '2026-11-28T10:00:00.000Z',
+      ...over,
+    };
+  }
+  const mission = manifest({ tools: ['tool:mcp_notes'] });
+
+  it('gives the server with setMcpServers before the prompt, never in the options of the command line', async () => {
+    const t = await setup({ scripts: [ok()], manifest: mission, tools: catalogOf([mcpToolDefinition(notes(), { home: () => '/Users/sam' })]), secrets: { [KEY_ID]: KEY } });
+    const result = await t.engine.run(chat());
+    expect(result.status).toBe('success');
+    const call = t.calls[0]!;
+    expect(call.options.mcpServers?.mcp_notes).toBeUndefined();
+    expect(JSON.stringify(call.options)).not.toContain(KEY);
+    expect(call.mcpSets).toHaveLength(1);
+    const set = call.mcpSets[0] as Record<string, { env: Record<string, string>; args: string[] }>;
+    expect(set.mcp_notes?.env).toEqual({ NOTES_KEY: KEY });
+    expect(set.mcp_notes?.args.join(' ')).not.toContain(KEY);
+    // The servers inside the harness are named again, so the SDK keeps them.
+    for (const name of Object.keys(call.options.mcpServers ?? {})) expect(set[name]).toBeDefined();
+    expect(call.options.allowedTools ?? []).not.toContain('mcp__mcp_notes__read_note');
+    expect(t.serverResults).toEqual([{ missionId: ID, results: [{ server: 'mcp_notes' }] }]);
+  });
+
+  it('runs on with a notice when the server does not start, and reports the error', async () => {
+    const t = await setup({
+      scripts: [ok()],
+      manifest: mission,
+      tools: catalogOf([mcpToolDefinition(notes(), { home: () => '/Users/sam' })]),
+      secrets: { [KEY_ID]: KEY },
+      mcp: { errors: { mcp_notes: `spawn failed with ${KEY}` } },
+    });
+    const result = await t.engine.run(chat('Read my notes'));
+    expect(result.status).toBe('success');
+    expect(t.calls[0]!.prompt).toContain('The MCP server mcp_notes could not be started for this run');
+    expect(t.calls[0]!.prompt).toContain('Read my notes');
+    // The error is redacted before it reaches the prompt or the harness.
+    expect(t.calls[0]!.prompt).not.toContain(KEY);
+    expect(JSON.stringify(t.serverResults)).not.toContain(KEY);
+    expect(t.serverResults[0]?.results[0]?.error).toContain('spawn failed');
+  });
+
+  it('does not start a run when a credential of the server has no value', async () => {
+    const t = await setup({ scripts: [ok()], manifest: mission, tools: catalogOf([mcpToolDefinition(notes(), { home: () => '/Users/sam' })]) });
+    const result = await t.engine.run(chat());
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain(KEY_ID);
+    expect(t.calls).toHaveLength(0);
+  });
+
+  it('does not start a run of a mission whose server is disabled', async () => {
+    const t = await setup({ scripts: [ok()], manifest: mission, tools: catalogOf([mcpToolDefinition(notes({ enabled: false }), { home: () => '/Users/sam' })]), secrets: { [KEY_ID]: KEY } });
+    const result = await t.engine.run(chat());
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('The MCP server notes is disabled');
+    expect(t.calls).toHaveLength(0);
   });
 });

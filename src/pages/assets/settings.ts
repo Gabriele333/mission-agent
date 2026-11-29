@@ -1323,8 +1323,7 @@ window.MAS = window.MAS || { sections: {} };
       title: 'Integrations',
       description: 'The connections of the agent. A credential goes to the macOS Keychain, and the page never shows it.',
       draw: function () {
-        // The card of the MCP servers that the user connects is not built yet. Tools lists the tools (§5.4).
-        return [loginCard(), telegramPart(), credentialsPart()];
+        return [loginCard(), telegramPart(), mcpPart(), credentialsPart()];
       },
     },
     // The Admin group: four pages (§5.8).
@@ -1391,6 +1390,7 @@ window.MAS = window.MAS || { sections: {} };
     if (!knownKey(route.key)) route = { key: 'missions', rest: [] };
     // An address that is opened is drawn again, even when it is the same address.
     mounted = null;
+    mcpCard = null;
     if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
     render();
   }
@@ -1452,10 +1452,37 @@ window.MAS = window.MAS || { sections: {} };
     return out;
   }
 
+  // The card of the MCP servers (§5.5). Its node is kept while the address stays the same, so a
+  // reload of the state of the page does not read the list again.
+  let mcpCard = null;
+
+  function mcpPart() {
+    if (!window.MAS.mcp) return null;
+    if (mcpCard === null) {
+      mcpCard = el('div', { className: 'section-part' });
+      window.MAS.mcp.card(mcpCard, shell);
+    }
+    return mcpCard;
+  }
+
   function sectionBody() {
     const key = route.key;
     const s = sectionOf(key);
     const head = [el('h1', { className: 'page-title', text: s.title }), s.description ? el('p', { className: 'page-lead', text: s.description }) : null];
+    // A page of an MCP server, under /settings/integrations/mcp (§5.5).
+    if (key === 'integrations' && route.rest[0] === 'mcp' && window.MAS.mcp) {
+      const id = key + '/' + route.rest.join('/');
+      if (mounted === null || mounted.id !== id) {
+        const node = el('div', { className: 'section-root' });
+        mounted = { id: id, node: node };
+        try {
+          window.MAS.mcp.mount(node, route.rest.slice(1), shell);
+        } catch (err) {
+          MA.replace(node, el('p', { className: 'error', text: 'This part could not be drawn: ' + String(err && err.message ? err.message : err) }));
+        }
+      }
+      return head.concat([mounted.node]);
+    }
     if (OWN[key]) return head.concat(s.draw());
     const id = key + '/' + route.rest.join('/');
     if (mounted === null || mounted.id !== id) {
@@ -1505,6 +1532,7 @@ window.MAS = window.MAS || { sections: {} };
       window.addEventListener('popstate', function () {
         route = routeOf(window.location.pathname);
         mounted = null;
+        mcpCard = null;
         render();
       });
     }

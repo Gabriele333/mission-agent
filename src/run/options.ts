@@ -57,6 +57,12 @@ export interface BuiltRun {
   /** The text appended to the SDK's standard prompt (§C.1). */
   systemAppend: string;
   tools: string[];
+  /**
+   * The MCP servers of the run that run as their own process or are reached by HTTP. They are not
+   * in `options`, because the SDK would put them on the command line of Claude Code. The run gives
+   * them with `setMcpServers()` before its prompt (§A.5).
+   */
+  processMcpServers: Record<string, McpServerConfig>;
   limits: RunLimits;
   model: string;
   effort: Effort;
@@ -69,6 +75,7 @@ export function buildRunOptions(input: BuildRunOptionsInput): BuiltRun {
   const systemAppend = buildSystemAppend(loaded, manifest, input.coreMemoryText);
   const tools = builtInTools(provisions);
   const mcpServers = mcpServersOf(provisions);
+  const processMcpServers = processMcpServersOf(provisions, mcpServers);
   const limits = resolveLimits(cfg.runLimits, manifest);
   const model = resolveModel(cfg, manifest);
   const effort = resolveEffort(cfg, manifest);
@@ -116,6 +123,7 @@ export function buildRunOptions(input: BuildRunOptionsInput): BuiltRun {
     prompt: buildInputText(input.input, input.notices, input.now, input.timeZone),
     systemAppend,
     tools,
+    processMcpServers,
     limits,
     model,
     effort,
@@ -197,6 +205,23 @@ export function mcpServersOf(provisions: ToolProvision[]): Record<string, McpSer
   for (const p of provisions) {
     for (const [name, server] of Object.entries(p.mcpServers ?? {})) {
       if (all.has(name)) throw new Error(`two tools provide an MCP server named "${name}"`);
+      all.set(name, server as McpServerConfig);
+    }
+  }
+  const out: Record<string, McpServerConfig> = {};
+  for (const name of [...all.keys()].sort()) out[name] = all.get(name) as McpServerConfig;
+  return out;
+}
+
+/**
+ * The MCP servers of all provisions that run as their own process or are reached by HTTP, keyed in
+ * sorted order. A name that another server of the run has is an error.
+ */
+export function processMcpServersOf(provisions: ToolProvision[], inProcess: Record<string, McpServerConfig>): Record<string, McpServerConfig> {
+  const all = new Map<string, McpServerConfig>();
+  for (const p of provisions) {
+    for (const [name, server] of Object.entries(p.processMcpServers ?? {})) {
+      if (all.has(name) || name in inProcess) throw new Error(`two tools provide an MCP server named "${name}"`);
       all.set(name, server as McpServerConfig);
     }
   }

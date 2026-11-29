@@ -191,6 +191,8 @@ export function createGate(options: GateOptions): Gate {
       return deny(`The tool ${toolName} is refused: no declaration lists this operation.`);
     }
     const { tool, operation } = found;
+    // A disabled MCP server, for example (§A.5, §D.3).
+    if (tool.blocked !== undefined) return deny(`The tool ${toolName} is refused: ${tool.blocked}`);
     const alwaysOn = isAlwaysOn(tool);
     if (!alwaysOn) {
       const toolId = tool.id as string;

@@ -33,7 +33,9 @@ import {
   type ReadShare,
   type SharedTool,
 } from './mission-file.js';
-import { manifestsOnDisk } from './settings-tools.js';
+import { manifestsOnDisk } from './tool-missions.js';
+import YAML from 'yaml';
+import { connectionNameOf } from '../tools/mcp/index.js';
 import { installTool } from './tool-file.js';
 import { checkDeclaration } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
@@ -495,6 +497,32 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     });
   }
 
+  /**
+   * The MCP servers that the shared mission lists and that are not connected here. A shared file
+   * never carries a connection (§5.2). The mission loads once the user connects each of them.
+   */
+  function missingServersOf(read: ReadShare): { id: string; name: string; actions: string[] }[] {
+    let plain: unknown;
+    try {
+      plain = YAML.parse(read.manifestText);
+    } catch {
+      return [];
+    }
+    const obj = plain !== null && typeof plain === 'object' ? (plain as Record<string, unknown>) : {};
+    const tools = Array.isArray(obj.tools) ? obj.tools.filter((t): t is string => typeof t === 'string') : [];
+    const gates = Array.isArray(obj.gates) ? obj.gates : [];
+    const connected = new Set(h.mcp.state().connections.map((c) => c.name));
+    return [...new Set(tools)].flatMap((id) => {
+      const name = connectionNameOf(id);
+      if (name === undefined || connected.has(name)) return [];
+      const prefix = `action:mcp_${name}.`;
+      const actions = gates
+        .map((g) => (g !== null && typeof g === 'object' ? (g as Record<string, unknown>).for : undefined))
+        .filter((a): a is string => typeof a === 'string' && a.startsWith(prefix));
+      return [{ id, name, actions }];
+    });
+  }
+
   function previewOf(read: ReadShare) {
     const takenId = h.registry.get(read.mission.id) !== undefined || existsSync(h.paths.missionDir(read.mission.id));
     const nameInManifest = /^name:\s*(.+)$/m.exec(read.manifestText)?.[1]?.trim().replace(/^["']|["']$/g, '') ?? read.mission.name;
@@ -511,6 +539,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
         ...read.tools.flatMap((t) => t.files.map((f) => ({ path: `tools/${t.name}/${f.path}`, size: f.size }))),
       ],
       tools: toolsOf(read),
+      missingServers: missingServersOf(read).map((x) => ({ id: x.id, name: x.name })),
       formatVersion: read.formatVersion,
       idTaken: takenId || !isValidMissionId(read.mission.id),
       name: nameInManifest,
@@ -562,7 +591,11 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       written.push(t.name);
     }
     // A tool that is not loaded yet loads at the next start. The mission waits for it (§A.4).
-    const pendingTools = tools.filter((t) => h.catalogs.tools.get(t.id) === undefined).map((t) => ({ id: t.id, actions: t.actions }));
+    const pendingTools = [
+      ...tools.filter((t) => h.catalogs.tools.get(t.id) === undefined).map((t) => ({ id: t.id, actions: t.actions })),
+      // An MCP server that is not connected here: the mission loads once the user connects it (§5.2).
+      ...missingServersOf(read.value).map((x) => ({ id: x.id, actions: x.actions })),
+    ];
     const undoTools = () => {
       for (const name of written) rmSync(h.paths.toolDir(name), { recursive: true, force: true });
     };
@@ -597,7 +630,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
         (id !== read.value.mission.id ? ` It got the new id ${id}.` : '') +
         (allows.length > 0 ? ` Removed gate:allow for ${allows.join(', ')}.` : '') +
         (written.length > 0 ? ` Added the own tools ${fresh.map((t) => t.id).join(', ')}, which load at the next start.` : '') +
-        (tools.some((t) => t.exists) ? ` Kept the tools that this agent has: ${tools.filter((t) => t.exists).map((t) => t.id).join(', ')}.` : ''),
+        (tools.some((t) => t.exists) ? ` Kept the tools that this agent has: ${tools.filter((t) => t.exists).map((t) => t.id).join(', ')}.` : '') +
+        (preview.missingServers.length > 0 ? ` It loads once these MCP servers are connected: ${preview.missingServers.map((x) => x.name).join(', ')}.` : ''),
     );
     for (const t of fresh) {
       h.recordChange({ source: 'settings', section: 'tools', action: 'add-from-mission-file', target: t.id, summary: `Added the own tool ${t.id} with the mission ${name}. It loads at the next start.` });
@@ -611,7 +645,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       notice: notice ?? null,
       toolsAdded: fresh.map((t) => t.id),
       toolsKept: tools.filter((t) => t.exists).map((t) => t.id),
-      restart: pendingTools.length > 0,
+      missingServers: preview.missingServers,
+      // Only an own tool waits for a restart. An MCP server loads when it is connected.
+      restart: pendingTools.length > preview.missingServers.length,
     });
   };
 

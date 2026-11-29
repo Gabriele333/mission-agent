@@ -64,6 +64,8 @@ export interface RigOptions {
   releaseCheck?: () => Promise<ReleaseCheck>;
   /** The options of the Version part. Default: a development copy. */
   update?: UpdateRoutesOptions;
+  /** How long a read of the tools of an MCP server may take. */
+  mcpReadTimeoutMs?: number;
 }
 
 export async function pagesRig(options: RigOptions = {}): Promise<PagesRig> {
@@ -93,6 +95,7 @@ export async function pagesRig(options: RigOptions = {}): Promise<PagesRig> {
     },
     telegramFetch: telegram.fetchFn,
     ...(options.releaseCheck !== undefined ? { releaseCheck: options.releaseCheck } : {}),
+    ...(options.mcpReadTimeoutMs !== undefined ? { mcpReadTimeoutMs: options.mcpReadTimeoutMs } : {}),
     signIn: {
       spawn: signIn.spawn,
       program: () => program ?? undefined,

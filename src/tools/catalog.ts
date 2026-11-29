@@ -35,7 +35,8 @@ function checkDefinitions(definitions: ToolDefinition[]): string[] {
       ids.add(tool.id);
     }
     // An always-on tool with no operation could only add undeclared tools, which the gate denies.
-    if (tool.operations.length === 0) problems.push(`${name}: it declares no operation.`);
+    // A blocked tool, such as an MCP server whose tools were never read, may have none (§A.5).
+    if (tool.operations.length === 0 && tool.blocked === undefined) problems.push(`${name}: it declares no operation.`);
     for (const op of tool.operations) {
       if (!ACTION_ID_RE.test(op.action)) {
         problems.push(`${name}: action "${op.action}" must look like "action:email.send".`);

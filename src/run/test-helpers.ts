@@ -27,6 +27,16 @@ export interface FakeCall {
   prompt: string;
   interrupted: boolean;
   closed: boolean;
+  /** Each call of `setMcpServers()`, with the names and configurations it got. */
+  mcpSets: Record<string, unknown>[];
+}
+
+/** How the fake answers `setMcpServers()`. */
+export interface FakeMcpAnswer {
+  /** An error for a server name, as Claude Code reports it. */
+  errors?: Record<string, string>;
+  /** Throw instead of answering. */
+  fail?: boolean;
 }
 
 export interface ScriptContext {
@@ -44,6 +54,7 @@ export type Script = (ctx: ScriptContext) => AsyncGenerator<SDKMessage, void, un
 export function fakeQuery(
   scripts: Script[],
   account: AccountInfo = {},
+  mcp: FakeMcpAnswer = {},
 ): { queryFn: QueryFn; calls: FakeCall[] } {
   const calls: FakeCall[] = [];
   let next = 0;
@@ -53,7 +64,7 @@ export function fakeQuery(
     const script = scripts[Math.min(next, scripts.length - 1)];
     next += 1;
     if (script === undefined) throw new Error('fakeQuery: no script');
-    const call: FakeCall = { options, prompt: '', interrupted: false, closed: false };
+    const call: FakeCall = { options, prompt: '', interrupted: false, closed: false, mcpSets: [] };
     calls.push(call);
     let onInterrupt: () => void = () => {};
     const interrupted = new Promise<void>((resolve) => {
@@ -132,6 +143,12 @@ export function fakeQuery(
       },
       async accountInfo() {
         return account;
+      },
+      async setMcpServers(servers) {
+        call.mcpSets.push(servers);
+        if (mcp.fail === true) throw new Error('the control request failed');
+        const errors = mcp.errors ?? {};
+        return { added: Object.keys(servers).filter((n) => errors[n] === undefined), removed: [], errors };
       },
     };
     return q;

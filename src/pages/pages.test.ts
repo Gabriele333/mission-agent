@@ -14,6 +14,7 @@ import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
+import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { STYLE_CSS } from './assets/style.js';
 import { PAGE_CSP } from './index.js';
@@ -75,6 +76,7 @@ describe('the rules of both pages (§J.3)', () => {
         '/pages/settings-missions.js',
         '/pages/settings-memory.js',
         '/pages/settings-tools.js',
+        '/pages/settings-mcp.js',
         '/pages/settings-records.js',
         '/pages/settings-start.js',
         '/pages/style.css',
@@ -82,12 +84,13 @@ describe('the rules of both pages (§J.3)', () => {
         '/settings/:section',
         '/settings/:section/:part',
         '/settings/:section/:part/:item',
+        '/settings/:section/:part/:item/:sub',
         // The address of earlier versions. It leads to /settings.
         '/setup',
       ].sort(),
     );
     for (const f of files) {
-      const res = await r.get(f.path.replace(':section', 'missions').replace(':part', 'm_abcdefghjkmn').replace(':item', 'edit'));
+      const res = await r.get(f.path.replace(':section', 'missions').replace(':part', 'm_abcdefghjkmn').replace(':item', 'edit').replace(':sub', 'tools'));
       expect(res.status).toBe(200);
       expect(res.headers.get('content-security-policy')).toBe(PAGE_CSP);
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
@@ -104,7 +107,7 @@ describe('the rules of both pages (§J.3)', () => {
     );
     for (const html of [SETTINGS_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-      expect(scripts.length).toBe(html === SETTINGS_HTML ? 7 : 2);
+      expect(scripts.length).toBe(html === SETTINGS_HTML ? 8 : 2);
       for (const s of scripts) {
         expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z-]+\.js"/);
         expect(s[2]).toBe('');
@@ -122,6 +125,7 @@ describe('the rules of both pages (§J.3)', () => {
       ['settings-missions.js', SETTINGS_MISSIONS_JS],
       ['settings-memory.js', SETTINGS_MEMORY_JS],
       ['settings-tools.js', SETTINGS_TOOLS_JS],
+      ['settings-mcp.js', SETTINGS_MCP_JS],
       ['settings-records.js', SETTINGS_RECORDS_JS],
       ['settings-start.js', SETTINGS_START_JS],
       ['dashboard.js', DASHBOARD_JS],
