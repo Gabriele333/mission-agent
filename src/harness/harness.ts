@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createConfigHolder, defaultConfig, initRootFolder } from '../config/index.js';
 import { openStore } from '../db/index.js';
@@ -10,6 +10,7 @@ import { programVersion } from '../program.js';
 import {
   checkModelLogin,
   configDirFor,
+  moveSdkProject,
   createModelCaller,
   createRunEngine,
   createSignIn,
@@ -443,13 +444,34 @@ export function createHarness(options: HarnessOptions): Harness {
     (id) => ownToolProblem(paths, ownTools, id) ?? connectionProblem(mcpState.broken, id),
   );
   const sources: CredentialSources = { tools: toolCatalog, triggers: triggerCatalog };
+  /** The dispatcher, once it exists. Its order decides when a mission's folder may move (§A.4). */
+  let runOrder: Dispatcher | undefined;
   const registry = createMissionRegistry({
     paths,
     catalog: codeCatalog,
     config: cfg,
     codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v) },
+    folderMoves: {
+      canMove: (id) => runOrder?.canMoveNow(id) ?? true,
+      moveLater: (id, move) => (runOrder === undefined ? move() : runOrder.moveAfterRun(id, move)),
+    },
+    onFolderMoved: (id, from, to) => moveConversation(id, from, to),
+    log,
   });
+
+  /**
+   * The SDK keeps a mission's conversation in a folder named after the mission's folder (§3.3).
+   * When the mission's folder moves, that folder is renamed too. Without the harness's own
+   * configuration folder, the machine user's `~/.claude` is never touched.
+   */
+  function moveConversation(id: MissionId, from: string, to: string): void {
+    const configDir = configDirFor(paths, options.sdkConfigDir);
+    if (configDir === null) return;
+    const r = moveSdkProject(configDir, from, to);
+    if (r.moved) log(`Renamed the conversation folder of ${id} to ${basename(r.to)}.`);
+    else if (!r.none) log(`The conversation folder of ${id} was not renamed, and the conversation resumes from the old folder: ${r.reason}`);
+  }
   const gate = createGate({ paths, config: cfg, catalog: toolCatalog });
 
   // ------------------------------------------------------------ surfaces (§F.1)
@@ -731,6 +753,7 @@ export function createHarness(options: HarnessOptions): Harness {
     now,
     log,
   });
+  runOrder = dispatcher;
 
   const surfaceHost: SurfaceHost = {
     incoming: (msg) => dispatcher.incoming(msg),

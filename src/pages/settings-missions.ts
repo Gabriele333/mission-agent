@@ -152,9 +152,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const busy = new Set(h.missions.running());
     const since = startOfMonth(now()).toISOString();
     const last = h.store.listRuns({ missionId: m.id, limit: 1 })[0];
+    const note = h.registry.folderNotes().find((n) => n.id === m.id);
     return {
       id: m.id,
       name: m.name,
+      // The real folder of the mission, which is named after it (§A.4).
+      folder: `missions/${h.paths.missionFolderName(m.id)}/`,
+      folderNote: note === undefined ? null : { kind: note.kind, message: note.message },
       displayName: displayName(m),
       description: m.description,
       status: m.status,
@@ -205,9 +209,11 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   function removal(m: Manifest) {
     const share = shareList(h.paths, m.id, { memory: true, data: true });
     const count = (root: string) => share.files.filter((f) => f.path.startsWith(`${root}/`)).length;
+    const folder = h.paths.missionFolderName(m.id);
     return {
       removed: [
-        `The folder missions/${m.id}/, with the manifest, ${count('skills')} skill file(s), ${count('memory')} memory file(s) and ${count('data')} data file(s).`,
+        `The folder missions/${folder}/, with the manifest, ${count('skills')} skill file(s), ${count('memory')} memory file(s) and ${count('data')} data file(s).`,
+        ...(existsSync(h.paths.archivedMemoryDir(m.id)) ? [`The archived notes, in archive/memory/${folder}/.`] : []),
         h.store.getSession(m.id) === undefined ? 'No session is stored.' : 'The session: the conversation of the mission.',
         `${h.approvals.pending().filter((a) => a.missionId === m.id).length} waiting approval(s), and the queued events.`,
         'The command of the mission in the chat.',
@@ -235,6 +241,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     res.json({
       missions: sortMissions(h.registry.list()).map(summaryOf),
       errors: h.registry.errors(),
+      folderNotes: h.registry.folderNotes(),
       catalog: catalog(),
       library: library(),
       limits: { fileBytes: MAX_SHARE_FILE_BYTES, zipBytes: MAX_SHARE_ZIP_BYTES, contentBytes: MAX_SHARED_CONTENT_BYTES, files: MAX_SHARED_FILES },
@@ -610,8 +617,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     return h.registry.getByName(name) !== undefined || manifestsOnDisk(h.paths).some((m) => m.name === name);
   }
 
+  /** Whether a mission here has the id: a loaded one, or a folder whose manifest has it and does not load. */
+  function idTaken(id: string): boolean {
+    return h.registry.get(id) !== undefined || h.paths.missionFolders.get(id) !== undefined || manifestsOnDisk(h.paths).some((m) => m.id === id);
+  }
+
   function previewOf(read: ReadShare) {
-    const takenId = h.registry.get(read.mission.id) !== undefined || existsSync(h.paths.missionDir(read.mission.id));
+    const takenId = idTaken(read.mission.id);
     const nameInManifest = /^name:\s*(.+)$/m.exec(read.manifestText)?.[1]?.trim().replace(/^["']|["']$/g, '') ?? read.mission.name;
     const tools = toolsOf(read);
     return {
@@ -680,7 +692,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     let id = read.value.mission.id;
     if (preview.idTaken) {
       do id = generateMissionId();
-      while (h.registry.get(id) !== undefined || existsSync(h.paths.missionDir(id)));
+      while (idTaken(id));
     }
     // Each own tool that is new here is code. The user types the ids of these tools to confirm (§5.2).
     // Without the tools layer, no tool is written, and a mission that needs a new one is refused.

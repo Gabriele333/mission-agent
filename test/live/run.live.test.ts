@@ -292,7 +292,8 @@ describe('the run engine with the real SDK', () => {
   });
 
   it('(f) can use a skill of the mission, and a skill of the SDK is denied', async () => {
-    const own = await chat(`Use the Skill tool with the skill "${missionId}:greet" and follow it.`);
+    // The SDK names a skill after the folder of the mission, which is named after the mission (§A.4).
+    const own = await chat(`Use the Skill tool with the skill "${paths.missionFolderName(missionId)}:greet" and follow it.`);
     expect(own.status, show(own)).toBe('success');
     expect(own.finalText).toContain('OWL-77');
     expect(gateLog.some((g) => g.call.toolName === 'Skill' && g.decision.decision === 'allow')).toBe(true);

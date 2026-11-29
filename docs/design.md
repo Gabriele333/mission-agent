@@ -253,7 +253,7 @@ A mission slice is everything the harness stores under one mission id. In the ta
 - **External state** (§E.2.4) is the rows, labels, drafts and files the mission created in outside systems and still owns.
 - **Pending approvals** (§G) are the mission's gated actions waiting in the queue. Facts staged from the mission's notes wait there too, in the self-improve mission's proposal list (§I.3).
 
-The manifest, the skills, the memory folder and the data folder are stored together in the mission's folder, `missions/<id>/` (§E.2.3).
+The manifest, the skills, the memory folder and the data folder are stored together in the mission's folder, `missions/<name>/`, which is named after the mission (§A.4, §E.2.3).
 
 ### 3.3 How the harness uses the Claude Agent SDK
 
@@ -274,6 +274,8 @@ Logs are written after the call returns (§H), outside the SDK.
 The harness passes `settingSources: []` on every call. Without it, the SDK loads the machine user's own settings, instruction files and skills into the run.
 
 The harness sets the SDK's configuration folder to `state/claude/`, a folder inside the agent's root, through the `CLAUDE_CONFIG_DIR` environment variable. The SDK saves sessions there. Without it, sessions are saved in the machine user's own `~/.claude` folder.
+
+**The conversation folder of a mission.** The SDK saves the sessions of a working directory in `projects/<name>/` of its configuration folder. It makes the name from the real path of the working directory. Each UTF-16 unit that is not a letter from a to z or A to Z, or a digit, becomes a hyphen. Case stays as it is. A name longer than 200 characters is cut to 200, and a hyphen and a base-36 hash of the whole path are added. The harness has this rule once, with a test that pins its cases. When a mission's folder moves (§A.4), the harness renames the old conversation folder to the name of the new path, when the old one exists and the new one does not. A failed rename leaves the folder as it is and writes one line to the log. The move of the mission's folder never fails because of it. When the harness runs with the machine user's own configuration folder, it never touches `~/.claude`, and skips this step. A test with SDK 0.3.325 showed that a session still resumes after a move of the working directory alone, and also after the rename. When a resume still fails, the run starts a new session (§C.3). The harness does not use the SDK's `sessionStore` option.
 
 **The harness is non-breaking in two ways: adding missions requires no change to the SDK, and an agent with only the general agent behaves like a plain SDK agent.**
 
@@ -415,9 +417,9 @@ The harness passes the core text to the SDK after the SDK's standard prompt, thr
 
 #### A.3 Skills
 
-Each skill is a folder with one `SKILL.md` file. A mission's skills are stored in its folder, as `missions/<id>/skills/<name>/SKILL.md`. The harness passes the mission's folder to the SDK as a plugin, through the `plugins` option, so the SDK finds these skills only when that mission is active. Core skills use the same layout in `core/skills/`, and the `core/` folder is passed on every run. For now a skill is written by hand, by a developer or the user. The mission admin does not write skills.
+Each skill is a folder with one `SKILL.md` file. A mission's skills are stored in its folder, as `missions/<mission name>/skills/<skill name>/SKILL.md`. The harness passes the mission's folder to the SDK as a plugin, through the `plugins` option, so the SDK finds these skills only when that mission is active. Core skills use the same layout in `core/skills/`, and the `core/` folder is passed on every run. For now a skill is written by hand, by a developer or the user. The mission admin does not write skills.
 
-**The skills that come with the SDK.** A test showed that a run also lists about 20 skills of the SDK itself, such as `deep-research` and `code-review` (§3.3). The hook of the gate denies them (§D.3). It allows the skill tool only for a skill of the active mission or of core. It recognises one by the folder name that the SDK puts before the skill's name. The one-line descriptions of the SDK's skills still reach the model. That the hook can read the name of the skill is not tested.
+**The skills that come with the SDK.** A test showed that a run also lists about 20 skills of the SDK itself, such as `deep-research` and `code-review` (§3.3). The hook of the gate denies them (§D.3). It allows the skill tool only for a skill of the active mission or of core. It recognises one by the folder name that the SDK puts before the skill's name. For a user mission that is the mission's name, because its folder is named after it (§A.4). The one-line descriptions of the SDK's skills still reach the model. That the hook can read the name of the skill is not tested.
 
 #### A.4 The mission manifest
 
@@ -425,7 +427,7 @@ Each mission has one manifest file, `manifest.yaml`, stored in the mission's own
 
 **Mission registry.** The harness needs to see all missions at once: the scheduler needs every trigger, and the chat mission needs every name and description. It scans `missions/*/manifest.yaml` at startup and again when a file changes, and keeps the valid manifests in memory. That list is the mission registry. The harness validates a manifest every time it reads one. It does not load an invalid manifest, and it reports the error to the user. When a manifest's content has changed since the last scan, the harness increases its `version` in the file. This covers manual edits.
 
-The manifest is a YAML file in the folder named after the mission id (`missions/m_k7q3zp2xw9ha/manifest.yaml`). It contains plain text and the ids of code in the harness: tools (§A.5), triggers (§B.2) and signals (§A.4.7). A manifest never contains code. A developer adds code to the program. The user adds an own tool in person in the Settings page (chapter 7.6), or connects an MCP server there (§A.5). The mission admin chooses among the ids that exist. The `context` section holds what the harness puts in the system prompt: the instructions. Harness code uses the other sections. A run can read its own manifest file, and it cannot change it (§E.2.1). The manifest below is an example, for an inbox-curation mission. It is not part of the harness.
+The manifest is a YAML file in the folder named after the mission (`missions/inbox-curator/manifest.yaml`). It contains plain text and the ids of code in the harness: tools (§A.5), triggers (§B.2) and signals (§A.4.7). A manifest never contains code. A developer adds code to the program. The user adds an own tool in person in the Settings page (chapter 7.6), or connects an MCP server there (§A.5). The mission admin chooses among the ids that exist. The `context` section holds what the harness puts in the system prompt: the instructions. Harness code uses the other sections. A run can read its own manifest file, and it cannot change it (§E.2.1). The manifest below is an example, for an inbox-curation mission. It is not part of the harness.
 
 ```yaml
 id: m_k7q3zp2xw9ha                     # generated by the harness at creation, never changes
@@ -475,10 +477,19 @@ limits:                                # optional: lower than the harness defaul
 
 The identity fields:
 
-- `id` is a random string: `m_` plus 12 lowercase base32 characters (`m_k7q3zp2xw9ha`). The harness generates it at creation. The model never sets it and it never changes. It is lowercase because it is used as a folder name on case-insensitive filesystems. Five ids are reserved: `core`, `sys-chat`, `sys-general`, `sys-mission-admin`, `sys-self-improve`.
-- `name` is the label the user sees. It is short and lowercase, with words joined by hyphens, such as `inbox-curator`. It is unique among the missions, and the registry rejects a manifest whose name is already in use. The chat, the dashboard, the approval queue and a generated `missions/INDEX.md` show the name. Logs show it next to the id. The id alone appears only in folder names. The user can rename a mission at any time, because everything else refers to the id. The name also gives the mission's chat command (§B.1), so a new name has at most 32 characters and must not give a command that is already taken. A name on disk that breaks this rule still loads, and that mission has no command. A name that starts with `sys-` is reserved for the three system missions. Their name is the same as their id.
+- `id` is a random string: `m_` plus 12 lowercase base32 characters (`m_k7q3zp2xw9ha`). The harness generates it at creation. The model never sets it and it never changes. It is lowercase, so that two ids never differ only in case. Five ids are reserved: `core`, `sys-chat`, `sys-general`, `sys-mission-admin`, `sys-self-improve`.
+- `name` is the label the user sees. It is short and lowercase, with words joined by hyphens, such as `inbox-curator`. It is unique among the missions, and the registry rejects a manifest whose name is already in use. The chat, the dashboard, the approval queue and a generated `missions/INDEX.md` show the name. Logs show it next to the id. The name is also the name of the mission's folder (below). The user can rename a mission at any time, because everything else refers to the id. The name also gives the mission's chat command (§B.1), so a new name has at most 32 characters and must not give a command that is already taken. A name on disk that breaks this rule still loads, and that mission has no command. A name that starts with `sys-` is reserved for the three system missions. Their name is the same as their id.
 - `description` is one line, of at most 200 characters, that says what the mission is for. The chat mission and the scope check read it to decide where a chat message goes (§B.3).
 - `version` starts at 1 and increases on every manifest edit. The harness increases it when it detects the change, also after a manual edit. Every logbook row records `(id, version)`, so each run is attributed to the manifest version that produced it.
+
+**The folder follows the name.** A user mission's folder is `missions/<name>/`. The id stays the identity: it is in `manifest.yaml`, and every row of the database uses it. A system mission keeps its folder `missions/<id>/`, such as `missions/sys-general/`, and the harness finds it before the registry loads. The registry reads each `missions/*/manifest.yaml`, takes the id from the file, and keeps one table from id to folder. Every other part of the harness asks that table for the folder of a mission. None builds the path from the id.
+
+- *The move.* Each time the registry loads or reloads, it moves each user mission whose folder is not named after it. That covers a rename in the Settings page, a rename through the mission admin's registry tool, a hand edit of `manifest.yaml`, and a folder that the user renamed by hand. The manifest is written first, and the folder moves after. When the harness stops between the two, the next start finishes the move. The archived notes of the mission, in `archive/memory/<name>/`, move with the folder. So does the SDK's conversation folder (§3.3).
+- *A run in progress.* The harness does not move the folder of a mission while it has a run in progress. The move waits until the run ends and the SDK's process has stopped. The order of the runs then holds the next run of that mission until the move is done, so no run starts in a folder that is moving (§B.2). The Missions section shows a line while a folder waits (chapter 5.2).
+- *A clash.* When `missions/<name>/` exists already, nothing moves. The mission keeps working from the folder it is in. The harness writes the clash to its log once, and the Missions section shows it. Once the other folder is renamed or removed, the next load moves the mission.
+- *Two folders with one id.* When two manifests have the same id, the folder named after the mission is loaded. The other is not loaded, and the Missions section reports it. The harness never deletes or merges either folder.
+- *New missions.* A new mission, an import (chapter 5.2) and a mission from the library (chapter 7.7) are written directly in `missions/<name>/`.
+- *Name checks.* The registry refuses a new name whose folder exists already, a name that starts with `sys-`, and the names `index`, `readme`, `claude`, `core`, `manifest`, `memory`, `data` and `skills`. These name files and folders that the harness writes, and `core` is also the name of the core skills (§A.3). A name is lowercase, so two names never differ only in case.
 
 **Ids.** Every id starts with a word that says what it names:
 
@@ -737,7 +748,7 @@ The SDK tells the model to shorten an index that is close to its limit. The self
 
 The harness appends three texts to the system prompt after the core text: core memory (§C.2), the manifest's `context` section, which holds the mission's instructions (§A.4), and a fixed paragraph that tells the mission when to save a note and how to write it (§I.1). No per-run value, such as a timestamp or a run id, is placed in the system prompt. It would change the prompt on every run. The prompt cache would then never be used, and the model's earlier reasoning in the session would be discarded each time. A mission's tool list is always built in the same order (§C.5), so the prompt cache stays valid. Each mission has its own session (§C.3), tools and instructions, so each mission has its own cache entries. Switching missions uses a different entry and invalidates nothing. A cache entry lasts 5 minutes by default, or 1 hour as an option. The cache therefore saves cost inside one run and in a fast chat exchange. A mission that runs once a day saves nothing between runs.
 
-**Memory.** On every run, the harness sets the SDK's memory folder (`autoMemoryDirectory`) to the active mission's `memory/` folder, through the `settings` option of the `query()` call. It also turns auto memory on explicitly, and turns the SDK's own background consolidation of memory off (`autoDreamEnabled: false`). The self-improvement pass does that work (§I.2). The SDK then loads the mission index (`missions/<id>/memory/MEMORY.md`), saves the mission's notes in that folder, and applies its own limit of 200 lines or 25KB to the index. This is default SDK behaviour. Core memory is not part of the SDK's memory. The options builder reads the file `core/memory.md` and appends it to the system prompt on every run. It keeps the first 50 lines.
+**Memory.** On every run, the harness sets the SDK's memory folder (`autoMemoryDirectory`) to the active mission's `memory/` folder, through the `settings` option of the `query()` call. It also turns auto memory on explicitly, and turns the SDK's own background consolidation of memory off (`autoDreamEnabled: false`). The self-improvement pass does that work (§I.2). The SDK then loads the mission index (`missions/<name>/memory/MEMORY.md`), saves the mission's notes in that folder, and applies its own limit of 200 lines or 25KB to the index. This is default SDK behaviour. Core memory is not part of the SDK's memory. The options builder reads the file `core/memory.md` and appends it to the system prompt on every run. It keeps the first 50 lines.
 
 By default the SDK records the system prompt at a session's first request and reuses it on every later run. A change to core memory would then not reach a running session. The harness therefore passes `snapshot: false` in the `systemPrompt` option, and the SDK builds the prompt again on every run. The SDK also loads the mission index again on every run. A resumed session therefore sees the current core memory and the current mission index, and the harness sends no notice about them. This has a cost on the first run after the prompt changed: the prompt cache is not used, and the model's earlier reasoning in that session is discarded.
 
@@ -768,6 +779,7 @@ A session normally lasts as long as the mission. Three rules apply:
 - **When the conversation gets too long**, the SDK replaces the old messages with a summary and keeps the session. This is the SDK's own behaviour, and the harness does not change it.
 - **When the mission's memory or core memory changes**, the session continues. This happens after a self-improve pass (§I.2), an approved promotion (§I.3) or an edit by hand. The next run sees the current mission index and the current core memory (§C.1).
 - **When the manifest changes**, the session continues too. The harness builds the system prompt and the tool list again on every run (§C.1), so the next run uses the new instructions and tools. The old conversation stays in the session.
+- **When the mission is renamed**, its folder moves (§A.4) and the session continues. The harness renames the SDK's conversation folder with it (§3.3). When the SDK cannot find the stored session, the run starts a new session once, and the memory and the data stay.
 
 The self-improve mission is an exception. It starts a new session for each run of a pass (§I.2). A chat run of that mission uses the mission's own session. The chat mission is the other exception: it starts a new session after a pause of 60 minutes or after 40 runs (§B.3). Its next run can use an SDK process that the harness started ahead with the same session (§3.3).
 
@@ -825,7 +837,7 @@ What persists across runs.
 
 Everything a run saves carries a tag, the run's `mission_id`. The tag controls three things:
 
-- **Write.** The harness tags every entry with the current mission (§F.4). The model never sets the tag, so the tag is deterministic and a mission cannot write outside its own space. In the file store, a `PreToolUse` hook (§D.3) on the write and edit tools enforces this. It denies any path outside the `memory/` and `data/` subfolders of the active mission's folder and returns a message, so the model knows the write failed. A mission run therefore cannot change its own manifest or skills. In `memory/`, the same hook refuses a note file over 4KB and an index line over 200 characters. It returns a message, so the model can shorten the text and retry. The self-improve mission is the exception to the path rule. In a run of a pass it can write in the `memory/` folder of the mission under review (§I.2). No run can write in the `core/` folder.
+- **Write.** The harness tags every entry with the current mission (§F.4). The model never sets the tag, so the tag is deterministic and a mission cannot write outside its own space. In the file store, a `PreToolUse` hook (§D.3) on the write and edit tools enforces this. It denies any path outside the `memory/` and `data/` subfolders of the active mission's folder and returns a message, so the model knows the write failed. A mission run therefore cannot change its own manifest, its skills or its overview note (§E.2.3). In `memory/`, the same hook refuses a note file over 4KB and an index line over 200 characters. It returns a message, so the model can shorten the text and retry. The self-improve mission is the exception to the path rule. In a run of a pass it can write in the `memory/` folder of the mission under review (§I.2). No run can write in the `core/` folder.
 - **Read.** A run can read its own mission's data and the `core/` folder only (§C.2). The same hook checks the read and search tools. It allows the mission's own folder, its `manifest.yaml` included, and `core/`. A manifest holds no secret value, and code enforces the gates, so a mission gains nothing by reading its own. The harness also turns on the SDK's two settings that block reads and writes outside the working directory, `permissions.blockReadsOutsideWorkingDirectories` and `permissions.blockWritesOutsideWorkingDirectories`. These checks cover the file tools. They do not cover the shell tool, which is why a mission has none by default (§C.5).
 - **Freezing.** When a mission is frozen, everything under its tag is kept, and no run can read it (§E.2.3).
 
@@ -859,17 +871,19 @@ core/                  ← shared by every mission; no run can write here
   memory.md            ← core memory, added to every system prompt (§C.2)
   skills/              ← core skills (§A.3)
 missions/
-  INDEX.md             ← generated: id → name, so the folder stays browsable
+  INDEX.md             ← generated: one line per mission, with a link to its overview note, its id and its status
   sys-general/         ← the general agent, with the same layout as any mission
+    sys-general.md     ← its overview note
     ...
-  m_k7q3zp2xw9ha/      ← inbox-curator
+  inbox-curator/       ← a user mission's folder is named after the mission (§A.4); its id is m_k7q3zp2xw9ha
+    inbox-curator.md   ← the overview note, generated from the manifest
     manifest.yaml      ← the mission's manifest (§A.4)
     memory/
       MEMORY.md        ← mission index, read only when this mission is active
       *.md             ← mission notes
     skills/            ← the mission's own skills, one folder per skill (§A.3)
     data/              ← the mission's own files of any kind, such as documents and pictures
-  m_2vx8qm4rt6pc/      ← sell-the-flat
+  sell-the-flat/
     ...
 state/                 ← written by the harness only; no run can read here
   agent.db             ← the database: logbook, signal records and harness state (§E.2.2)
@@ -880,12 +894,16 @@ mcp-servers/           ← the MCP servers that the user connected, one file eac
 triggers/              ← the user's own triggers, one folder per trigger; not built yet (chapter 7.6)
 archive/               ← what the user archived in the Settings page; no run can read here
   tools/               ← archived own tools, which the harness does not load (chapter 5.4)
-  memory/<mission id>/ ← archived notes, with their index lines (chapter 5.3)
+  memory/<name>/       ← archived notes, with their index lines, named after the mission (chapter 5.3)
 ```
 
 The working directory of a run is the active mission's own folder. A run reads its own folder and `core/`, and writes only to the `memory/` and `data/` subfolders of its own folder. The hook refuses any write to `manifest.yaml` (§E.2.1).
 
 A mission's folder holds its manifest, its memory, its skills and its data. The Settings page can share it as one file, and transfer it to another agent ([chapter 5.2](#52-missions)).
+
+**The overview note.** The top of each mission folder holds a note named after the folder, such as `inbox-curator/inbox-curator.md`. The system missions have one too. The harness writes it from the manifest, so the root folder can be read in a Markdown notes app. It starts with a header of plain properties: the name, the id, the status, the version, the description, and simple lists of the triggers and the tools. Its first line says that the harness generated it from `manifest.yaml` and that edits are overwritten. Then come the instructions, the timers, the tools, the gates, the signals, the model and the effort, a link to `memory/MEMORY.md`, the names of the skills, where the data is (`data/`) and where the archived notes are. The links are plain Markdown links.
+
+The harness writes the note when the manifest changes, when the folder moves, and at each start when the content differs. It does not write it after a run. It writes the file only when its bytes change. On a rename the old note is removed and the new one is written. A run can read the note and cannot write it (§E.2.1). A shared file does not hold it, and an import ignores one (chapter 5.2). `missions/INDEX.md` links to each overview note, and the harness generates it too.
 
 **A note and its index line.** A note is a `.md` file directly in the mission's `memory/` folder, other than `MEMORY.md`. The SDK writes each note as its own file, with a header of three fields: the name, a one-line description and the type of the note. It then adds one line about the note to the index, with a Markdown link to the note's file. The index line of a note is therefore the line of `MEMORY.md` that links to the note's file name. A note has at most one index line, and a line links to one note. The Settings page writes an index line as `- [Title](file.md): a short line about the note`, and keeps the note and its line together when it adds, edits, archives, transfers or deletes a note (chapter 5.3). A note with no index line still exists, and the model finds it only by a search.
 
@@ -1295,11 +1313,11 @@ Missions are managed through the mission admin, or by the user in person in the 
 - A mission can be frozen.
 - A mission can be deleted.
 
-Create and rename refuse a name that cannot give a chat command: one whose command would have more than 32 characters, or would be a command that is already taken (§B.1). The refusal says why and what to choose instead.
+Create and rename refuse a name that cannot give a chat command: one whose command would have more than 32 characters, or would be a command that is already taken (§B.1). They also refuse a name whose folder exists already, and a name that the folder rule reserves (§A.4). The refusal says why and what to choose instead. A rename moves the mission's folder to the new name, and the registry tool says so in its answer.
 
 Adding a mission from the library uses the create action, so it waits for the user's approval like any other creation. The request names the mission only. The harness adds the whole published manifest to the approval request, so the user approves the instructions before the mission exists.
 
-Delete removes the mission's folder, with its manifest, memory, skills and data. It also removes the mission's session and its waiting approvals. A Telegram thread of the earlier layout stays in Telegram, and the harness forgets it (§F.1). The bot's menu loses the mission's command. It removes no tool, no trigger and no credential from the harness.
+Delete removes the mission's folder, with its manifest, memory, skills and data, and its archived notes in `archive/memory/<name>/`. It also removes the mission's session and its waiting approvals. A Telegram thread of the earlier layout stays in Telegram, and the harness forgets it (§F.1). The bot's menu loses the mission's command. It removes no tool, no trigger and no credential from the harness.
 
 The mission's gates are part of its manifest and are removed with it. Delete keeps the mission's rows in the logbook, so the cost history stays complete. It leaves untouched what the mission created in outside systems, such as labels and drafts, and the mission admin tells the user what is left there. Delete needs the user's approval, and the approval request lists everything that will be removed.
 
@@ -1436,29 +1454,31 @@ The Missions section manages the missions directly. It uses the registry functio
 
 **The list.** The list has four columns: the name, the description, the next timer run and the cost this month. The name is the display name (§B.1), after the dot of its status and before the shield of a system mission. The text of the dot names the status, a run in progress, the version and the last run with its outcome, such as "Active. Version 1. Last run 2026-11-28 18:08, success." The system missions come first, in this order: the chat mission, the general agent, the mission admin and self-improve. The other missions follow by display name, in an order that ignores case and reads numbers as numbers, so `b2` comes before `b10`. The harness sorts the list. Archived missions are hidden until the user turns on the filter that shows them.
 
+Above the list, a card shows the manifests that do not load, with their errors. It also lists each folder that is not in place (§A.4): one line for a folder that waits for a run to end before it moves, and one line for a folder that cannot move because another folder has its name.
+
 The menu of a mission holds Edit, Share, Transfer, Freeze or Unfreeze, Archive or Restore, and Delete. The menu of a system mission holds Edit, or Open when the page cannot edit it.
 
-**One mission.** The page of a mission has a line under its name: the dot and the status in words, the version, the last run with its outcome, the next run and the cost this month. Below are the tabs Edit, Edit as text, Share and transfer, and Delete.
+**One mission.** The page of a mission has a line under its name: the dot and the status in words, the version, the last run with its outcome, the next run and the cost this month. The page names the mission's real folder, such as `missions/inbox-curator/`, and shows the line about a folder that is not in place. Below are the tabs Edit, Edit as text, Share and transfer, and Delete.
 
 **Add.** There are three ways to add a mission: from an empty form, from the mission library that came with the program (chapter 7.7), and from a shared file (below). A mission from the library is added as the `library add` command adds it.
 
-**Edit.** A form holds the name, the description, the instructions, the triggers, the tools, the gates, the model and the effort. The triggers are the chat and the timers, each timer with its cron text. The page lists the tools and the actions that exist in the harness. "Edit as text" shows the whole manifest as YAML in a text box. The registry checks the text, and the page shows each error. When a change adds a `gate:allow`, the page says so before it saves: that action then runs with no approval (§D.3).
+**Edit.** A form holds the name, the description, the instructions, the triggers, the tools, the gates, the model and the effort. The triggers are the chat and the timers, each timer with its cron text. The page lists the tools and the actions that exist in the harness. "Edit as text" shows the whole manifest as YAML in a text box. The registry checks the text, and the page shows each error. When a change adds a `gate:allow`, the page says so before it saves: that action then runs with no approval (§D.3). The help of the name field says what a new name does: the folder moves to `missions/<new name>/`, the chat command changes, and the conversation, the memory and the data are kept (§A.4). After a rename, the page names the new folder.
 
 **Manage.** The page freezes and unfreezes a mission. It stops the run in progress, as `/stop` does (§B.1). It starts a new session for the mission: the next run starts a new conversation, and the memory and the data stay (§C.3). It refuses a new session while the mission runs.
 
 **Archive and restore.** Archive sets the status to `archived` (§A.4), and restore sets it back to `active`. An archived mission keeps its folder and its session. As for a freeze, its waiting approvals are cancelled and a run in progress is stopped.
 
-**Delete.** Delete deletes the mission as the mission admin's delete does (§4.2.1). The dialog lists what is deleted and what stays, and the user types the mission's name to confirm.
+**Delete.** Delete deletes the mission as the mission admin's delete does (§4.2.1). The dialog lists what is deleted and what stays, and the user types the mission's name to confirm. It names the mission's real folder, and its archived notes in `archive/memory/<name>/` when there are any.
 
 **System missions.** The page shows them. It edits only the one that has a manifest file, the general agent, and only within the rules of its manifest (§4.1). It never deletes, archives, shares or transfers a system mission.
 
-**Share.** Share writes a copy of the mission to one zip file, which the browser downloads. The user chooses what goes in, by layer, in a dialog or in the tab. The manifest always goes in, with the mission's `README.md`. The skills are ticked at first. The memory, the data and the own tools that the mission lists (chapter 7.6) go in when the user ticks them. The dialog shows the number of files and the size of each layer. A file with the manifest alone is allowed. The file never holds a secret value, the session or the logbook rows.
+**Share.** Share writes a copy of the mission to one zip file, which the browser downloads. The user chooses what goes in, by layer, in a dialog or in the tab. The manifest always goes in, with the mission's `README.md`. The skills are ticked at first. The memory, the data and the own tools that the mission lists (chapter 7.6) go in when the user ticks them. The dialog shows the number of files and the size of each layer. A file with the manifest alone is allowed. The file never holds a secret value, the session, the logbook rows or the overview note (§E.2.3).
 
 **Transfer.** Transfer moves the mission to another agent in two steps, with the same choice of layers. First the browser downloads the same file as for Share. Then the page asks the user to confirm that the file is saved, and to type the mission's name. Only then is the mission deleted here, as by Delete. Step 2 is open for 30 minutes after the download of step 1. A download with Share does not open it. When the file holds the mission's own tools, step 2 also deletes each of those tools that no other mission lists, as Delete does in Tools (5.4). The page names the tools that stay because another mission lists them.
 
 **Add from a shared file.** The user chooses a file. An import always adds a new mission. It never replaces one. Before anything is written, the page shows the layers in the file, each with its number of files and its size, and a box for the skills, the memory, the data and the own tools. A layer that the file does not hold says "not in this file". Only the ticked layers are added. The page also shows the manifest and the list of files. These rules apply:
 
-- Every path in the file is checked. It is relative, uses `/` between its parts, has no `.` or `..` part and no empty part, and starts with `manifest.yaml`, `README.md`, `skills/`, `memory/`, `data/` or `tools/<name>/`. A path must also belong to a layer that the file says it holds. Two paths that differ only in case or in their Unicode form are refused, because the disk of a Mac does not tell them apart. The harness writes each file as a new regular file, and writes nothing outside the new mission's folder.
+- Every path in the file is checked. It is relative, uses `/` between its parts, has no `.` or `..` part and no empty part, and starts with `manifest.yaml`, `README.md`, `skills/`, `memory/`, `data/` or `tools/<name>/`. The one other path allowed is the overview note of the mission, `<name>.md`, and the import ignores it. The harness writes the new mission's own note. A path must also belong to a layer that the file says it holds. Two paths that differ only in case or in their Unicode form are refused, because the disk of a Mac does not tell them apart. The harness writes each file as a new regular file, and writes nothing outside the new mission's folder.
 - The files in a shared file add up to at most 64 MB, and there are at most 2,000 of them. The zip file itself is at most 70 MB. Share refuses to write a file over these limits, and says to leave out the data. The reader rules of the shared file are below.
 - Every `gate:allow` of the manifest is removed, and the page names each one. The user decides again which actions run with no approval, as for the mission library (chapter 7.7).
 - An id that this agent already uses is not overwritten: the mission gets a new id. When the name is taken, the page says so and shows a field for another name. A mission that does not load yet, such as one that waits for a restart, still holds its name. The registry checks the new name as any name.
@@ -1513,7 +1533,7 @@ The section has four tabs: Map, What the model sees, Search and Edit. The first 
 - Add writes the note's file, with the header that the SDK writes and the user's text, and adds one index line. It refuses a file name that is taken, a note over 4KB, an index line over 200 characters, and an index that would pass its limit.
 - Edit changes the text of the note and its index line. The index line must still link to the note's file.
 - Delete removes the file and its index line.
-- Archive moves the file to `archive/memory/<mission id>/` and removes its index line, which the harness keeps with the archived note. No run can read the `archive/` folder (§E.2.3), so the model does not see an archived note. Restore puts the file and its line back. It refuses when a note of the same name exists, or when the index would pass its limit.
+- Archive moves the file to `archive/memory/<mission name>/` and removes its index line, which the harness keeps with the archived note. No run can read the `archive/` folder (§E.2.3), so the model does not see an archived note. Restore puts the file and its line back. It refuses when a note of the same name exists, or when the index would pass its limit.
 - Download gives the browser a copy of the note's file.
 - Move to another mission moves the note and its index line to another mission. It refuses when that mission has a note of the same name, or has a run in progress.
 

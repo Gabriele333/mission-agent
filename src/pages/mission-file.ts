@@ -210,6 +210,8 @@ const MISSION_KIND: ShareKind = {
   maxZipBytes: MAX_SHARE_ZIP_BYTES,
   maxFiles: MAX_SHARED_FILES,
   pathProblem(path, head, version) {
+    // The overview note of the mission is generated, so a file may hold it. The import ignores it (§E.2.3).
+    if (typeof path === 'string' && path === overviewNotePath(head)) return undefined;
     const c = head.contains as { skills?: boolean; memory: boolean; data: boolean; tools?: boolean };
     const names = version >= 2 ? sharedToolNames(head) : [];
     // Versions 1 and 2 always hold the skills.
@@ -217,6 +219,12 @@ const MISSION_KIND: ShareKind = {
   },
   headProblem: (head, version) => headProblem(head, version),
 };
+
+/** The path of the overview note of the shared mission, `<name>.md`, or undefined when the file names no mission. */
+function overviewNotePath(head: Record<string, unknown>): string | undefined {
+  const name = (head.mission as { name?: unknown } | null | undefined)?.name;
+  return typeof name === 'string' && /^[a-z][a-z0-9-]*$/.test(name) ? `${name}.md` : undefined;
+}
 
 function sharedToolNames(head: Record<string, unknown>): string[] {
   const list = head.tools;
@@ -321,7 +329,8 @@ export function readShareFile(input: unknown): Result<ReadShare> {
       createdAt: typeof head.created_at === 'string' ? head.created_at : '',
       manifestText: stripped.value.text,
       removedAllows: stripped.value.removed,
-      files: files.filter((d) => d.path !== 'manifest.yaml' && !d.path.startsWith('tools/')),
+      // The overview note is not added: the harness writes the note of the new mission itself.
+      files: files.filter((d) => d.path !== 'manifest.yaml' && !d.path.startsWith('tools/') && d.path !== overviewNotePath(head)),
       tools,
     },
   };

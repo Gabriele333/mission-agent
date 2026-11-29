@@ -863,8 +863,10 @@ async function libraryCommand(
       out('Missions of the library. "yes" means that this agent already has the mission.');
       const width = Math.max(...library.missions.map((m) => m.folder.length), 4);
       out(`  ${'Name'.padEnd(width)}  Here  What it is for`);
+      // A user mission's folder is named after the mission, so the ids are read from the manifests (§A.4).
+      const ids = new Set(readMissionsFromFiles(paths).manifests.map((x) => x.id));
       for (const m of library.missions) {
-        const here = existsSync(paths.missionDir(m.manifest.id)) ? 'yes ' : 'no  ';
+        const here = ids.has(m.manifest.id) ? 'yes ' : 'no  ';
         out(`  ${m.folder.padEnd(width)}  ${here}  ${m.manifest.description}`);
       }
       out(`Add one with: mission-agent library add <name>${rootFlag}`);
@@ -900,7 +902,7 @@ async function libraryCommand(
   if (found.skills.length > 0) out(`  Its skills:   ${found.skills.join(', ')}`);
   out('  What the model is told on every run:');
   for (const line of m.context.instructions.trimEnd().split('\n')) out(`    ${line}`);
-  out(`It is copied to ${paths.missionDir(m.id)}. After the copy it belongs to this agent.`);
+  out(`It is copied to ${paths.newMissionDir(m.name)}. After the copy it belongs to this agent.`);
   if (!yes && !(await askYesNo('Add this mission? [y/N] ', io))) {
     out('Nothing was changed.');
     return 0;
@@ -914,6 +916,8 @@ async function libraryCommand(
     config: () => config,
     codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => hashes.get(k), set: (k, v) => void hashes.set(k, v) },
+    // A harness may run on this root. Only the harness moves a mission's folder (§A.4).
+    moveFolders: false,
   });
   const added = registry.install(found.dir);
   out(`Added the mission ${added.name}.`);

@@ -51,3 +51,4 @@ export {
 } from './sign-in.js';
 export { CHAT_SESSION_IDLE_MS, CHAT_SESSION_MAX_RUNS, CHAT_SESSION_STATE_KEY, chatSessionPlan, countChatRun, startFreshChatSession } from './chat-session.js';
 export { TimingRecorder, timingLine } from './timing.js';
+export { moveSdkProject, sdkProjectName, SDK_PROJECT_NAME_MAX, type ProjectMove } from './sdk-projects.js';

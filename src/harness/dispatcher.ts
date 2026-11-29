@@ -140,6 +140,17 @@ export interface Dispatcher {
   forgetMission(missionId: MissionId): void;
   /** The missions with a run in progress. */
   busy(): MissionId[];
+  /**
+   * True when the mission has no run in progress, no SDK process that is still ending, and no
+   * folder move that waits. Its folder can then move at once (§A.4).
+   */
+  canMoveNow(missionId: MissionId): boolean;
+  /**
+   * Holds the next run of the mission, waits until its run in progress and its SDK process have
+   * ended, calls `move`, then lets the next run start (§A.4). No run of the mission starts while
+   * `move` runs.
+   */
+  moveAfterRun(missionId: MissionId, move: () => void): void;
   /** Resolves when no message is being routed, no scope check is running and no run is in progress. */
   idle(): Promise<void>;
   close(): void;
@@ -231,6 +242,8 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
 
   const chatQueues = new Map<MissionId, ChatItem[]>();
   const running = new Map<MissionId, Promise<void>>();
+  /** The missions whose next run waits, because their folder moves when the run in progress ends (§A.4). */
+  const holds = new Map<MissionId, Promise<void>>();
   const sources = new Map<MissionId, RunSource>();
   const routeChains = new Map<string, Promise<void>>();
   const routing = new Set<Promise<void>>();
@@ -501,7 +514,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   }
 
   function pump(missionId: MissionId): void {
-    if (closed || running.has(missionId) || isPaused()) return;
+    if (closed || running.has(missionId) || holds.has(missionId) || isPaused()) return;
     let item: WorkItem | undefined;
     try {
       item = nextItem(missionId);
@@ -1147,9 +1160,27 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       if (store.getState(STATE_KEYS.currentChatMission) === missionId) setCurrent(SYS_CHAT);
     },
     busy: () => [...running.keys()],
+    canMoveNow: (missionId) => !running.has(missionId) && !holds.has(missionId) && engine.endingOf?.(missionId) === undefined,
+    moveAfterRun(missionId, move) {
+      if (holds.has(missionId)) return;
+      const held = (async () => {
+        try {
+          // The run's task ends after its own pump, which the hold already stops.
+          await running.get(missionId);
+          await engine.endingOf?.(missionId);
+          move();
+        } catch (err) {
+          log(`The folder of ${missionId} could not move after its run: ${errorText(err)}`);
+        } finally {
+          holds.delete(missionId);
+          pump(missionId);
+        }
+      })();
+      holds.set(missionId, held);
+    },
     async idle() {
       for (;;) {
-        const waits = [...running.values(), ...routing, ...checks];
+        const waits = [...running.values(), ...holds.values(), ...routing, ...checks];
         if (waits.length === 0) return;
         await Promise.allSettled(waits);
       }

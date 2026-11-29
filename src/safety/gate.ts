@@ -161,7 +161,9 @@ export function createGate(options: GateOptions): Gate {
     const raw = input.skill;
     if (typeof raw !== 'string' || raw === '') return deny('The skill call is refused: it names no skill.');
     const name = raw.startsWith('/') ? raw.slice(1) : raw;
-    if (name.startsWith(`${manifest.id}:`) || name.startsWith('core:')) return { decision: 'allow' };
+    // The SDK names a skill after the folder of its plugin. A mission's folder is named after the mission (§A.4).
+    const own = paths.missionFolderName(manifest.id);
+    if (name.startsWith(`${own}:`) || name.startsWith('core:')) return { decision: 'allow' };
     return deny(
       `The skill "${raw}" is refused: only this mission's own skills and the core skills are available.`,
     );

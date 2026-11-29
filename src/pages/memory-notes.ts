@@ -313,7 +313,7 @@ export function deleteNote(paths: Paths, id: MissionId, file: string): Result<{ 
   return { ok: true, value: { file } };
 }
 
-/** Moves a note to `archive/memory/<id>/`, and keeps its index line there. No run can read it. */
+/** Moves a note to `archive/memory/<folder>/`, and keeps its index line there. No run can read it. */
 export function archiveNote(paths: Paths, id: MissionId, file: string, now: Date): Result<{ file: string }> {
   const d = memoryDirOf(paths, id);
   if (!d.ok) return d;

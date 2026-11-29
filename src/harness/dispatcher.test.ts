@@ -1095,3 +1095,46 @@ describe('the process kept ready for the chat mission (§3.3)', () => {
     expect(rig.engine.readyCalls.at(-1)).toBe('prepare');
   });
 });
+
+describe('the move of a mission folder after a run (§A.4)', () => {
+  it('waits for the run in progress, moves before the next run, and then lets the next run start', async () => {
+    const news = rig.create({ name: 'news', triggers: [{ use: 'trigger:cron', at: '0 7 * * *' }] });
+    expect(rig.dispatcher.canMoveNow(news)).toBe(true);
+    rig.engine.hold = true;
+    rig.dispatcher.onEvent(news, rig.event('trigger:cron', 'c0'));
+    expect(rig.dispatcher.canMoveNow(news)).toBe(false);
+    const seen: string[][] = [];
+    rig.dispatcher.moveAfterRun(news, () => void seen.push(runTexts()));
+    // A second request for the same mission while one waits changes nothing.
+    rig.dispatcher.moveAfterRun(news, () => void seen.push(['twice']));
+    rig.dispatcher.onEvent(news, rig.event('trigger:email.received', 'e1'));
+    expect(seen).toEqual([]);
+    rig.engine.hold = false;
+    rig.engine.held[0]?.finish();
+    await rig.dispatcher.idle();
+    // The move ran after the first run and before the second one.
+    expect(seen).toEqual([['c0']]);
+    expect(runTexts()).toEqual(['c0', 'e1']);
+    expect(rig.dispatcher.canMoveNow(news)).toBe(true);
+  });
+
+  it('waits for the SDK process of the last run to end', async () => {
+    const news = rig.create({ name: 'news', triggers: [{ use: 'trigger:cron', at: '0 7 * * *' }] });
+    let end!: () => void;
+    const ending = new Promise<void>((r) => (end = r));
+    let processEnded = false;
+    const engine = rig.engine as typeof rig.engine & { endingOf?: (id: string) => Promise<void> | undefined };
+    engine.endingOf = (id) => (id === news && !processEnded ? ending : undefined);
+    expect(rig.dispatcher.canMoveNow(news)).toBe(false);
+    let movedAt: boolean | undefined;
+    rig.dispatcher.moveAfterRun(news, () => {
+      movedAt = processEnded;
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(movedAt).toBeUndefined();
+    processEnded = true;
+    end();
+    await rig.dispatcher.idle();
+    expect(movedAt).toBe(true);
+  });
+});

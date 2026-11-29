@@ -226,7 +226,7 @@ describe('the list of missions', () => {
   it('shares from the menu with the layers that the user ticks', async () => {
     const r = await rig();
     const m = create(r, 'alpha');
-    const dir = join(r.root, 'missions', m.id);
+    const dir = join(r.root, 'missions', m.name);
     mkdirSync(join(dir, 'skills', 'write'), { recursive: true });
     writeFileSync(join(dir, 'skills', 'write', 'SKILL.md'), '# Write\n');
     writeFileSync(join(dir, 'memory', 'a.md'), 'x\n');
@@ -309,7 +309,7 @@ describe('the import preview with layers', () => {
   it('shows each layer with a box, leaves out an unticked layer, and asks for a name that is free', async () => {
     const r = await rig();
     const m = create(r, 'alpha');
-    const dir = join(r.root, 'missions', m.id);
+    const dir = join(r.root, 'missions', m.name);
     writeFileSync(join(dir, 'memory', 'MEMORY.md'), '- [a](a.md) one\n');
     writeFileSync(join(dir, 'memory', 'a.md'), 'remember\n');
     const res = await r.post(`/api/settings/missions/${m.id}/share`, { memory: true });
@@ -334,8 +334,8 @@ describe('the import preview with layers', () => {
     await page.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Add this mission')!.fire('click');
     await page.waitForText('The mission alpha-copy is added from the shared file.');
     const copy = r.harness.registry.getByName('alpha-copy')!;
-    expect(existsSync(join(r.root, 'missions', copy.id, 'memory', 'a.md'))).toBe(false);
-    expect(readFileSync(join(r.root, 'missions', m.id, 'memory', 'a.md'), 'utf8')).toBe('remember\n');
+    expect(existsSync(join(r.root, 'missions', copy.name, 'memory', 'a.md'))).toBe(false);
+    expect(readFileSync(join(r.root, 'missions', m.name, 'memory', 'a.md'), 'utf8')).toBe('remember\n');
   });
 });
 
@@ -400,7 +400,7 @@ describe('the other lists', () => {
     const r = await rig();
     const m = create(r, 'notes');
     create(r, 'other');
-    writeFileSync(join(r.root, 'missions', m.id, 'memory', 'a.md'), 'a\n');
+    writeFileSync(join(r.root, 'missions', m.name, 'memory', 'a.md'), 'a\n');
     const page = await settingsPage(r, `/settings/memory/${m.id}`);
     await page.waitForText('The index of notes');
     expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New note')?.tagName).toBe('BUTTON');

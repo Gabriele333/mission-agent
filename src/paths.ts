@@ -5,6 +5,50 @@ import type { MissionId } from './types.js';
 /** The default root folder of the agent (§J.3). */
 export const DEFAULT_ROOT = join(homedir(), 'mission-agent');
 
+/**
+ * The folder of each user mission under `missions/`, by mission id (§A.4). A user mission's folder
+ * is named after the mission, so only the mission registry knows where it is. The registry fills
+ * this table at each scan, and every path of a mission is read through it.
+ */
+export interface MissionFolders {
+  /** The name of the mission's folder under `missions/`, or undefined when the registry does not know the id. */
+  get(id: MissionId): string | undefined;
+  set(id: MissionId, folder: string): void;
+  delete(id: MissionId): void;
+  /** Replaces every entry. */
+  replace(entries: Iterable<readonly [MissionId, string]>): void;
+  entries(): [MissionId, string][];
+}
+
+function createMissionFolders(): MissionFolders {
+  const table = new Map<MissionId, string>();
+  return {
+    get: (id) => table.get(id),
+    set: (id, folder) => void table.set(id, folder),
+    delete: (id) => void table.delete(id),
+    replace(entries) {
+      table.clear();
+      for (const [id, folder] of entries) table.set(id, folder);
+    },
+    entries: () => [...table.entries()],
+  };
+}
+
+/**
+ * One table per root folder in this process. A part of the program that builds its own Paths for
+ * the same root, such as a command or a test, sees the folders that the registry found.
+ */
+const tables = new Map<string, MissionFolders>();
+
+function foldersOfRoot(root: string): MissionFolders {
+  let t = tables.get(root);
+  if (t === undefined) {
+    t = createMissionFolders();
+    tables.set(root, t);
+  }
+  return t;
+}
+
 /** Every path inside the agent's root folder (§E.2.3). Paths are absolute. */
 export interface Paths {
   root: string;
@@ -35,9 +79,21 @@ export interface Paths {
   mcpServersDir: string;
   /** The file of one connected MCP server: `mcp-servers/<name>.json`. */
   mcpServerFile(name: string): string;
-  /** The archived notes of one mission, with their index lines (chapter 5.3). */
+  /** Where each user mission's folder is, by id. The mission registry fills it (§A.4). */
+  missionFolders: MissionFolders;
+  /**
+   * The name of a mission's folder under `missions/`. A system mission's folder is its id. A user
+   * mission's folder is the one the registry found, which is named after the mission. For an id
+   * that the registry does not know, it is the id: the folder of version 0.2.8 and earlier.
+   */
+  missionFolderName(id: MissionId): string;
+  /** The folder that a new mission with this name gets: `missions/<name>` (§A.4). */
+  newMissionDir(name: string): string;
+  /** The archived notes of one mission, with their index lines: `archive/memory/<folder>` (chapter 5.3). */
   archivedMemoryDir(id: MissionId): string;
   missionDir(id: MissionId): string;
+  /** The generated overview note at the top of a mission's folder: `<folder>/<folder>.md` (§E.2.3). */
+  overviewNoteFile(id: MissionId): string;
   manifestFile(id: MissionId): string;
   memoryDir(id: MissionId): string;
   memoryIndexFile(id: MissionId): string;
@@ -45,12 +101,19 @@ export interface Paths {
   skillsDir(id: MissionId): string;
 }
 
-export function pathsFor(root: string): Paths {
+/**
+ * The paths of one root folder. `folders` is given when a second Paths of the same agent is built
+ * from another spelling of the root, such as its real path, so that both read the same table.
+ */
+export function pathsFor(root: string, folders?: MissionFolders): Paths {
   const r = resolve(root);
+  const missionFolders = folders ?? foldersOfRoot(r);
   const missionsDir = join(r, 'missions');
   const stateDir = join(r, 'state');
   const coreDir = join(r, 'core');
-  const missionDir = (id: MissionId) => join(missionsDir, id);
+  // A system mission's id starts with `sys-`, and its folder never moves (§4).
+  const folderName = (id: MissionId) => (id.startsWith('sys-') ? id : (missionFolders.get(id) ?? id));
+  const missionDir = (id: MissionId) => join(missionsDir, folderName(id));
   const toolsDir = join(r, 'tools');
   const archiveDir = join(r, 'archive');
   return {
@@ -74,8 +137,12 @@ export function pathsFor(root: string): Paths {
     toolDir: (name) => join(toolsDir, name),
     mcpServersDir: join(r, 'mcp-servers'),
     mcpServerFile: (name) => join(r, 'mcp-servers', `${name}.json`),
-    archivedMemoryDir: (id) => join(archiveDir, 'memory', id),
+    missionFolders,
+    missionFolderName: folderName,
+    newMissionDir: (name) => join(missionsDir, name),
+    archivedMemoryDir: (id) => join(archiveDir, 'memory', folderName(id)),
     missionDir,
+    overviewNoteFile: (id) => join(missionDir(id), `${folderName(id)}.md`),
     manifestFile: (id) => join(missionDir(id), 'manifest.yaml'),
     memoryDir: (id) => join(missionDir(id), 'memory'),
     memoryIndexFile: (id) => join(missionDir(id), 'memory', 'MEMORY.md'),

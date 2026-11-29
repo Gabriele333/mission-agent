@@ -84,9 +84,10 @@ describe('reload', () => {
     writeMission(EXAMPLE_ID, EXAMPLE_YAML);
     registry.reload();
     const index = readFileSync(paths.missionsIndexFile, 'utf8');
-    expect(index).toContain('sys-general → sys-general (active)\n');
-    expect(index).toContain('sys-mission-admin → sys-mission-admin (active)\n');
-    expect(index).toContain(`${EXAMPLE_ID} → inbox-curator (active)\n`);
+    // Since 0.2.9 the index links to the overview note of each mission (§E.2.3).
+    expect(index).toContain('- [sys-general](sys-general/sys-general.md): sys-general, active\n');
+    expect(index).toContain('- [sys-mission-admin](sys-mission-admin/sys-mission-admin.md): sys-mission-admin, active\n');
+    expect(index).toContain(`- [inbox-curator](inbox-curator/inbox-curator.md): ${EXAMPLE_ID}, active\n`);
   });
 
   it('does not load an invalid manifest and reports it with its file', () => {
@@ -127,11 +128,16 @@ describe('reload', () => {
     expect(registry.errors()[0]?.message).toMatch(/^The file could not be read: EISDIR/);
   });
 
-  it('needs the folder name to equal the id', () => {
+  // Until 0.2.8 the folder name had to equal the id. Since 0.2.9 the id is read from the manifest,
+  // and the folder moves to the mission's name (§A.4).
+  it('reads the id from the manifest, whatever the folder is named, and moves the folder to the name', () => {
     writeMission('m_2vx8qm4rt6pc', EXAMPLE_YAML);
     registry.reload();
-    expect(registry.list()).toHaveLength(3);
-    expect(registry.errors()[0]?.message).toBe(`id "${EXAMPLE_ID}" must be the same as the folder name "m_2vx8qm4rt6pc".`);
+    expect(registry.errors()).toEqual([]);
+    expect(registry.get(EXAMPLE_ID)?.name).toBe('inbox-curator');
+    expect(existsSync(join(root, 'missions', 'm_2vx8qm4rt6pc'))).toBe(false);
+    expect(readFileSync(join(root, 'missions', 'inbox-curator', 'manifest.yaml'), 'utf8')).toBe(EXAMPLE_YAML);
+    expect(paths.missionDir(EXAMPLE_ID)).toBe(join(root, 'missions', 'inbox-curator'));
   });
 
   it('ignores a manifest file for a system mission whose manifest is part of the code', () => {
@@ -309,7 +315,7 @@ describe('create', () => {
     ]);
     expect(registry.get(m.id)).toEqual(m);
     expect(calls).toBeGreaterThan(0);
-    expect(readFileSync(paths.missionsIndexFile, 'utf8')).toContain(`${m.id} → news-curator (active)`);
+    expect(readFileSync(paths.missionsIndexFile, 'utf8')).toContain(`- [news-curator](news-curator/news-curator.md): ${m.id}, active`);
     registry.reload();
     expect(versionInFile(m.id)).toBe(1);
   });
@@ -393,7 +399,7 @@ describe('edit and setStatus', () => {
     expect(readManifestText(EXAMPLE_ID)).toBe(
       EXAMPLE_YAML.replace('version: 3 ', 'version: 4 ').replace('status: active', 'status: frozen'),
     );
-    expect(readFileSync(paths.missionsIndexFile, 'utf8')).toContain(`${EXAMPLE_ID} → inbox-curator (frozen)`);
+    expect(readFileSync(paths.missionsIndexFile, 'utf8')).toContain(`- [inbox-curator](inbox-curator/inbox-curator.md): ${EXAMPLE_ID}, frozen`);
     expect(registry.setStatus(EXAMPLE_ID, 'active').version).toBe(5);
   });
 

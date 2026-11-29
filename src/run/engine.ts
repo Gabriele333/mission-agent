@@ -975,6 +975,9 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     running() {
       return [...active.keys()];
     },
+    endingOf(missionId) {
+      return ending.get(missionId);
+    },
     async settled() {
       while (allEnding.size > 0) await Promise.allSettled([...allEnding]);
     },
@@ -1069,7 +1072,7 @@ function permissionFor(answer: ApprovalAnswer, action: string, input: Record<str
 /** The root with every link resolved, so the SDK sees the same paths as the gate. */
 function realPaths(paths: Paths): Paths {
   try {
-    return pathsFor(realpathSync.native(paths.root));
+    return pathsFor(realpathSync.native(paths.root), paths.missionFolders);
   } catch {
     return paths;
   }

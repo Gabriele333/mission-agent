@@ -53,7 +53,7 @@ function create(r: PagesRig, name: string, tools: string[] = []) {
 /** A mission with a skill, memory and data. */
 function seeded(r: PagesRig, name = 'brief') {
   const m = create(r, name);
-  const dir = join(r.root, 'missions', m.id);
+  const dir = join(r.root, 'missions', m.name);
   mkdirSync(join(dir, 'skills', 'write'), { recursive: true });
   writeFileSync(join(dir, 'skills', 'write', 'SKILL.md'), '# Write\n');
   writeFileSync(join(dir, 'memory', 'MEMORY.md'), '- [a](a.md) one\n');
@@ -63,9 +63,10 @@ function seeded(r: PagesRig, name = 'brief') {
   return m;
 }
 
-/** The files of a mission folder, without the files that every new mission gets. */
+/** The files of a mission folder, without the files that every new mission gets: the manifest, the index and the overview note. */
 function filesOf(r: PagesRig, id: string): string[] {
-  const dir = join(r.root, 'missions', id);
+  const dir = r.harness.paths.missionDir(id);
+  const note = `${r.harness.paths.missionFolderName(id)}.md`;
   const out: string[] = [];
   const walk = (rel: string) => {
     for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
@@ -75,7 +76,7 @@ function filesOf(r: PagesRig, id: string): string[] {
     }
   };
   walk('');
-  return out.filter((p) => p !== 'manifest.yaml' && p !== 'memory/MEMORY.md').sort();
+  return out.filter((p) => p !== 'manifest.yaml' && p !== 'memory/MEMORY.md' && p !== note).sort();
 }
 
 const stages = (r: PagesRig) => (existsSync(join(r.root, 'state')) ? readdirSync(join(r.root, 'state')).filter((n) => n.startsWith('import-')) : []);
@@ -147,7 +148,7 @@ describe('the layers of a shared mission', () => {
           expect(res.data.layers).toEqual({ skills, memory, data, tools: false });
           const want = all.filter((p) => (p.startsWith('skills/') && skills) || (p.startsWith('memory/') && memory) || (p.startsWith('data/') && data));
           expect(filesOf(r, res.data.mission.id), layers).toEqual(want);
-          const index = readFileSync(join(r.root, 'missions', res.data.mission.id, 'memory', 'MEMORY.md'), 'utf8');
+          const index = readFileSync(join(r.root, 'missions', res.data.mission.name, 'memory', 'MEMORY.md'), 'utf8');
           expect(index).toBe(memory ? '- [a](a.md) one\n' : '');
         }
       }
@@ -221,7 +222,7 @@ describe('a name that is taken', () => {
     const r = await rig();
     const m = seeded(r);
     const file = await share(r, m.id, { memory: true });
-    const before = readFileSync(join(r.root, 'missions', m.id, 'memory', 'a.md'), 'utf8');
+    const before = readFileSync(join(r.root, 'missions', m.name, 'memory', 'a.md'), 'utf8');
     const p = (await sendZip(r, '/api/settings/missions/import/preview', file)).data.preview;
     expect(p).toMatchObject({ name: 'brief', nameTaken: true, idTaken: true });
     const taken = await sendZip(r, '/api/settings/missions/import', file);
@@ -232,7 +233,7 @@ describe('a name that is taken', () => {
     expect(ok.data).toMatchObject({ ok: true, newId: true, mission: { name: 'brief-2' } });
     expect(ok.data.mission.id).not.toBe(m.id);
     expect((await sendZip(r, '/api/settings/missions/import?name=brief-2', file)).status).toBe(409);
-    expect(readFileSync(join(r.root, 'missions', m.id, 'memory', 'a.md'), 'utf8')).toBe(before);
+    expect(readFileSync(join(r.root, 'missions', m.name, 'memory', 'a.md'), 'utf8')).toBe(before);
     expect(r.harness.registry.get(m.id)?.name).toBe('brief');
   });
 });

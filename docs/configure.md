@@ -166,11 +166,13 @@ A new agent has three missions: the chat mission, the general agent and the miss
 - Ask in the chat, for example "create a mission that sends me the news each morning". The mission admin writes it, and every change waits for your approval.
 - Add one that someone published. Ask the mission admin for it in the chat, or run `mission-agent library add <name> --root ~/agents/ada`. See the [mission library](../mission-library/README.md).
 - Add one in the Missions section of the Settings page: from an empty form, from the mission library, or from a file that another agent shared.
-- Edit a `missions/<id>/manifest.yaml` file by hand. The harness reads the change and reports an error in the file.
+- Edit a `missions/<name>/manifest.yaml` file by hand. The harness reads the change and reports an error in the file.
 
 The list shows the system missions first, then your missions by name. A dot before each name shows its status: green for active, amber for frozen, grey for archived. Point at the dot, or move to it with the Tab key, to read the status, the version and the last run. A shield marks a system mission. "+ New" adds a mission.
 
 Each row ends with a menu of three dots. It holds Edit, Share, Transfer, Freeze or Unfreeze, Archive or Restore, and Delete. An archived mission does nothing, and keeps its folder, memory and data until you restore it. Delete asks you to type the name of the mission. The page of a mission shows the same facts in one line under its name, and has the tabs Edit, Edit as text, Share and transfer, and Delete.
+
+Each mission has its own folder, `missions/<name>/`, named after the mission. The system missions keep their folders, such as `missions/sys-general/`. When you rename a mission, its folder moves to the new name, its chat command changes, and its conversation, memory and data are kept. If the mission has a run in progress, the folder moves when the run ends. If a folder of the new name exists already, nothing moves, and the Missions section says so. A name is refused when its folder exists, or when it is one of `index`, `readme`, `claude`, `core`, `manifest`, `memory`, `data` or `skills`.
 
 Share writes a mission to one zip file, `<name>.mission.zip`, that another agent can add. The manifest always goes in. You tick the other parts: the skills, the memory, the data and the own tools it uses. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder, and the zip file may have 70 MB. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then deletes the mission here once you confirm that the file is saved.
 
@@ -178,7 +180,7 @@ When you add a mission from a file, the page shows each part of the file with a 
 
 ## Memory
 
-Each mission keeps notes in `missions/<id>/memory/`, and one index, `MEMORY.md`, with one line for each note. The model reads the index at the start of each run, and a note when it needs it. Core memory, `core/memory.md`, holds facts that every mission reads. It has at most 50 lines of 200 characters.
+Each mission keeps notes in `missions/<name>/memory/`, and one index, `MEMORY.md`, with one line for each note. The model reads the index at the start of each run, and a note when it needs it. Core memory, `core/memory.md`, holds facts that every mission reads. It has at most 50 lines of 200 characters.
 
 The Memory section has four tabs:
 
@@ -189,7 +191,17 @@ The Memory section has four tabs:
 
 The Map, What the model sees and Search tabs only read. They write nothing to the record of changes.
 
-In the Edit tab you read and change both. "+ New" adds a note, and the menu of a note holds Edit, Move to another mission, Download, Archive and Delete. A note keeps its index line: when you add, archive, move or delete a note, the page changes its line too. An archived note goes to `archive/memory/<id>/`, where no run can read it. The page refuses a change to the memory of a mission while that mission has a run in progress, because the model may be writing the same files.
+In the Edit tab you read and change both. "+ New" adds a note, and the menu of a note holds Edit, Move to another mission, Download, Archive and Delete. A note keeps its index line: when you add, archive, move or delete a note, the page changes its line too. An archived note goes to `archive/memory/<name>/`, where no run can read it. The page refuses a change to the memory of a mission while that mission has a run in progress, because the model may be writing the same files.
+
+## Browse the root folder with a notes app
+
+You can open the root folder as a folder of notes in a Markdown notes app. The folders `missions/` and `core/` hold Markdown files with plain links between them.
+
+- Hide the folders `state` and `backups` in the app. They hold the database, the sessions and copies that the harness makes, and the app has nothing to show there.
+- `missions/INDEX.md` lists every mission, with a link to its overview note, its id and its status.
+- Each mission folder has an overview note named after the mission, such as `missions/news/news.md`. The harness writes it from `manifest.yaml`. It shows the instructions, the timers, the tools, the gates, the model and links to the memory. Do not edit it: the harness writes it again when the manifest changes, and at each start.
+- You can edit the notes in `memory/` and the files in `data/` freely. The model reads them at the next run. Keep the index line of a note in `MEMORY.md` when you rename the note.
+- Rename a mission only in the Settings page. If you rename a mission folder in the app, the harness moves it back to the name in the manifest.
 
 ## Check it
 

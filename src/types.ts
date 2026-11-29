@@ -120,6 +120,19 @@ export interface ManifestError {
   message: string;
 }
 
+/**
+ * A mission whose folder is not named after it yet (§A.4): its move waits for the end of a run,
+ * or it cannot move because a folder with its name exists already.
+ */
+export interface FolderNote {
+  id: MissionId;
+  name: string;
+  /** The folder the mission is in now, under `missions/`. */
+  folder: string;
+  kind: 'waits' | 'clash';
+  message: string;
+}
+
 /** The ids of the code that a manifest can refer to. The registry validates against it. */
 export interface CodeCatalog {
   toolIds(): string[];
@@ -151,7 +164,12 @@ export interface MissionRegistry {
   get(id: MissionId): Manifest | undefined;
   getByName(name: string): Manifest | undefined;
   errors(): ManifestError[];
-  /** Scans `missions/` again. Raises `version` in a file whose content changed (§A.4). */
+  /** The missions whose folder waits for a move or cannot move (§A.4). */
+  folderNotes(): FolderNote[];
+  /**
+   * Scans `missions/` again. Raises `version` in a file whose content changed, and moves each user
+   * mission's folder to `missions/<name>/` when it can (§A.4).
+   */
   reload(): void;
   onChange(listener: () => void): void;
   /** Starts and stops watching `missions/` for changed files. */
@@ -171,7 +189,7 @@ export interface MissionRegistry {
   /** The text of the manifest file. Undefined for a manifest that is part of the code. */
   textOf(id: MissionId): string | undefined;
   setStatus(id: MissionId, status: MissionStatus): Manifest;
-  /** Removes the mission's folder. The caller removes the session and the approvals. */
+  /** Removes the mission's folder and its archived notes. The caller removes the session and the approvals. */
   remove(id: MissionId): void;
 }
 
@@ -432,6 +450,11 @@ export interface RunEngine {
   /** Stops the run in progress of a mission. Returns false when there is none. */
   stop(missionId: MissionId): Promise<boolean>;
   running(): MissionId[];
+  /**
+   * The SDK process of the mission's last run that is still ending after its result, or undefined
+   * when there is none (§3.3). Optional for tests.
+   */
+  endingOf?(missionId: MissionId): Promise<void> | undefined;
   /** Resolves when no SDK process of a run is left. */
   settled(): Promise<void>;
   /**

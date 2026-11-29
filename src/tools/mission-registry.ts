@@ -326,8 +326,12 @@ export async function editMission(ctx: ToolContext, args: EditArgs): Promise<Too
   if (edited.version === before) return okResult(`Mission ${edited.name} already had these values. Nothing changed.`);
   record(ctx, 'edit', edited.id, `Edited ${Object.keys(patch).join(', ')} of ${edited.name}. Now version ${edited.version}.`);
   const notice = await notifyChanged(ctx, edited.id);
+  // A new name moves the mission's folder to missions/<name>/ (§A.4), now or after its run in progress.
+  const folderNote = ctx.host.registry.folderNotes().find((n) => n.id === edited.id);
+  const renamed = resolved.manifest !== undefined && resolved.manifest.name !== edited.name;
+  const folder = !renamed ? '' : folderNote !== undefined ? ` ${folderNote.message}` : ` Its folder is now missions/${edited.name}/.`;
   return okResult(
-    `Edited mission ${edited.name} (${edited.id}). Changed: ${Object.keys(patch).join(', ')}. It is now version ${edited.version}.${notice}`,
+    `Edited mission ${edited.name} (${edited.id}). Changed: ${Object.keys(patch).join(', ')}. It is now version ${edited.version}.${folder}${notice}`,
   );
 }
 

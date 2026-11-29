@@ -1,0 +1,135 @@
+import type { Manifest, MissionStatus } from '../types.js';
+
+/**
+ * The overview note of a mission (§E.2.3): a Markdown file at the top of the mission's folder,
+ * named after the folder, such as `missions/inbox-curator/inbox-curator.md`. The harness writes
+ * it from the manifest, so that a person who browses the root folder with a notes app finds
+ * everything that belongs to the mission. Edits to it are overwritten.
+ */
+
+/** The first line after the header. It also marks a note as one that the harness wrote. */
+export const OVERVIEW_LINE = 'The harness generated this note from manifest.yaml. Edits to this note are overwritten.';
+
+/** A text value of the header, quoted so that any text is valid YAML. JSON text is valid YAML. */
+const quoted = (text: string) => JSON.stringify(text);
+
+const GATE_WORDS: Record<string, string> = {
+  'gate:allow': 'runs with no approval',
+  'gate:require_approval': 'asks for approval',
+  'gate:deny': 'never runs',
+};
+
+/** One trigger as a short text: `chat`, `timer 0 7 * * *`, or the id without `trigger:`. */
+function triggerText(t: { use: string; at?: unknown }): string {
+  if (t.use === 'trigger:chat') return 'chat';
+  if (t.use === 'trigger:cron') return `timer ${String(t.at)}`;
+  return t.use.replace(/^trigger:/, '');
+}
+
+function list(items: string[], none: string): string[] {
+  return items.length === 0 ? [none] : items.map((i) => `- ${i}`);
+}
+
+export interface OverviewInput {
+  manifest: Manifest;
+  /** The name of the mission's folder under `missions/`. */
+  folder: string;
+  /** The names of the skill folders in `skills/`. */
+  skills: string[];
+}
+
+/** The text of the overview note. It depends only on its input, so it is written only when the manifest or the folder changes. */
+export function overviewNoteText({ manifest: m, folder, skills }: OverviewInput): string {
+  const triggers = m.triggers.map(triggerText);
+  const header = [
+    '---',
+    `mission: ${quoted(m.name)}`,
+    `id: ${quoted(m.id)}`,
+    `status: ${quoted(m.status)}`,
+    `version: ${m.version}`,
+    `description: ${quoted(m.description)}`,
+    triggers.length === 0 ? 'triggers: []' : ['triggers:', ...triggers.map((t) => `  - ${quoted(t)}`)].join('\n'),
+    m.tools.length === 0 ? 'tools: []' : ['tools:', ...m.tools.map((t) => `  - ${quoted(t)}`)].join('\n'),
+    '---',
+  ];
+  const timers = m.triggers.filter((t) => t.use === 'trigger:cron').map((t) => `\`${String(t.at)}\``);
+  const others = m.triggers.filter((t) => t.use !== 'trigger:cron').map((t) => (t.use === 'trigger:chat' ? 'Chat messages.' : `\`${t.use}\``));
+  const gates = m.gates.map((g) => `\`${g.for}\` ${GATE_WORDS[g.use] ?? g.use}.${g.note === undefined ? '' : ` Note: ${g.note}`}`);
+  const model = typeof m.model === 'string' && m.model !== '' && m.model !== 'default' ? `\`${m.model}\`` : 'the default model of the agent';
+  const e = m.effort as string | undefined;
+  const effort = typeof e === 'string' && e !== '' && e !== 'default' ? `\`${e}\`` : 'the default effort of the agent';
+  const body = [
+    '',
+    OVERVIEW_LINE,
+    '',
+    '## Instructions',
+    '',
+    m.context.instructions.trimEnd(),
+    '',
+    '## Timers',
+    '',
+    ...list(timers, 'No timer.'),
+    '',
+    '## Other triggers',
+    '',
+    ...list(others, 'None.'),
+    '',
+    '## Tools',
+    '',
+    ...list(m.tools.map((t) => `\`${t}\``), 'No tool besides the ones every mission has.'),
+    '',
+    '## Gates',
+    '',
+    ...list(gates, 'No gate. An action that changes something asks for approval.'),
+    '',
+    '## Signals',
+    '',
+    ...list(m.signals.map((s) => `\`${s}\``), 'No signal besides the approval signals that every mission has.'),
+    '',
+    '## Model and effort',
+    '',
+    `- Model: ${model}`,
+    `- Effort: ${effort}`,
+    '',
+    '## Memory',
+    '',
+    'The index of the notes is [MEMORY.md](memory/MEMORY.md). The notes are in the folder `memory/`.',
+    '',
+    '## Skills',
+    '',
+    ...list(skills.map((s) => `\`${s}\``), 'No skill.'),
+    '',
+    '## Data',
+    '',
+    "The mission's own files are in the folder `data/`.",
+    '',
+    '## Archived notes',
+    '',
+    `The archived notes are in \`archive/memory/${folder}/\` in the root folder. No run can read them.`,
+    '',
+  ];
+  return [...header, ...body].join('\n');
+}
+
+/** True when a text is an overview note that the harness wrote for this mission id. */
+export function isOverviewNoteOf(text: string, id: string): boolean {
+  return text.startsWith('---\n') && text.includes(`\nid: ${quoted(id)}\n`) && text.includes(`\n${OVERVIEW_LINE}\n`);
+}
+
+export interface IndexEntry {
+  id: string;
+  name: string;
+  status: MissionStatus;
+  folder: string;
+  /** False when the folder does not exist, so there is no note to link to. */
+  hasNote: boolean;
+}
+
+/** The text of `missions/INDEX.md`: one line per mission, with a link to its overview note, its id and its status. */
+export function missionsIndexText(entries: IndexEntry[]): string {
+  const lines = entries.map((e) => {
+    const label = e.hasNote ? `[${e.name}](${e.folder}/${e.folder}.md)` : e.name;
+    return `- ${label}: ${e.id}, ${e.status}`;
+  });
+  return ['# Missions', '', 'Generated by the harness from the manifests. Do not edit.', '', ...lines, ''].join('\n');
+}

@@ -1,18 +1,22 @@
 export {
   CODE_ONLY_SYSTEM_IDS,
   displayName,
+  folderNameProblem,
   GENERAL_DISPLAY_NAME,
   generateMissionId,
   isSystemMissionId,
   isValidMissionId,
   SYS_SELF_IMPROVE,
+  RESERVED_MISSION_NAMES,
   SYSTEM_MISSION_IDS,
 } from './ids.js';
+export { isOverviewNoteOf, missionsIndexText, OVERVIEW_LINE, overviewNoteText } from './overview.js';
 export {
   createMissionRegistry,
   ManifestValidationError,
   MissionNotFoundError,
   SystemMissionError,
+  type FolderMoves,
   type MissionRegistryOptions,
   type WatchingMissionRegistry,
 } from './registry.js';

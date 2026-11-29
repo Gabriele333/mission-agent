@@ -435,6 +435,18 @@ describe('skills', () => {
     expectDeny(check('Skill', { skill: 'core' }));
     expectDeny(check('Skill', {}));
   });
+
+  it('allows the skills of a mission by the name of its folder, which follows the name of the mission', () => {
+    paths.missionFolders.set(ID, 'news');
+    try {
+      expectAllow(check('Skill', { skill: 'news:s' }));
+      expectAllow(check('Skill', { skill: '/news:s' }));
+      expectDeny(check('Skill', { skill: `${ID}:s` }));
+      expectDeny(check('Skill', { skill: 'other-news:s' }));
+    } finally {
+      paths.missionFolders.delete(ID);
+    }
+  });
 });
 
 describe('shell', () => {

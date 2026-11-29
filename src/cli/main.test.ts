@@ -515,7 +515,10 @@ describe('library', () => {
     expect(no.out).toContain('tool:web_search');
     expect(no.err).toBe('Add this mission? [y/N] ');
     expect(no.out).toContain('Nothing was changed.');
+    // Since 0.2.9 a mission's folder is named after the mission (§A.4).
+    expect(no.out).toContain(`It is copied to ${join(root, 'missions', 'morning-news')}.`);
     expect(existsSync(join(root, 'missions', ID))).toBe(false);
+    expect(existsSync(join(root, 'missions', 'morning-news'))).toBe(false);
 
     // Input that ends without an answer is a no.
     const silent = await run(['library', 'add', 'morning-news', '--root', root], { ...lib(), input: '' });
@@ -525,9 +528,9 @@ describe('library', () => {
     expect(yes.code).toBe(0);
     expect(yes.out).toContain('Added the mission morning-news.');
     expect(yes.out).toContain('The harness loads it at its next start.');
-    expect(readFileSync(join(root, 'missions', ID, 'manifest.yaml'), 'utf8')).toContain('name: morning-news');
-    expect(existsSync(join(root, 'missions', ID, 'memory', 'MEMORY.md'))).toBe(true);
-    expect(existsSync(join(root, 'missions', ID, 'README.md'))).toBe(true);
+    expect(readFileSync(join(root, 'missions', 'morning-news', 'manifest.yaml'), 'utf8')).toContain('name: morning-news');
+    expect(existsSync(join(root, 'missions', 'morning-news', 'memory', 'MEMORY.md'))).toBe(true);
+    expect(existsSync(join(root, 'missions', 'morning-news', 'README.md'))).toBe(true);
     const status = await run(['status', '--root', root]);
     expect(status.out).toContain('morning-news');
     expect(status.out).not.toContain('Manifests that are not loaded');

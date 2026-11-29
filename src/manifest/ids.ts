@@ -35,6 +35,27 @@ export const MISSION_ID_RE = /^m_[0-9a-hjkmnp-tv-z]{12}$/;
 export const MISSION_NAME_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 export const MAX_NAME_CHARS = 40;
 
+/**
+ * Names that no user mission may take (§A.4). A mission's folder is `missions/<name>/`, and its
+ * overview note is `<name>.md` at the top of that folder. These names would put that folder or
+ * that note next to a file or a folder of the same name: `missions/INDEX.md`, the `README.md` of
+ * the mission, `CLAUDE.md`, which Claude Code reads, and the parts of every mission's folder. The
+ * disk of a Mac does not tell upper and lower case apart, so `readme.md` is `README.md` there.
+ */
+export const RESERVED_MISSION_NAMES: readonly string[] = ['index', 'readme', 'claude', 'core', 'manifest', 'memory', 'data', 'skills'];
+
+/**
+ * Why a name cannot be the folder name of a user mission, or undefined. A name that starts with
+ * `sys-` is checked elsewhere: it is reserved for the system missions and their folders. Names are
+ * lowercase, so two names that differ only in case cannot both exist.
+ */
+export function folderNameProblem(name: string): string | undefined {
+  if (RESERVED_MISSION_NAMES.includes(name)) {
+    return `name "${name}" is reserved: the mission's folder or its overview note would have the same name as a file or a folder that the harness keeps. Choose another name.`;
+  }
+  return undefined;
+}
+
 export const TOOL_ID_RE = /^tool:[a-z0-9_]+$/;
 export const ACTION_ID_RE = /^action:[a-z0-9_]+\.[a-z0-9_]+$/;
 /** `trigger:cron` and `trigger:chat` have one word; every other trigger has a thing and an event. */

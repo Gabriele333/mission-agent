@@ -131,6 +131,18 @@ A shared mission is now a zip file, `<name>.mission.zip`, of format version 3. Y
 
 To go back to version 0.2.7, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.7 does not read a zip file that version 0.2.8 wrote. Share the mission again from version 0.2.7 if you need it there.
 
+## From version 0.2.8
+
+Version 0.2.9 names the folder of each of your missions after the mission, such as `missions/news/`, instead of its id. The id stays in `manifest.yaml`. The system missions keep their folders, such as `missions/sys-general/`. See [Missions](configure.md#missions).
+
+At the first start, the harness moves each mission folder once, with its manifest, memory, skills and data. It moves the archived notes in `archive/memory/` to the new names too. It renames the folder of each mission's conversation in `state/claude/`, so the conversations are kept. The database does not change. You do not need to do anything.
+
+Each mission folder now holds an overview note named after the mission, such as `missions/news/news.md`, and `missions/INDEX.md` links to each one. The harness writes them from the manifests. See [Browse the root folder with a notes app](configure.md#browse-the-root-folder-with-a-notes-app).
+
+From now on, a rename in the Settings page or through the mission admin moves the folder to the new name. A folder that you rename by hand is moved back to the name in its manifest.
+
+To go back to version 0.2.8, use the copy of the root folder that the update made. Version 0.2.8 loads a mission only from a folder named after its id. Without the copy, rename each `missions/<name>/` back to `missions/<id>/` and each `archive/memory/<name>/` back to `archive/memory/<id>/`, with the harness stopped. The id of each mission is in its `manifest.yaml`. The conversation of a mission is then not found, and its next run starts a new one. Its memory and data stay. Version 0.2.8 ignores the overview notes.
+
 ## Repair
 
 ```

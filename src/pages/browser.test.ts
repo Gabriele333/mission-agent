@@ -580,7 +580,7 @@ describe('the Missions section script (§5.2)', () => {
     await page.button('Restore').fire('click');
     await page.waitForText('The mission is restored.');
 
-    writeFileSync(join(r.root, 'missions', m!.id, 'memory', 'a.md'), 'remember\n');
+    writeFileSync(join(r.root, 'missions', m!.name, 'memory', 'a.md'), 'remember\n');
     await link(page, 'Share and transfer').fire('click');
     await page.waitForText('Download the shared file');
     expect(page.byId('share-manifest')).toMatchObject({ checked: true, disabled: true });
@@ -613,7 +613,7 @@ describe('the Missions section script (§5.2)', () => {
     await page.button('Add this mission').fire('click');
     await page.waitForText('The mission daily-copy is added from the shared file. Its id was taken here, so it got a new id.');
     const copy = r.harness.registry.getByName('daily-copy');
-    expect(readFileSync(join(r.root, 'missions', copy!.id, 'memory', 'a.md'), 'utf8')).toBe('remember\n');
+    expect(readFileSync(join(r.root, 'missions', copy!.name, 'memory', 'a.md'), 'utf8')).toBe('remember\n');
 
     await link(page, 'Delete').fire('click');
     await page.waitForText('Deleting the mission deletes:');
@@ -986,7 +986,7 @@ describe('the Memory section script (§5.3)', () => {
     expect(page.downloads[0]?.name).toBe('web.md');
 
     const other = r.harness.registry.getByName('other')!;
-    writeFileSync(join(r.root, 'missions', m.id, 'memory', 'gone.md'), 'old\n');
+    writeFileSync(join(r.root, 'missions', m.name, 'memory', 'gone.md'), 'old\n');
     await menuAction(page, 'web.md', 'Move to another mission');
     page.byId('dialog-move-to').value = other.id;
     await inDialog(page, 'Move').fire('click');
@@ -997,13 +997,13 @@ describe('the Memory section script (§5.3)', () => {
     await menuAction(page, 'gone.md', 'Delete');
     expect(dialogOf(page).textContent).toContain('Delete gone.md?');
     await inDialog(page, 'Cancel').fire('click');
-    expect(readFileSync(join(r.root, 'missions', m.id, 'memory', 'gone.md'), 'utf8')).toBe('old\n');
+    expect(readFileSync(join(r.root, 'missions', m.name, 'memory', 'gone.md'), 'utf8')).toBe('old\n');
     await menuAction(page, 'gone.md', 'Delete');
     await inDialog(page, 'Delete').fire('click');
     await page.waitForText('The note gone.md is deleted, with its index line.');
-    expect(readFileSync(join(r.root, 'missions', other.id, 'memory', 'MEMORY.md'), 'utf8')).toBe('- [From the web](web.md): checked by hand\n');
+    expect(readFileSync(join(r.root, 'missions', other.name, 'memory', 'MEMORY.md'), 'utf8')).toBe('- [From the web](web.md): checked by hand\n');
 
-    writeFileSync(join(r.root, 'missions', m.id, 'memory', 'left.md'), 'x');
+    writeFileSync(join(r.root, 'missions', m.name, 'memory', 'left.md'), 'x');
     await page.button('Clear the memory').fire('click');
     await page.waitForText('Type the name of the mission, notes, to clear its memory.');
     page.byId('clear-name').value = 'notes';

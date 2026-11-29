@@ -15,7 +15,7 @@ import type { ApprovalRequest, Manifest, MissionRegistry, Store } from '../types
 export interface ApprovalDetailsContext {
   registry: Pick<MissionRegistry, 'get' | 'getByName'>;
   store: Pick<Store, 'getSession' | 'peekEvents' | 'listRuns'>;
-  paths: Pick<Paths, 'missionDir' | 'memoryDir' | 'dataDir' | 'skillsDir'>;
+  paths: Pick<Paths, 'missionDir' | 'memoryDir' | 'dataDir' | 'skillsDir' | 'missionFolderName' | 'archivedMemoryDir'>;
   pendingApprovals(): ApprovalRequest[];
   credentialIdsOf(manifest: Pick<Manifest, 'tools' | 'triggers'>): string[];
   hasSecret(id: string): Promise<boolean>;
@@ -175,11 +175,12 @@ function deleteDetails(input: Record<string, unknown>, ctx: ApprovalDetailsConte
   const events = ctx.store.peekEvents(id).length;
   const lines = [
     `Deleting the mission ${current.name} (${id}) removes everything below:`,
-    `- its folder missions/${id}/, with:`,
+    `- its folder missions/${ctx.paths.missionFolderName(id)}/, with:`,
     '  - manifest.yaml, its gates included',
     `  - memory/: the index and ${plural(notes, 'note', 'notes')}`,
     `  - skills/: ${plural(countDirs(ctx.paths.skillsDir(id)), 'skill', 'skills')}`,
     `  - data/: ${plural(countFiles(ctx.paths.dataDir(id)), 'file', 'files')}`,
+    ...(existsSync(ctx.paths.archivedMemoryDir(id)) ? [`- its archived notes, in archive/memory/${ctx.paths.missionFolderName(id)}/`] : []),
     `- its session: ${ctx.store.getSession(id) === undefined ? 'none yet' : 'the whole conversation'}`,
     `- its waiting approvals: ${approvals}`,
     `- its queued events: ${events}`,

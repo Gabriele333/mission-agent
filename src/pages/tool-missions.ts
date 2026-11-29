@@ -1,4 +1,5 @@
 import { lstatSync, readdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import YAML from 'yaml';
 import type { Harness } from '../harness/index.js';
 import { CODE_ONLY_SYSTEM_IDS, displayName } from '../manifest/ids.js';
@@ -10,17 +11,22 @@ import { errorText } from './http.js';
  * MCP server (chapter 5.5). Both choose the missions of a tool in the same way.
  */
 
-/** The manifest files of `missions/`, valid or not, with the tools they list. */
-export function manifestsOnDisk(paths: Paths): { id: string; name: string; tools: string[] }[] {
-  const out: { id: string; name: string; tools: string[] }[] = [];
+/**
+ * The manifest files of `missions/`, valid or not, with the tools they list. The id is the one in
+ * the file, because a user mission's folder is named after the mission (§A.4). A file with no
+ * readable id gets the name of its folder.
+ */
+export function manifestsOnDisk(paths: Paths): { id: string; name: string; tools: string[]; file: string }[] {
+  const out: { id: string; name: string; tools: string[]; file: string }[] = [];
   if (!existsSync(paths.missionsDir)) return out;
   for (const dir of readdirSync(paths.missionsDir).sort()) {
-    const file = paths.manifestFile(dir);
+    const file = join(paths.missionsDir, dir, 'manifest.yaml');
     try {
       if (!lstatSync(file).isFile()) continue;
       const data = YAML.parse(readFileSync(file, 'utf8'), { maxAliasCount: 100 }) as Record<string, unknown> | null;
       const tools = Array.isArray(data?.tools) ? (data.tools as unknown[]).filter((t): t is string => typeof t === 'string') : [];
-      out.push({ id: dir, name: typeof data?.name === 'string' ? data.name : dir, tools });
+      const id = typeof data?.id === 'string' ? data.id : dir;
+      out.push({ id, name: typeof data?.name === 'string' ? data.name : dir, tools, file });
     } catch {
       continue;
     }
@@ -69,6 +75,7 @@ export function missionChoices(h: Harness, id: string) {
 export async function unlistTool(h: Harness, id: string, section: string): Promise<{ done: string[]; problems: string[] }> {
   const done: string[] = [];
   const problems: string[] = [];
+  const files = new Map(manifestsOnDisk(h.paths).map((m) => [m.id, m.file]));
   for (const m of missionsListing(h, id)) {
     const v = h.registry.get(m.id);
     try {
@@ -80,7 +87,7 @@ export async function unlistTool(h: Harness, id: string, section: string): Promi
         h.registry.edit(v.id, { tools: v.tools.filter((t) => t !== id) }, { systemFile: true });
       } else {
         // A manifest that does not load is edited as a file. The registry reads it again.
-        removeToolFromFile(h.paths.manifestFile(m.id), id);
+        removeToolFromFile(files.get(m.id) ?? h.paths.manifestFile(m.id), id);
       }
       done.push(m.name);
       h.recordChange({ source: 'settings', section, action: 'unassign', target: m.id, summary: `Removed ${id} from the tools of ${m.name}.` });

@@ -111,6 +111,7 @@ function registryOf(m: Manifest | undefined): MissionRegistry & { current: Manif
     },
     textOf: () => undefined,
     remove: () => {},
+    folderNotes: () => [],
   };
   return reg;
 }

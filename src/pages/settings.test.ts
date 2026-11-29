@@ -109,7 +109,7 @@ describe('the Missions section (§5.2)', () => {
     const saved = await post(r, `/api/settings/missions/${m.id}/text`, { text });
     expect(saved.status).toBe(200);
     expect(saved.data.mission).toMatchObject({ version: 3, description: 'Edited as text' });
-    expect(readFileSync(join(r.root, 'missions', m.id, 'manifest.yaml'), 'utf8')).toContain('version: 3');
+    expect(readFileSync(join(r.root, 'missions', m.name, 'manifest.yaml'), 'utf8')).toContain('version: 3');
 
     const invalid = await post(r, `/api/settings/missions/${m.id}/text`, { text: text.replace(/^description: .*$/m, 'description: 42') });
     expect(invalid.status).toBe(400);
@@ -150,7 +150,7 @@ describe('the Missions section (§5.2)', () => {
     expect((await status('archived')).status).toBe('archived');
     const listed = (await get(r, '/api/settings/missions')).data.missions as Json[];
     expect(listed.find((x) => x.id === m.id)).toMatchObject({ status: 'archived', nextTimerRun: null });
-    expect(readFileSync(join(r.root, 'missions', m.id, 'manifest.yaml'), 'utf8')).toContain('status: archived');
+    expect(readFileSync(join(r.root, 'missions', m.name, 'manifest.yaml'), 'utf8')).toContain('status: archived');
     expect((await status('active')).status).toBe('active');
     expect(actions(r)).toEqual(['settings missions create', 'settings missions freeze', 'settings missions archive', 'settings missions restore']);
     const wrong = await post(r, `/api/settings/missions/${m.id}/status`, { status: 'paused' });
@@ -172,9 +172,9 @@ describe('the Missions section (§5.2)', () => {
     r.harness.store.insertRun(runRow({ missionId: m.id }));
     const wrong = await post(r, `/api/settings/missions/${m.id}/remove`, { name: 'daily' });
     expect(wrong.status).toBe(400);
-    expect(existsSync(join(r.root, 'missions', m.id))).toBe(true);
+    expect(existsSync(join(r.root, 'missions', m.name))).toBe(true);
     expect((await post(r, `/api/settings/missions/${m.id}/remove`, { name: 'daily-brief' })).status).toBe(200);
-    expect(existsSync(join(r.root, 'missions', m.id))).toBe(false);
+    expect(existsSync(join(r.root, 'missions', m.name))).toBe(false);
     expect(r.harness.store.listRuns({ missionId: m.id })).toHaveLength(1);
     expect((await get(r, `/api/settings/missions/${m.id}`)).status).toBe(404);
   });
@@ -183,7 +183,7 @@ describe('the Missions section (§5.2)', () => {
     const r = await rig();
     const res = await post(r, '/api/settings/missions', { manifest: { ...FORM, tools: ['tool:shell'], gates: [{ use: 'gate:allow', for: 'action:shell.run' }] }, confirmAllow: true });
     const m = res.data.mission as Json;
-    const dir = join(r.root, 'missions', m.id);
+    const dir = join(r.root, 'missions', m.name);
     writeFileSync(join(dir, 'memory', 'MEMORY.md'), '- [a](a.md) one\n');
     writeFileSync(join(dir, 'memory', 'a.md'), 'remember this\n');
     mkdirSync(join(dir, 'data'), { recursive: true });
@@ -212,7 +212,7 @@ describe('the Missions section (§5.2)', () => {
     const copy = r.harness.registry.get(added.data.mission.id);
     expect(copy).toMatchObject({ name: 'daily-copy', version: 1, status: 'active' });
     expect(copy?.gates).toEqual([]);
-    const copyDir = join(r.root, 'missions', added.data.mission.id);
+    const copyDir = join(r.root, 'missions', added.data.mission.name);
     expect(readFileSync(join(copyDir, 'memory', 'a.md'), 'utf8')).toBe('remember this\n');
     expect(readFileSync(join(copyDir, 'memory', 'MEMORY.md'), 'utf8')).toBe('- [a](a.md) one\n');
     expect(readFileSync(join(copyDir, 'data', 'list.csv'), 'utf8')).toBe('a,b\n');

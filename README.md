@@ -12,7 +12,7 @@ This is an early version. It has not been used as a daily agent yet.
 
 Built and tested:
 
-- The agent configuration and the mission manifests, with validation.
+- The agent configuration and the mission manifests, with validation. Each mission's folder is named after the mission and holds a generated overview note, so the root folder can be read in a Markdown notes app.
 - One run of one mission through the SDK: its own prompt, memory folder, tools and session.
 - The safety layer. A run reads only its own folder and `core/`. Every tool call passes one check. An action that changes something outside the agent waits for your approval.
 - Triggers (a timer and the chat), triage of chat messages, and the commands `/mission`, `/stop`, `/pause` and `/resume`.

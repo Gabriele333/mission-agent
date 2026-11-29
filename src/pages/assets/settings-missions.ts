@@ -347,10 +347,13 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       rows.length === 0 ? el('p', { className: 'muted', text: 'No mission to show.' })
         : ui.listTable([{ text: 'Name' }, { text: 'Description' }, { text: 'Next run' }, { text: 'Cost this month', num: true }, { menu: true }], rows, 'mission-list'),
     ]));
-    if (d.errors.length > 0) {
-      out.push(el('section', { className: 'card' }, [
-        el('h2', { text: 'Manifests that are not loaded' }),
-        el('ul', null, d.errors.map(function (e) { return el('li', null, [el('code', { text: e.source }), ': ', e.message]); })),
+    const folderNotes = d.folderNotes || [];
+    if (d.errors.length > 0 || folderNotes.length > 0) {
+      out.push(el('section', { className: 'card', id: 'mission-problems' }, [
+        el('h2', { text: d.errors.length > 0 ? 'Manifests that are not loaded' : 'Folders that are not in place' }),
+        d.errors.length > 0 ? el('ul', null, d.errors.map(function (e) { return el('li', null, [el('code', { text: e.source }), ': ', e.message]); })) : null,
+        folderNotes.length > 0 && d.errors.length > 0 ? el('h3', { text: 'Folders that are not in place' }) : null,
+        folderNotes.length > 0 ? el('ul', null, folderNotes.map(function (n) { return el('li', null, [el('code', { text: 'missions/' + n.folder + '/' }), ': ', n.message]); })) : null,
       ]));
     }
     MA.replace(node, out);
@@ -444,7 +447,9 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     }
 
     const node = el('div', { className: 'manifest-form' }, [
-      fieldOf(prefix + 'name', 'Name', name, 'Lowercase words joined by hyphens, such as inbox-curator. It gives the chat command of the mission.'),
+      fieldOf(prefix + 'name', 'Name', name, m
+        ? 'Lowercase words joined by hyphens. A new name moves the folder of the mission to missions/<new name>/ and changes its chat command. The conversation, the memory and the data are kept.'
+        : 'Lowercase words joined by hyphens, such as inbox-curator. It gives the chat command of the mission and the name of its folder, missions/<name>/.'),
       fieldOf(prefix + 'description', 'Description', description, 'One line. The chat mission reads it to choose the mission for a message.'),
       fieldOf(prefix + 'instructions', 'Instructions', instructions, 'What the mission is, what it is for, and what a good result is. Not the task of the day.'),
       el('h3', { text: 'Triggers' }),
@@ -801,9 +806,17 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       ]),
       summaryLine(m),
       el('p', { className: 'cell-text', text: m.description }),
-      el('p', { className: 'muted small' }, ['Id ', el('code', { text: m.id }), '.']),
+      el('p', { className: 'muted small' }, ['Id ', el('code', { text: m.id }), '. Folder ', el('code', { text: m.folder }), ' in the root folder.']),
+      m.folderNote ? el('p', { className: 'help', attrs: { role: 'status' }, text: m.folderNote.message }) : null,
       el('div', { className: 'row' }, buttons),
     ]);
+  }
+
+  /** What a save did to the folder of the mission: it moved, it waits for a run, or it cannot move. */
+  function folderText(before, after) {
+    if (after.folderNote) return ' ' + after.folderNote.message;
+    if (before.folder !== after.folder) return ' The folder of the mission is now ' + after.folder + '.';
+    return '';
   }
 
   function drawEdit(body, d) {
@@ -815,7 +828,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       if (r.cancelled) return;
       if (!r.ok) sayFailure(r);
       else if (r.data.unchanged) say('ok', 'The form has the same values as the manifest. Nothing changed.');
-      else say('ok', 'Saved. The mission is now version ' + r.data.mission.version + '. It applies from the next run.' + (r.addedAllow ? ' ' + r.addedAllow + ' now runs with no approval.' : ''));
+      else say('ok', 'Saved. The mission is now version ' + r.data.mission.version + '. It applies from the next run.' + folderText(d.mission, r.data.mission) + (r.addedAllow ? ' ' + r.addedAllow + ' now runs with no approval.' : ''));
       shell.go('/settings/missions/' + d.mission.id + '/edit');
     } } });
     MA.replace(body, el('section', { className: 'card', id: 'mission-edit' }, [el('h2', { text: 'Edit' }), form.node, el('div', { className: 'actions' }, save)]));
@@ -835,7 +848,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         return;
       }
       if (r.data.unchanged) say('ok', 'The text has the same values as the manifest. Nothing was saved.');
-      else say('ok', 'Saved. The mission is now version ' + r.data.mission.version + '.' + (r.addedAllow ? ' ' + r.addedAllow + ' now runs with no approval.' : ''));
+      else say('ok', 'Saved. The mission is now version ' + r.data.mission.version + '.' + folderText(d.mission, r.data.mission) + (r.addedAllow ? ' ' + r.addedAllow + ' now runs with no approval.' : ''));
       shell.go('/settings/missions/' + d.mission.id + '/text');
     } } });
     MA.replace(body, el('section', { className: 'card', id: 'mission-text' }, [
