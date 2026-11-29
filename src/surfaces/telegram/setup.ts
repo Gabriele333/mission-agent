@@ -1,11 +1,11 @@
 import { backoffMs, createTelegramApi, realTimers, scrubToken, sleep, StoppedError, TelegramError, type FetchFn, type Timers } from './api.js';
 import type { TgBotInfo, TgUpdate } from './tg-types.js';
 
-/** Helpers for the setup page (§5.1 step 3). */
+/** Helpers for the Settings page (§5.1 step 3). */
 
 export type BotCheck = { ok: true; username: string } | { ok: false; reason: string };
 
-/** Asks Telegram about the bot with `getMe`, so the setup page can show the bot's user name. */
+/** Asks Telegram about the bot with `getMe`, so the Settings page can show the bot's user name. */
 export async function checkBot(token: string, fetchFn?: FetchFn, baseUrl?: string): Promise<BotCheck> {
   const opts: Parameters<typeof createTelegramApi>[0] = { token: () => token };
   if (fetchFn) opts.fetchFn = fetchFn;

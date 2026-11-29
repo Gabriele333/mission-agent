@@ -386,6 +386,14 @@ describe('missions that take no message (§F.1)', () => {
     expect(rig.telegram.texts()).toEqual(['The mission news is frozen, so it takes no messages.']);
     expect(rig.engine.requests).toEqual([]);
   });
+
+  it('answers that an archived mission is archived, and runs nothing for it', async () => {
+    const news = rig.create({ name: 'news' });
+    rig.registry.setStatus(news, 'archived');
+    await chat('hello', { surface: TELEGRAM, missionId: news });
+    expect(rig.telegram.texts()).toEqual(['The mission news is archived, so it takes no messages. It can be restored in the Settings page.']);
+    expect(rig.engine.requests).toEqual([]);
+  });
 });
 
 it('a new store has no pause', () => {

@@ -70,10 +70,16 @@ export function commandOf(m: Pick<Manifest, 'id' | 'name'>): string | undefined 
   return RESERVED_COMMANDS.includes(cmd) ? undefined : cmd;
 }
 
-/** The mission whose command is `word`, among all missions, frozen ones included. */
-export function missionOfCommand<M extends Pick<Manifest, 'id' | 'name'>>(word: string, manifests: M[]): M | undefined {
+/**
+ * The mission whose command is `word`, among all missions, frozen ones included. An archived
+ * mission has no command (§A.4).
+ */
+export function missionOfCommand<M extends Pick<Manifest, 'id' | 'name'> & { status?: Manifest['status'] }>(
+  word: string,
+  manifests: M[],
+): M | undefined {
   const w = word.toLowerCase();
-  return manifests.find((m) => commandOf(m) === w);
+  return manifests.find((m) => m.status !== 'archived' && commandOf(m) === w);
 }
 
 export interface MenuCommand {

@@ -8,9 +8,11 @@ import { pathsFor } from '../paths.js';
 import { SYS_GENERAL, type RunRow } from '../types.js';
 import { COMMON_JS } from './assets/common.js';
 import { DASHBOARD_JS } from './assets/dashboard.js';
-import { DASHBOARD_HTML, PROGRESS_HTML, SETUP_HTML } from './assets/html.js';
+import { DASHBOARD_HTML, PROGRESS_HTML, SETTINGS_HTML } from './assets/html.js';
 import { PROGRESS_JS } from './assets/progress.js';
-import { SETUP_JS } from './assets/setup.js';
+import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
+import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
+import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { STYLE_CSS } from './assets/style.js';
 import { PAGE_CSP } from './index.js';
 import { pagesRig, type PagesRig, type RigOptions } from './test-helpers.js';
@@ -47,7 +49,7 @@ describe('the rules of both pages (§J.3)', () => {
 
   it('opens a page through the token in the address, which sets the cookie, then serves it with the cookie', async () => {
     const r = await rig();
-    for (const path of ['/setup', '/dashboard']) {
+    for (const path of ['/settings', '/settings/admin', '/dashboard']) {
       const first = await fetch(`${r.base}${path}?token=${encodeURIComponent(r.token)}`, { redirect: 'manual' });
       expect(first.status).toBe(303);
       expect(first.headers.get('location')).toBe(path);
@@ -63,10 +65,25 @@ describe('the rules of both pages (§J.3)', () => {
     const r = await rig();
     const files = r.pages.routes.filter((x) => x.page === 'file');
     expect(files.map((f) => f.path).sort()).toEqual(
-      ['/dashboard', '/pages/common.js', '/pages/dashboard.js', '/pages/setup.js', '/pages/style.css', '/setup'].sort(),
+      [
+        '/dashboard',
+        '/pages/common.js',
+        '/pages/dashboard.js',
+        '/pages/settings.js',
+        '/pages/settings-missions.js',
+        '/pages/settings-records.js',
+        '/pages/settings-start.js',
+        '/pages/style.css',
+        '/settings',
+        '/settings/:section',
+        '/settings/:section/:part',
+        '/settings/:section/:part/:item',
+        // The address of earlier versions. It leads to /settings.
+        '/setup',
+      ].sort(),
     );
     for (const f of files) {
-      const res = await r.get(f.path);
+      const res = await r.get(f.path.replace(':section', 'missions').replace(':part', 'm_abcdefghjkmn').replace(':item', 'edit'));
       expect(res.status).toBe(200);
       expect(res.headers.get('content-security-policy')).toBe(PAGE_CSP);
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
@@ -75,16 +92,17 @@ describe('the rules of both pages (§J.3)', () => {
       if (f.path.endsWith('.css')) expect(res.headers.get('content-type')).toBe('text/css; charset=utf-8');
       // Nothing is loaded from outside: no address with a scheme.
       expect(body).not.toMatch(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i);
-      expect(body).not.toMatch(/@import|url\(/i);
+      // No CSS address either. A script may call URL.createObjectURL, which makes a local address for a file it saves.
+      expect(body).not.toMatch(/@import|(?<![A-Za-z])url\(/i);
     }
     expect(PAGE_CSP).toBe(
       "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     );
-    for (const html of [SETUP_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
+    for (const html of [SETTINGS_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-      expect(scripts.length).toBe(2);
+      expect(scripts.length).toBe(html === SETTINGS_HTML ? 5 : 2);
       for (const s of scripts) {
-        expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z]+\.js"/);
+        expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z-]+\.js"/);
         expect(s[2]).toBe('');
       }
       expect(html).not.toMatch(/<style\b/i);
@@ -96,7 +114,10 @@ describe('the rules of both pages (§J.3)', () => {
   it('builds the DOM without HTML parsing or code from text in its own scripts', () => {
     for (const [name, code] of [
       ['common.js', COMMON_JS],
-      ['setup.js', SETUP_JS],
+      ['settings.js', SETTINGS_JS],
+      ['settings-missions.js', SETTINGS_MISSIONS_JS],
+      ['settings-records.js', SETTINGS_RECORDS_JS],
+      ['settings-start.js', SETTINGS_START_JS],
       ['dashboard.js', DASHBOARD_JS],
       ['progress.js', PROGRESS_JS],
     ] as const) {
@@ -124,7 +145,7 @@ describe('the rules of both pages (§J.3)', () => {
     createContext(ctx);
     new Script(COMMON_JS).runInContext(ctx);
     const el = (ctx.MA as { el: (tag: string, props: Record<string, unknown>) => { a: Record<string, string> } }).el;
-    expect(attrs(el('a', { href: '/setup' }))).toEqual({ href: '/setup' });
+    expect(attrs(el('a', { href: '/settings' }))).toEqual({ href: '/settings' });
     expect(attrs(el('a', { href: 'https://t.me/ada_bot?start=123456' }))).toEqual({ href: 'https://t.me/ada_bot?start=123456', target: '_blank', rel: 'noopener noreferrer' });
     expect(attrs(el('a', { href: 'https://t.me/BotFather' }))).toMatchObject({ target: '_blank' });
     for (const bad of [
@@ -161,6 +182,31 @@ describe('the rules of both pages (§J.3)', () => {
       const res = await r.post(route.path, {});
       expect(res.status, route.path).toBe(405);
       expect(res.headers.get('allow')).toBe('GET');
+    }
+  });
+
+  it('leads the address of the setup page of earlier versions to the Settings page', async () => {
+    const r = await rig();
+    const res = await fetch(`${r.base}/setup`, { headers: { authorization: `Bearer ${r.token}` }, redirect: 'manual' });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/settings');
+    // With the token in the address, the cookie is set first, then the Settings page opens.
+    const first = await fetch(`${r.base}/setup?token=${encodeURIComponent(r.token)}`, { redirect: 'manual' });
+    expect(first.status).toBe(303);
+    const cookie = (first.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+    const next = await fetch(`${r.base}${first.headers.get('location')}`, { headers: { cookie }, redirect: 'manual' });
+    expect([200, 303]).toContain(next.status);
+    if (next.status === 303) expect(next.headers.get('location')).toBe('/settings');
+  });
+
+  it('serves every changing route of the Settings page as POST only', async () => {
+    const r = await rig();
+    const settings = r.pages.routes.filter((x) => x.page === 'settings');
+    expect(settings.length).toBeGreaterThan(30);
+    const readable = new Set(settings.filter((x) => x.method === 'GET').map((x) => x.path));
+    for (const route of settings.filter((x) => x.method === 'POST' && !readable.has(x.path))) {
+      const res = await r.get(route.path.replace(':id', 'm_abcdefghjkmn'));
+      expect([404, 405], route.path).toContain(res.status);
     }
   });
 

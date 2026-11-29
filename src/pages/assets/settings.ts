@@ -1,12 +1,15 @@
 /**
- * The browser code of the setup page (chapter 5). The first setup has six steps in order (§5.1),
- * shown one at a time. After it, the page shows the five parts of §5.2 and the service. Each answer
- * is saved when the user gives it. A credential value goes in one POST and is never shown again (§J.3).
- * With a Claude plan, the page asks the harness to start Anthropic's own sign-in program. The page
- * never sees the login: it only learns whether the sign-in ended well (§A.5).
+ * The browser code of the Settings page (chapter 5): the side bar, the first setup (§5.1), the
+ * Integrations section and the four pages of the Admin group (§5.3, §5.6). The Missions, Cost center and Audit sections are
+ * in their own files. Each of those adds its section to `window.MAS.sections` before
+ * `settings-start.js` starts the page. Each answer is saved when the user gives it. A credential
+ * value goes in one POST and is never shown again (§J.3). With a Claude plan, the page asks the
+ * harness to start Anthropic's own sign-in program. The page never sees the login: it only learns
+ * whether the sign-in ended well (§A.5).
  * The text below is JavaScript, not TypeScript, and has no backtick.
  */
-export const SETUP_JS = `'use strict';
+export const SETTINGS_JS = `'use strict';
+window.MAS = window.MAS || { sections: {} };
 (function () {
   const el = MA.el;
   const app = document.getElementById('app');
@@ -28,7 +31,7 @@ export const SETUP_JS = `'use strict';
 
   MA.setUnauthorized(function () {
     stopped = true;
-    MA.replace(app, el('div', { className: 'page' }, el('div', { className: 'banner bad', attrs: { role: 'alert' }, text: 'This page can no longer reach the harness. It may have restarted with a new access token. Run "mission-agent setup" again.' })));
+    MA.replace(app, el('div', { className: 'page' }, el('div', { className: 'banner bad', attrs: { role: 'alert' }, text: 'This page can no longer reach the harness. It may have restarted with a new access token. Run "mission-agent settings" again.' })));
   });
 
   // ------------------------------------------------------------ loading
@@ -41,7 +44,7 @@ export const SETUP_JS = `'use strict';
       return;
     }
     data = r.data;
-    if (data.agentName) document.title = 'Setup · ' + data.agentName;
+    if (data.agentName) document.title = 'Settings · ' + data.agentName;
     render();
     watchPairing();
     watchSignIn();
@@ -69,9 +72,12 @@ export const SETUP_JS = `'use strict';
     return n ? el('div', { className: 'banner ' + n.kind, attrs: { role: n.kind === 'bad' ? 'alert' : 'status' }, text: n.text }) : null;
   }
 
-  /** A card of the page with a title. */
-  function card(id, title, items) {
-    return el('section', { className: 'card', id: id }, [el('h2', { text: title })].concat(items));
+  /** A card of the page with a title, and a state badge next to it when given. */
+  function card(id, title, items, state) {
+    const head = state
+      ? el('div', { className: 'card-head' }, [el('h2', { text: title }), el('span', { className: 'badge ' + state.kind, text: state.text })])
+      : el('h2', { text: title });
+    return el('section', { className: 'card', id: id }, [head].concat(items));
   }
 
   /** The row of buttons under a form or a step. quiet holds the quiet actions, shown first. */
@@ -97,7 +103,14 @@ export const SETUP_JS = `'use strict';
     const def = data.config.defaults[key];
     let input;
     const helpId = id + '-help';
-    if (kind === 'select') {
+    if (kind === 'boolean') {
+      input = el('select', { id: id, name: key });
+      for (const choice of [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }]) {
+        const opt = el('option', { value: choice.value, text: choice.text });
+        if (String(current) === choice.value) opt.selected = true;
+        input.appendChild(opt);
+      }
+    } else if (kind === 'select') {
       input = el('select', { id: id, name: key });
       for (const choice of o.choices) {
         const opt = el('option', { value: choice.value, text: choice.text });
@@ -116,7 +129,8 @@ export const SETUP_JS = `'use strict';
       });
     }
     const errorBox = el('div', { id: id + '-error' });
-    const helpText = [o.help || '', def !== undefined && def !== '' && o.showDefault !== false ? 'Default: ' + def + '.' : ''].join(' ').trim();
+    const shownDefault = kind === 'boolean' ? (def ? 'Yes' : 'No') : def;
+    const helpText = [o.help || '', def !== undefined && def !== '' && o.showDefault !== false ? 'Default: ' + shownDefault + '.' : ''].join(' ').trim();
     if (helpText) input.setAttribute('aria-describedby', helpId);
     const node = el('div', { className: 'field' }, [
       el('label', { htmlFor: id, text: label }),
@@ -137,6 +151,7 @@ export const SETUP_JS = `'use strict';
     setErrors(data.config.fieldErrors[key]);
     function read() {
       const raw = input.value;
+      if (kind === 'boolean') return raw === 'true';
       if (kind === 'select') return raw;
       const t = raw.trim();
       if (t === '') return o.emptyIsDefault === false ? '' : null;
@@ -428,6 +443,10 @@ export const SETUP_JS = `'use strict';
     ];
   }
 
+  function readyField() {
+    return field('keep_chat_process_ready', 'Keep a process ready for the chat mission', 'boolean', { help: 'The next answer of the chat mission skips the start of a process. It holds about 250 MB more memory.' });
+  }
+
   function limitFields() {
     return [
       field('run_limits.max_steps', 'Steps per run', 'number', { help: 'One step is one model call. A manifest can only lower it.' }),
@@ -446,12 +465,19 @@ export const SETUP_JS = `'use strict';
     ];
   }
 
+  function loginCard() {
+    const l = data.login;
+    const state = l.state === 'ready' ? { kind: 'ok', text: 'ready' } : l.state === 'not_ready' ? { kind: 'bad', text: 'not ready' } : { kind: 'warn', text: 'not checked' };
+    return card('part-login', 'Model login', [
+      el('p', { className: 'help', text: 'How runs log in to the model. The agent never reads, stores or passes on a Claude login.' }),
+      loginPart(),
+    ], state);
+  }
+
   function modelsPart() {
     return card('part-models', 'Models', [
-      el('h3', { text: 'Model login' }),
-      loginPart(),
-      el('h3', { text: 'Models and effort' }),
-      configForm(modelFields(), 'Save models'),
+      el('p', { className: 'help', text: 'A manifest can set its own model and effort. These are the defaults.' }),
+      configForm(modelFields().concat([readyField()]), 'Save models'),
     ]);
   }
 
@@ -543,7 +569,8 @@ export const SETUP_JS = `'use strict';
 
   /** Checks the bot and starts the pairing by themselves, each once, while the Telegram stages show. */
   function telegramAuto() {
-    if (!data || (wizard !== null && wizard !== 3)) return;
+    // Only while the Telegram stages show: in step 3 of the first setup, or in Integrations.
+    if (!data || (wizard !== null && wizard !== 3) || (wizard === null && route.key !== 'integrations')) return;
     const t = data.telegram;
     if (t.tokenPresent && !t.bot && !tg.checking && !tg.autoChecked && !tg.newToken) {
       tg.autoChecked = true;
@@ -795,7 +822,8 @@ export const SETUP_JS = `'use strict';
         } } }),
       ]));
     }
-    return card('part-telegram', 'Telegram', items);
+    const state = t.userId !== null ? { kind: 'ok', text: t.surfaceRunning ? 'connected' : 'paired, not reading' } : t.tokenPresent ? { kind: 'warn', text: 'not paired' } : { kind: '', text: 'not set up' };
+    return card('part-telegram', 'Telegram', items, state);
   }
 
   // ------------------------------------------------------------ credentials and service
@@ -805,10 +833,11 @@ export const SETUP_JS = `'use strict';
     const rows = list.length === 0
       ? [el('p', { className: 'muted', text: 'No credential is required now.' })]
       : list.map(function (c) { return secretRow(c.id, c.present, c.id, 'credentials'); });
+    const missing = list.filter(function (c) { return !c.present; }).length;
     return card('part-credentials', 'Credentials', [
       noteNode('credentials'),
       el('p', { className: 'help', text: 'Each credential that the harness, the tools and the triggers of active missions need. Values are in the macOS Keychain. The page never shows a value.' }),
-    ].concat(rows));
+    ].concat(rows), list.length === 0 ? null : (missing === 0 ? { kind: 'ok', text: 'all present' } : { kind: 'bad', text: missing + ' missing' }));
   }
 
   function serviceBody() {
@@ -844,7 +873,7 @@ export const SETUP_JS = `'use strict';
         const r = await MA.api('POST', '/api/setup/service/install');
         if (r.ok) {
           note('service', r.data.heldBack ? 'warn' : 'ok', (r.data.handover
-            ? 'The service is installed. This harness still runs in your terminal. Stop it there with Ctrl+C: the service then starts the harness within about ten seconds, and this page must be opened again with "mission-agent setup".'
+            ? 'The service is installed. This harness still runs in your terminal. Stop it there with Ctrl+C: the service then starts the harness within about ten seconds, and this page must be opened again with "mission-agent settings".'
             : 'The service is installed and loaded.')
             + (r.data.heldBack ? ' launchd held back its start. See "Restart after a crash" under Computer below.' : ''));
         } else {
@@ -1002,8 +1031,8 @@ export const SETUP_JS = `'use strict';
       out.push(el('div', { className: 'banner warn' }, [
         el('strong', { text: 'This computer needs a change. ' }),
         'Not in order: ' + problems.map(function (c) { return c.title; }).join(', ') + '. See ',
-        el('a', { href: '#part-system', text: 'Computer' }),
-        ' below.',
+        navLink('/settings/admin/computer', 'Admin, Computer'),
+        '.',
       ]));
     }
     return out;
@@ -1042,8 +1071,10 @@ export const SETUP_JS = `'use strict';
     return el('button', { type: 'button', className: 'quiet', text: 'Back', on: { click: function () { carried = null; wizard -= 1; render(); } } });
   }
 
+  /** Leaving the first setup is possible once the agent has a name and a model login that works. */
   function allSettings() {
-    return el('a', { href: '#', className: 'quiet-link', text: 'Show all settings instead', on: { click: function (ev) { ev.preventDefault(); carried = null; wizard = null; render(); } } });
+    if (!stepDone(1) || !stepDone(2)) return null;
+    return el('a', { href: '/settings/missions', className: 'quiet-link', text: 'Leave the first setup', on: { click: function (ev) { ev.preventDefault(); carried = null; wizard = null; go('/settings/missions'); } } });
   }
 
   function next(text, enabled) {
@@ -1052,6 +1083,8 @@ export const SETUP_JS = `'use strict';
       if (wizard === STEPS.length) {
         wizard = null;
         finished = true;
+        go('/settings/missions');
+        return;
       } else {
         wizard += 1;
       }
@@ -1136,49 +1169,364 @@ export const SETUP_JS = `'use strict';
     if (open.length === 0) return el('p', { className: 'good', text: 'No problem is open.' });
     return el('div', { className: 'banner warn', attrs: { role: 'status' } }, [
       el('strong', { text: 'Still open: ' + open.map(function (c) { return c.title; }).join(', ') + '. ' }),
-      'You can finish now and change them later. The Computer part of this page shows them again.',
+      'You can finish now and change them later. The page Admin, Computer shows them again.',
     ]);
   }
 
-  // ------------------------------------------------------------ the page
+  // ------------------------------------------------------------ the version and the pause (§5.6)
+
+  // While a button of the Version part works, the part shows what it does.
+  let versionWork = null;
+  let versionError = null;
+  let versionData = null;
+  let versionBox = null;
+
+  async function loadVersion() {
+    const r = await MA.api('GET', '/api/dashboard/version');
+    versionData = r.ok ? r.data : null;
+    if (!r.ok) versionError = MA.errorText(r);
+    drawVersion();
+  }
+
+  async function checkRelease() {
+    versionWork = 'Checking for a newer release.';
+    versionError = null;
+    drawVersion();
+    const r = await MA.api('POST', '/api/update/check', {});
+    versionWork = null;
+    if (!r.ok) versionError = MA.errorText(r);
+    await loadVersion();
+  }
+
+  async function installRelease(version) {
+    if (!window.confirm('Install version ' + version + '? The harness stops during the update, and starts again with the new version.')) return;
+    versionWork = 'Starting the update. The progress page opens in a moment.';
+    versionError = null;
+    drawVersion();
+    const r = await MA.api('POST', '/api/update/start', { version: version });
+    if (r.ok && r.data && typeof r.data.url === 'string') {
+      stopped = true;
+      window.location.assign(r.data.url);
+      return;
+    }
+    versionWork = null;
+    versionError = MA.errorText(r);
+    drawVersion();
+  }
+
+  function drawVersion() {
+    if (versionBox === null) return;
+    const d = versionData;
+    const items = [];
+    if (!d) {
+      items.push(el('p', { className: versionError ? 'error' : 'muted', text: versionError || 'Reading the version.' }));
+      MA.replace(versionBox, items);
+      return;
+    }
+    items.push(el('p', null, [
+      'Installed: ', el('strong', { text: d.installed || 'unknown' }), '. ',
+      d.latest ? 'Newest release: ' + d.latest + ', checked at ' + MA.time(d.checkedAt) + '.' : 'No check for a newer release got an answer yet.',
+    ]));
+    if (d.newer) {
+      items.push(el('div', { className: 'banner warn' }, [
+        el('strong', { text: 'Version ' + d.latest + ' is available. ' }),
+        d.notes ? el('pre', { text: d.notes }) : el('span', { text: 'Press Check for updates to read its notes.' }),
+      ]));
+    } else if (d.latest) {
+      items.push(el('p', { className: 'muted', text: 'This is the newest release.' }));
+    }
+    const buttons = [el('button', { type: 'button', className: 'secondary', text: 'Check for updates', disabled: versionWork !== null, on: { click: checkRelease } })];
+    if (d.newer) buttons.push(el('button', { type: 'button', id: 'install-release', text: 'Install version ' + d.latest, disabled: versionWork !== null || !!d.refusal, on: { click: function () { installRelease(d.latest); } } }));
+    items.push(el('div', { className: 'row' }, buttons));
+    if (versionWork) items.push(el('div', { className: 'wait' }, el('div', { className: 'wait-title' }, [el('span', { className: 'spinner', attrs: { 'aria-hidden': 'true' } }), versionWork])));
+    if (versionError) items.push(el('p', { className: 'error', text: versionError }));
+    if (d.newer && d.refusal) items.push(el('p', { className: 'error', text: 'The page cannot install it: ' + d.refusal }));
+    items.push(el('p', { className: 'muted small' }, ['The same in a terminal: ', el('code', { text: d.command })]));
+    MA.replace(versionBox, items);
+  }
+
+  function versionPart() {
+    if (versionBox === null) versionBox = el('div');
+    drawVersion();
+    return card('part-version', 'Version', [versionBox]);
+  }
+
+  /** Pause and resume do what /pause and /resume do, with the same code (§B.1). No model takes part. */
+  function pausePart() {
+    const h = data.harness;
+    const userHold = h.holdKind === 'user';
+    const button = userHold || h.paused
+      ? el('button', { type: 'button', text: 'Resume the agent', on: { click: async function () {
+        button.disabled = true;
+        const r = await MA.api('POST', '/api/settings/admin/resume', {});
+        note('pause', r.ok ? 'ok' : 'bad', r.data && r.data.text ? r.data.text : MA.errorText(r));
+        await reload();
+      } } })
+      : el('button', { type: 'button', className: 'danger', text: 'Pause the agent', on: { click: async function () {
+        if (!window.confirm('Pause the agent? Runs in progress stop, and no run starts until you resume.')) return;
+        button.disabled = true;
+        const r = await MA.api('POST', '/api/settings/admin/pause', {});
+        note('pause', r.ok ? 'ok' : 'bad', r.data && r.data.text ? r.data.text : MA.errorText(r));
+        await reload();
+      } } });
+    return card('part-pause', 'Pause', [
+      noteNode('pause'),
+      el('p', { className: 'help', text: 'The same as the commands /pause and /resume in the chat. A pause stops the runs in progress. Timer runs and events that arrive meanwhile wait.' }),
+      button,
+    ], h.paused ? { kind: 'warn', text: 'paused' } : { kind: 'ok', text: 'running' });
+  }
+
+  // ------------------------------------------------------------ the side bar and the sections (chapter 5)
+
+  // The order of the side bar. Each item is a page, and its id is its address after /settings/.
+  // Part B adds Memory and Tools after Missions: one id each here, and one script that registers them.
+  const NAV = [
+    { label: null, keys: ['missions', 'integrations', 'cost', 'audit'] },
+    { label: 'Admin', shield: true, keys: ['admin/agent', 'admin/models', 'admin/computer', 'admin/version'] },
+  ];
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  // Small line icons, drawn from fixed path data. None comes from outside.
+  const ICONS = {
+    missions: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18Z M12 7.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9Z M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2Z',
+    integrations: 'M9 3v5 M15 3v5 M6.5 8h11v3a5.5 5.5 0 0 1-11 0Z M12 16.5V21',
+    cost: 'M12 3v18 M16.5 6.5H10a3 3 0 0 0 0 6h4a3 3 0 0 1 0 6H7',
+    audit: 'M9 3.5h6v3H9Z M8 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H16 M8.5 11h7 M8.5 15h7',
+    'admin/agent': 'M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z M4.5 20a7.5 7.5 0 0 1 15 0',
+    'admin/models': 'M4 7h9 M17 7h3 M15 5v4 M4 12h3 M11 12h9 M9 10v4 M4 17h11 M19 17h1 M17 15v4',
+    'admin/computer': 'M4 5h16v11H4Z M9 20h6 M12 16v4',
+    'admin/version': 'M12 20V8 M7 12l5-5l5 5 M5 4h14',
+    shield: 'M12 3l7 3v5.5c0 4.5-3 8-7 9.5c-4-1.5-7-5-7-9.5V6Z',
+    memory: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z',
+    tools: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z',
+  };
+
+  function icon(name) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', ICONS[name] || ICONS.missions);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  // The sections of this file. The other files add theirs to window.MAS.sections.
+  const OWN = {
+    integrations: {
+      title: 'Integrations',
+      description: 'The connections of the agent. A credential goes to the macOS Keychain, and the page never shows it.',
+      draw: function () {
+        // Part B adds the card of the MCP servers after the credentials.
+        return [loginCard(), telegramPart(), credentialsPart()];
+      },
+    },
+    // The Admin group: four pages (§5.6).
+    'admin/agent': {
+      title: 'Agent',
+      description: 'The name of the agent, where it writes to you, its core system prompt, and how to reach it. A new value applies from the next run.',
+      draw: function () {
+        return [agentPart(), reachPart(), pausePart(),
+          el('p', { className: 'muted small', text: 'The data wipe is not on this page. It is a command in a terminal, which asks twice.' })];
+      },
+    },
+    'admin/models': {
+      title: 'Models and limits',
+      description: 'The models and efforts of the runs, and the limits of the agent. A new value applies from the next run.',
+      draw: function () {
+        return [modelsPart(), limitsPart()];
+      },
+    },
+    'admin/computer': {
+      title: 'Computer',
+      description: 'The service that keeps the agent running, and the settings of this computer that the agent depends on.',
+      draw: function () {
+        return [servicePart(), systemPart()];
+      },
+    },
+    'admin/version': {
+      title: 'Version',
+      description: 'The installed version of the program, and its updates.',
+      draw: function () {
+        return [versionPart()];
+      },
+    },
+  };
+
+  /**
+   * The page of the address, and the rest of the address. A page of the Admin group has two
+   * parts, such as admin/agent. /settings/admin opens the first of them.
+   */
+  function routeOf(pathname) {
+    const parts = String(pathname || '').split('/').filter(function (p) { return p !== ''; });
+    if (parts[0] !== 'settings' || parts.length < 2) return { key: null, rest: [] };
+    if (parts[1] === 'admin') return { key: 'admin/' + (parts[2] || 'agent'), rest: parts.slice(3) };
+    return { key: parts[1], rest: parts.slice(2) };
+  }
+
+  let route = { key: null, rest: [] };
+  // The node of a section from another file. It is kept while the address stays the same, so a
+  // reload of the state of the page does not draw it again.
+  let mounted = null;
+
+  function sectionOf(key) {
+    if (OWN[key]) return OWN[key];
+    return window.MAS.sections[key] || null;
+  }
+
+  function knownKey(key) {
+    return key !== null && NAV.some(function (g) { return g.keys.indexOf(key) !== -1; }) && sectionOf(key) !== null;
+  }
+
+  /** Opens an address of the Settings page without loading the page again. */
+  function go(path) {
+    if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', path);
+    route = routeOf(path);
+    if (!knownKey(route.key)) route = { key: 'missions', rest: [] };
+    // An address that is opened is drawn again, even when it is the same address.
+    mounted = null;
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+    render();
+  }
+
+  /** A link inside the Settings page. It opens the address in place. */
+  function navLink(path, text, className) {
+    return el('a', { href: path, className: className || '', text: text, on: { click: function (ev) { ev.preventDefault(); go(path); } } });
+  }
+
+  function sideBar() {
+    const disabled = wizard !== null;
+    const groups = NAV.map(function (g) {
+      const items = g.keys.filter(function (k) { return sectionOf(k) !== null; }).map(function (k) {
+        const s = sectionOf(k);
+        const current = !disabled && route.key === k;
+        const inner = [icon(k), el('span', { text: s.title })];
+        if (disabled) return el('li', null, el('span', { className: 'nav-item disabled', attrs: { 'aria-disabled': 'true' } }, inner));
+        // The address of a page is its id after /settings/.
+        return el('li', null, el('a', {
+          href: '/settings/' + k,
+          className: 'nav-item' + (current ? ' current' : ''),
+          attrs: current ? { 'aria-current': 'page' } : {},
+          on: { click: function (ev) { ev.preventDefault(); go('/settings/' + k); } },
+        }, inner));
+      });
+      return el('div', { className: 'nav-group' }, [
+        g.label ? el('p', { className: 'nav-label' }, [g.shield ? icon('shield') : null, el('span', { text: g.label })]) : null,
+        el('ul', null, items),
+      ]);
+    });
+    return el('nav', { className: 'side', attrs: { 'aria-label': 'Sections of the Settings page' } }, [
+      disabled ? el('p', { className: 'nav-note muted small', text: 'The sections open after the first setup.' }) : null,
+    ].concat(groups));
+  }
+
+  /** What the shell offers to the sections of the other files. */
+  const shell = {
+    go: go,
+    link: navLink,
+    card: card,
+    state: function () { return data; },
+    reload: reload,
+    route: function () { return route; },
+  };
+
+  /** What the Missions section shows above its own cards: what the first setup left open. */
+  function missionsHead() {
+    const out = [];
+    if (finished) out.push(el('div', { className: 'banner ok', attrs: { role: 'status' }, text: 'The first setup is done. Each section can be changed at any time.' }));
+    // Step 4 has no done state. Step 6 is left out because the banner at the top already names its problems.
+    const open = STEPS.map(function (t, i) { return stepDone(i + 1) ? null : t; }).filter(function (t, i) { return t !== null && i !== 3 && i !== 5; });
+    if (!finished && open.length > 0) {
+      out.push(el('section', { className: 'card todo' }, [
+        el('h2', { text: 'First setup' }),
+        el('p', { text: 'Not done yet: ' + open.join(', ') + '.' }),
+        el('button', { type: 'button', className: 'secondary', text: 'Go through the first setup steps', on: { click: function () { wizard = 1; render(); } } }),
+      ]));
+    }
+    return out;
+  }
+
+  function sectionBody() {
+    const key = route.key;
+    const s = sectionOf(key);
+    const head = [el('h1', { className: 'page-title', text: s.title }), s.description ? el('p', { className: 'page-lead', text: s.description }) : null];
+    if (OWN[key]) return head.concat(s.draw());
+    const id = key + '/' + route.rest.join('/');
+    if (mounted === null || mounted.id !== id) {
+      const node = el('div', { className: 'section-root' });
+      mounted = { id: id, node: node };
+      try {
+        s.mount(node, route.rest, shell);
+      } catch (err) {
+        MA.replace(node, el('p', { className: 'error', text: 'This section could not be drawn: ' + String(err && err.message ? err.message : err) }));
+      }
+    }
+    // The Missions section holds only missions, below a reminder of the first setup.
+    return head.concat(key === 'missions' && route.rest.length === 0 ? missionsHead() : []).concat([mounted.node]);
+  }
 
   function render() {
     if (stopped || !data) return;
-    const out = [statusBar()].concat(banners());
+    const top = [statusBar()].concat(banners());
+    let content;
     if (wizard !== null) {
-      out.push(el('h1', { className: 'page-title', text: 'First setup' }));
-      out.push(progress());
-      out.push(carriedLine());
-      out.push(wizardStep());
+      content = top.concat([el('h1', { className: 'page-title', text: 'First setup' }), progress(), carriedLine(), wizardStep()]);
     } else {
-      if (finished) out.push(el('div', { className: 'banner ok', attrs: { role: 'status' }, text: 'The first setup is done. Each part below can be changed at any time.' }));
-      // Step 4 has no done state. Step 6 is left out because the banner above already names its problems.
-      const open = STEPS.map(function (t, i) { return stepDone(i + 1) ? null : t; }).filter(function (t, i) { return t !== null && i !== 3 && i !== 5; });
-      if (!finished && open.length > 0) {
-        out.push(el('section', { className: 'card todo' }, [
-          el('h2', { text: 'First setup' }),
-          el('p', { text: 'Not done yet: ' + open.join(', ') + '.' }),
-          el('button', { type: 'button', text: 'Go through the first setup steps', on: { click: function () { wizard = 1; render(); } } }),
-        ]));
-      }
-      out.push(reachPart(), agentPart(), modelsPart(), limitsPart(), telegramPart(), credentialsPart(), servicePart(), systemPart());
+      if (!knownKey(route.key)) route = { key: 'missions', rest: [] };
+      content = top.concat(sectionBody());
     }
-    MA.replace(app, el('div', { className: 'page ' + (wizard !== null ? 'wizard' : 'settings') }, out));
+    const side = sideBar();
+    MA.replace(app, el('div', { className: 'layout' + (wizard !== null ? ' in-setup' : '') }, [
+      side,
+      el('div', { className: 'content ' + (wizard !== null ? 'wizard' : 'settings') }, content),
+    ]));
+    showCurrent(side);
     telegramAuto();
   }
 
-  async function startPage() {
+  /** On a narrow window the side bar is one row that scrolls sideways. This scrolls the current item into the row. */
+  function showCurrent(side) {
+    if (typeof side.querySelector !== 'function' || typeof side.getBoundingClientRect !== 'function') return;
+    const item = side.querySelector('.current');
+    if (!item || !(side.scrollWidth > side.clientWidth)) return;
+    const left = item.getBoundingClientRect().left - side.getBoundingClientRect().left + side.scrollLeft;
+    side.scrollLeft = Math.max(0, left - 16);
+  }
+
+  async function start() {
+    route = routeOf(window.location && window.location.pathname);
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('popstate', function () {
+        route = routeOf(window.location.pathname);
+        mounted = null;
+        render();
+      });
+    }
     await reload();
     if (!data) return;
-    if (!data.config.exists) wizard = 1;
+    // The first setup opens when the agent has no name or no model login that works (§5.1).
+    if (!data.config.exists || !data.agentName) wizard = 1;
     else if (!data.config.error && data.login.state !== 'ready') wizard = 2;
     render();
     await loadService();
     await loadSystem();
+    await loadVersion();
     // The page keeps the checks of the computer current while it is open.
     setInterval(loadSystem, 60000);
   }
 
-  startPage();
+  window.MAS.start = start;
+  window.MAS.shell = shell;
 })();
+`;
+
+/** Starts the Settings page, after every section script has added its section. */
+export const SETTINGS_START_JS = `'use strict';
+window.MAS.start();
 `;

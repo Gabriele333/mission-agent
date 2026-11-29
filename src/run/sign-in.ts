@@ -7,7 +7,7 @@ import type { LoginCheck } from './login.js';
 import { buildRunEnv, hostEnvFromProcess, type HostEnv } from './options.js';
 
 /**
- * The sign-in with a Claude plan from the setup page (§A.5 "The sign-in with a Claude plan").
+ * The sign-in with a Claude plan from the Settings page (§A.5 "The sign-in with a Claude plan").
  * It starts Anthropic's own sign-in program, unmodified, and watches only whether it ended
  * well. It never reads what the program prints and never writes to it: the program's output
  * holds the values of the sign-in. Its standard input, output and error are all closed.
@@ -101,7 +101,7 @@ export function claudeOnPath(path: string | undefined): string | undefined {
   return undefined;
 }
 
-/** The program the setup page starts: the one the SDK ships, so the sign-in and the runs use the same one. */
+/** The program the Settings page starts: the one the SDK ships, so the sign-in and the runs use the same one. */
 export function signInProgram(path: string | undefined): string | undefined {
   return shippedClaudeBinary() ?? claudeOnPath(path);
 }

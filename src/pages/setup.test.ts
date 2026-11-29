@@ -77,7 +77,7 @@ describe('first setup (§5.1)', () => {
     let s = await state(r);
     expect(s.config.exists).toBe(false);
     expect(s.harness).toMatchObject({ paused: true, blockerKind: 'config' });
-    expect(s.harness.pauseReason).toContain('mission-agent setup');
+    expect(s.harness.pauseReason).toContain('mission-agent settings');
     expect(s.config.values['run_limits.max_steps']).toBe(50);
 
     // Step 1. The name is saved at once, with the defaults of §A.1 for every other key.
@@ -406,7 +406,7 @@ describe('the terminal chat after the first setup', () => {
     chat.close();
     expect(chat.events[0]).toEqual({
       event: 'hello',
-      data: { agentName: 'Ada', setUp: true, paused: false, pauseReason: '', resumeHint: '', setupCommand: `mission-agent setup --root ${r.root}` },
+      data: { agentName: 'Ada', setUp: true, paused: false, pauseReason: '', resumeHint: '', setupCommand: `mission-agent settings --root ${r.root}` },
     });
     expect(chat.events.slice(1).map((e) => (e.data as { text: string }).text)).toEqual(['An answer.']);
   });

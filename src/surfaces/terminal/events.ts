@@ -22,7 +22,7 @@ export interface ChatHelloEvent {
   pauseReason: string;
   /** How the user ends the pause, such as "Send /resume to end the pause." Empty when it is not paused. */
   resumeHint: string;
-  /** The command that opens the setup page of this agent. */
+  /** The command that opens the Settings page of this agent. */
   setupCommand: string;
 }
 

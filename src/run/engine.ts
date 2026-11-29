@@ -665,8 +665,15 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     if (o.sessionId !== undefined) result.sessionId = o.sessionId;
     if (error !== undefined) result.error = error;
     if (o.timing !== undefined) result.timing = o.timing;
+    const t = o.timing;
+    const after = (at: number | undefined) => (t === undefined || at === undefined ? undefined : Math.max(0, at - t.startedAt));
     try {
-      deps.store.insertRun({
+      result.runId = deps.store.insertRun({
+        ...(t !== undefined ? { model: t.model } : {}),
+        trigger: req.input.kind,
+        ...optional('readyMs', after(t?.readyAt)),
+        ...optional('firstOutputMs', after(t?.firstOutputAt)),
+        ...optional('resultMs', after(t?.resultAt)),
         missionId: manifest.id,
         manifestVersion: manifest.version,
         startedAt: result.startedAt,
@@ -684,6 +691,11 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       deps.log?.(`The logbook row of a run of ${manifest.id} could not be written: ${errorText(err)}`);
     }
     return result;
+  }
+
+  /** A field of a logbook row, left out when it has no value. */
+  function optional<K extends string>(key: K, value: number | undefined): Partial<Record<K, number>> {
+    return value === undefined ? {} : ({ [key]: value } as Record<K, number>);
   }
 
   /** A run that never started and has no logbook row: no mission, or one already running. */

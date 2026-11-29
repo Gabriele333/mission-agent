@@ -3,8 +3,10 @@ import type { Harness } from '../harness/index.js';
 import type { RouteHandler } from '../server/index.js';
 import { COMMON_JS } from './assets/common.js';
 import { DASHBOARD_JS } from './assets/dashboard.js';
-import { DASHBOARD_HTML, SETUP_HTML } from './assets/html.js';
-import { SETUP_JS } from './assets/setup.js';
+import { DASHBOARD_HTML, SETTINGS_HTML } from './assets/html.js';
+import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
+import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
+import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
 import { STYLE_CSS } from './assets/style.js';
 import {
   approvalsView,
@@ -17,14 +19,16 @@ import {
   type DashboardSource,
 } from './dashboard-data.js';
 import { fail, sendPageFile } from './http.js';
+import { missionRoutes } from './settings-missions.js';
+import { recordRoutes } from './settings-records.js';
 import { setupRoutes, type PageRoute, type SetupOptions } from './setup-routes.js';
 import { updateRoutes, type UpdateRoutesOptions } from './update-routes.js';
 import { homeOfProgram } from '../maintenance/layout.js';
-import { programDir } from '../program.js';
+import { libraryDir, programDir } from '../program.js';
 
 /**
- * The two local pages of the harness (§J): the setup page and the dashboard. Every route is added
- * to the harness's local server, so every request goes through its token check (§J.3). The
+ * The two local pages of the harness (§J): the Settings page and the dashboard. Every route is
+ * added to the harness's local server, so every request goes through its token check (§J.3). The
  * dashboard only reads, except the two buttons of its Version part (chapter 6).
  */
 
@@ -32,11 +36,14 @@ export { PAGE_CSP } from './http.js';
 export { type PageRoute } from './setup-routes.js';
 export { spawnDetached, type UpdateRoutesOptions } from './update-routes.js';
 
+/** The address of the Settings page (chapter 5). */
+export const SETTINGS_PATH = '/settings';
+/** The address of the setup page of earlier versions. It leads to the Settings page. */
 export const SETUP_PATH = '/setup';
 export const DASHBOARD_PATH = '/dashboard';
 
 export interface PagesOptions {
-  /** How the setup page installs the service. The root is always the harness's own. */
+  /** How the Settings page installs the service. The root is always the harness's own. */
   service?: SetupOptions['service'];
   /** How long the Telegram pairing waits for the code. */
   pairTimeoutMs?: number;
@@ -46,13 +53,15 @@ export interface PagesOptions {
   openUrl?: SetupOptions['openUrl'];
   /** The Version part of the dashboard. Default: the program that runs, and its home folder when it is installed. */
   update?: UpdateRoutesOptions;
+  /** The folder of the mission library. Default: the one of the program. */
+  libraryDir?: string;
   now?: () => Date;
   log?: (text: string) => void;
 }
 
 export interface AttachedPages {
   /** Every route the pages added, with its method. */
-  routes: { method: 'GET' | 'POST'; path: string; page: 'setup' | 'dashboard' | 'update' | 'file' }[];
+  routes: { method: 'GET' | 'POST'; path: string; page: 'settings' | 'dashboard' | 'update' | 'file'; maxBodyBytes?: number }[];
 }
 
 function fileRoutes(): PageRoute[] {
@@ -61,13 +70,33 @@ function fileRoutes(): PageRoute[] {
     path,
     handler: (_req, res) => sendPageFile(res, type, body),
   });
+  const html = 'text/html; charset=utf-8';
+  const js = 'text/javascript; charset=utf-8';
   return [
-    file(SETUP_PATH, 'text/html; charset=utf-8', SETUP_HTML),
-    file(DASHBOARD_PATH, 'text/html; charset=utf-8', DASHBOARD_HTML),
+    // One page for every section. Its script reads the section from the address.
+    file(SETTINGS_PATH, html, SETTINGS_HTML),
+    file(`${SETTINGS_PATH}/:section`, html, SETTINGS_HTML),
+    file(`${SETTINGS_PATH}/:section/:part`, html, SETTINGS_HTML),
+    file(`${SETTINGS_PATH}/:section/:part/:item`, html, SETTINGS_HTML),
+    // The install script and the setup command of earlier versions open /setup.
+    {
+      method: 'GET',
+      path: SETUP_PATH,
+      handler: (_req, res) => {
+        res.raw.setHeader('Location', SETTINGS_PATH);
+        res.raw.setHeader('Cache-Control', 'no-store');
+        res.raw.writeHead(303, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.raw.end('See other');
+      },
+    },
+    file(DASHBOARD_PATH, html, DASHBOARD_HTML),
     file('/pages/style.css', 'text/css; charset=utf-8', STYLE_CSS),
-    file('/pages/common.js', 'text/javascript; charset=utf-8', COMMON_JS),
-    file('/pages/setup.js', 'text/javascript; charset=utf-8', SETUP_JS),
-    file('/pages/dashboard.js', 'text/javascript; charset=utf-8', DASHBOARD_JS),
+    file('/pages/common.js', js, COMMON_JS),
+    file('/pages/settings.js', js, SETTINGS_JS),
+    file('/pages/settings-missions.js', js, SETTINGS_MISSIONS_JS),
+    file('/pages/settings-records.js', js, SETTINGS_RECORDS_JS),
+    file('/pages/settings-start.js', js, SETTINGS_START_JS),
+    file('/pages/dashboard.js', js, DASHBOARD_JS),
   ];
 }
 
@@ -118,7 +147,9 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
   const update = updateRoutes(harness, options.update ?? { programDir: dir, home: homeOfProgram(dir) ?? null }, options.service ?? {});
   const groups: [AttachedPages['routes'][number]['page'], PageRoute[]][] = [
     ['file', fileRoutes()],
-    ['setup', setupRoutes(harness, setupOptions)],
+    ['settings', setupRoutes(harness, setupOptions)],
+    ['settings', missionRoutes(harness, { libraryDir: options.libraryDir ?? libraryDir(dir), now })],
+    ['settings', recordRoutes(harness, { now })],
     // The Version part only reads. Its two buttons are the routes of the update group.
     ['dashboard', [...dashboardRoutes(src), ...update.filter((r) => r.method === 'GET')]],
     ['update', update.filter((r) => r.method === 'POST')],
@@ -126,8 +157,8 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
   const routes: AttachedPages['routes'] = [];
   for (const [page, list] of groups) {
     for (const r of list) {
-      harness.server.route(r.method, r.path, r.handler);
-      routes.push({ method: r.method, path: r.path, page });
+      harness.server.route(r.method, r.path, r.handler, r.maxBodyBytes !== undefined ? { maxBodyBytes: r.maxBodyBytes } : undefined);
+      routes.push({ method: r.method, path: r.path, page, ...(r.maxBodyBytes !== undefined ? { maxBodyBytes: r.maxBodyBytes } : {}) });
     }
   }
   return { routes };

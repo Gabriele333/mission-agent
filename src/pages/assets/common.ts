@@ -16,7 +16,7 @@ export const COMMON_JS = `'use strict';
   const TELEGRAM_LINK = /^https:[/][/]t[.]me[/][A-Za-z0-9_]{5,32}([?]start=[0-9]{6})?$/;
   // The progress page of an update links back to the dashboard of the new harness, which answers
   // on another port of this computer, with the access token of its start.
-  const LOCAL_PAGE_LINK = /^http:[/][/]127[.]0[.]0[.]1:[0-9]{1,5}[/](dashboard|setup)([?]token=[A-Za-z0-9_-]{1,200})?$/;
+  const LOCAL_PAGE_LINK = /^http:[/][/]127[.]0[.]0[.]1:[0-9]{1,5}[/](dashboard|settings)([?]token=[A-Za-z0-9_-]{1,200})?$/;
 
   /** Builds one element. props.text sets textContent, props.on adds listeners, props.attrs sets aria-, data-, role and inputmode attributes. */
   function el(tag, props, children) {
@@ -83,18 +83,31 @@ export const COMMON_JS = `'use strict';
 
   let onUnauthorized = null;
 
-  /** Calls a route of the harness. Resolves with { ok, status, data }, where data is JSON or text. */
-  async function api(method, path, body) {
+  /**
+   * Calls a route of the harness. Resolves with { ok, status, data }, where data is JSON or text.
+   * options.sendAsIs sends the body as it is, such as a file the user chose that holds JSON. The
+   * browser then reads the file itself, and the page holds no copy of it.
+   * options.file returns an answer that is a file as file (a Blob), with its headers.
+   */
+  async function api(method, path, body, options) {
+    const o = options || {};
     const init = { method: method, headers: {}, credentials: 'same-origin', cache: 'no-store' };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(body);
+      init.body = o.sendAsIs ? body : JSON.stringify(body);
     }
     let res;
     try {
       res = await fetch(path, init);
     } catch (err) {
       return { ok: false, status: 0, data: 'The harness does not answer. It may have stopped.' };
+    }
+    if (o.file && res.ok) {
+      try {
+        return { ok: true, status: res.status, data: null, file: await res.blob(), headers: res.headers };
+      } catch (err) {
+        return { ok: false, status: 0, data: 'The file from the harness could not be read.' };
+      }
     }
     const type = res.headers.get('Content-Type') || '';
     let data;
@@ -198,6 +211,23 @@ export const COMMON_JS = `'use strict';
     }
   }
 
+  /**
+   * Gives the browser a file to save, such as a shared mission or a CSV file. The content is a text
+   * or a Blob that the harness sent. Nothing is loaded from elsewhere.
+   */
+  function download(name, content, type) {
+    const blob = new Blob([content], { type: type || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.setAttribute('href', url);
+    a.setAttribute('download', String(name));
+    if (document.body) document.body.appendChild(a);
+    if (typeof a.click === 'function') a.click();
+    if (a.parentNode) a.parentNode.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+    return url;
+  }
+
   window.MA = {
     el: el,
     append: append,
@@ -212,6 +242,7 @@ export const COMMON_JS = `'use strict';
     number: number,
     copy: copy,
     qr: qr,
+    download: download,
     setUnauthorized: function (fn) { onUnauthorized = fn; },
   };
 })();

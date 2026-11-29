@@ -6,7 +6,7 @@ import { errorText } from './path-rules.js';
 /** The approval queue of §G. */
 
 export interface ApprovalQueueOptions {
-  store: Pick<Store, 'saveApproval' | 'deleteApproval'>;
+  store: Pick<Store, 'saveApproval' | 'deleteApproval'> & Partial<Pick<Store, 'logApproval'>>;
   config: () => AgentConfig;
   /** Shows the request on the surfaces. A rejection cancels the request. */
   show(req: ApprovalRequest): Promise<void>;
@@ -59,6 +59,21 @@ export function createApprovalQueue(options: ApprovalQueueOptions): ApprovalQueu
       options.store.deleteApproval(id);
     } catch {
       // The request is cleared from the store at the next start (clearStaleApprovals).
+    }
+    try {
+      // The approval record keeps how the request ended, for the Audit section (§E.2.2).
+      const reason = answer.kind === 'approved' ? undefined : answer.reason;
+      options.store.logApproval?.({
+        id,
+        missionId: entry.req.missionId,
+        action: entry.req.action,
+        createdAt: entry.req.createdAt,
+        endedAt: now().toISOString(),
+        answer: answer.kind,
+        ...(reason !== undefined && reason !== '' ? { reason: redactText(reason) } : {}),
+      });
+    } catch {
+      // The record is for the user to read. The answer stands.
     }
     entry.resolve(answer);
     Promise.resolve()
@@ -139,9 +154,26 @@ export function createApprovalQueue(options: ApprovalQueueOptions): ApprovalQueu
  * Removes the requests left in the store by an earlier run of the harness and returns them,
  * so the harness can tell the user and each mission (§G). Call it at start-up, before any request.
  */
-export function clearStaleApprovals(store: Pick<Store, 'listApprovals' | 'deleteApproval'>): ApprovalRequest[] {
+export function clearStaleApprovals(
+  store: Pick<Store, 'listApprovals' | 'deleteApproval'> & Partial<Pick<Store, 'logApproval'>>,
+): ApprovalRequest[] {
   const stale = store.listApprovals();
-  for (const req of stale) store.deleteApproval(req.id);
+  for (const req of stale) {
+    store.deleteApproval(req.id);
+    try {
+      store.logApproval?.({
+        id: req.id,
+        missionId: req.missionId,
+        action: req.action,
+        createdAt: req.createdAt,
+        endedAt: new Date().toISOString(),
+        answer: 'cancelled',
+        reason: 'the harness restarted',
+      });
+    } catch {
+      // The record is for the user to read.
+    }
+  }
   return stale;
 }
 

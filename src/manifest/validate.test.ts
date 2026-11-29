@@ -114,7 +114,7 @@ describe('name rules', () => {
 
   it('keeps a system mission active', () => {
     const data = { ...manifestToPlain(exampleManifest({ id: 'sys-general', name: 'sys-general' })), status: 'frozen' };
-    expect(problems(data)).toEqual(['status must be active: the system mission sys-general cannot be frozen.']);
+    expect(problems(data)).toEqual(['status must be active: the system mission sys-general cannot be frozen or archived.']);
   });
 });
 
@@ -221,10 +221,11 @@ describe('signals', () => {
 });
 
 describe('status, version, model, effort and limits', () => {
-  it('accepts active or frozen only', () => {
+  it('accepts active, frozen or archived only', () => {
     expect(problems(withField('status', 'frozen'))).toEqual([]);
+    expect(problems(withField('status', 'archived'))).toEqual([]);
     expect(problems(withField('status', 'paused'))).toEqual([
-      'status must be one of "active", "frozen", but it is "paused".',
+      'status must be one of "active", "frozen", "archived", but it is "paused".',
     ]);
   });
 

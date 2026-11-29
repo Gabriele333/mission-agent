@@ -1,5 +1,5 @@
 /**
- * A small QR code encoder for the setup page (§5.1 step 3). It turns a short link into the matrix
+ * A small QR code encoder for the Settings page (§5.1 step 3). It turns a short link into the matrix
  * of a QR code, so a phone can scan the link from the screen. It follows ISO/IEC 18004: byte mode,
  * error correction level M, the smallest version from 1 to 10 that fits, and the mask with the
  * lowest penalty of the eight. The quiet zone is not part of the matrix: the drawing adds it.

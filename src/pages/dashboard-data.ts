@@ -63,7 +63,7 @@ export function harnessView(src: DashboardSource) {
 // ---------------------------------------------------------------- missions
 
 /** The next time of each timer of an active mission, from its cron expression (§B.2). */
-function nextTimerRun(m: Manifest, now: Date): string | null {
+export function nextTimerRun(m: Manifest, now: Date): string | null {
   if (m.status !== 'active') return null;
   let next: Date | null = null;
   for (const sub of m.triggers) {

@@ -67,7 +67,7 @@ export interface TgFile {
   file_path?: string;
 }
 
-/** The fields of `getMe` (BotFullInfo) that the setup page needs. */
+/** The fields of `getMe` (BotFullInfo) that the Settings page needs. */
 export interface TgBotInfo {
   id: number;
   is_bot: boolean;

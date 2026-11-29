@@ -44,7 +44,7 @@ This document specifies the harness of a mission-driven personal agent.
     - [I.2 Reflection](#i2-reflection)
     - [I.3 Promotion](#i3-promotion)
   - [J Local pages](#j-local-pages)
-    - [J.1 Setup page](#j1-setup-page)
+    - [J.1 Settings page](#j1-settings-page)
     - [J.2 Dashboard](#j2-dashboard)
     - [J.3 Rules](#j3-rules)
 - [4 System mission manifests](#4-system-mission-manifests)
@@ -52,10 +52,14 @@ This document specifies the harness of a mission-driven personal agent.
   - [4.2 Mission admin](#42-mission-admin)
     - [4.2.1 Mission management](#421-mission-management)
   - [4.3 Self-improve](#43-self-improve)
-- [5 Setup page](#5-setup-page)
+- [5 Settings page](#5-settings-page)
   - [5.1 First setup](#51-first-setup)
-  - [5.2 Changes after setup](#52-changes-after-setup)
-  - [5.3 Moving the agent to another machine](#53-moving-the-agent-to-another-machine)
+  - [5.2 Missions](#52-missions)
+  - [5.3 Integrations](#53-integrations)
+  - [5.4 Cost center](#54-cost-center)
+  - [5.5 Audit](#55-audit)
+  - [5.6 Admin](#56-admin)
+  - [5.7 Moving the agent to another machine](#57-moving-the-agent-to-another-machine)
 - [6 Dashboard](#6-dashboard)
 - [7 Installation and updates](#7-installation-and-updates)
   - [7.1 Releases](#71-releases)
@@ -116,7 +120,7 @@ The harness has twelve components:
 - **Scheduler and event listeners** run the triggers and keep one event queue per mission (§B.2).
 - **Gate** checks each tool call against the manifest before it runs (§D.3).
 - **Approval queue** holds the actions that wait for the user (§G).
-- **Local pages** are the setup page, which sets the agent's configuration, and the dashboard, which shows its status (§J).
+- **Local pages** are the Settings page, where the user sets up and manages the agent, and the dashboard, which shows its status (§J).
 
 A turn runs in this order: routing, load, build, call, answer, record. The four system missions (chat, agent, mission admin and self-improve) use the same components. The two surfaces, the terminal and Telegram, call the same entry function (§F.1).
 
@@ -175,7 +179,7 @@ Harness
 │   ├── A.4  (M) Mission definitions           the manifest: the single home for all mission-specific config
 │   │   ├── A.4.1  (M) Id                      (opaque, harness-minted; the tag every entry it produces carries)
 │   │   ├── A.4.2  (M) Name / description / version   (the label the user sees; one line for the chat mission; increases on every edit)
-│   │   ├── A.4.3  (M) Status                  (active · frozen)
+│   │   ├── A.4.3  (M) Status                  (active · frozen · archived)
 │   │   ├── A.4.4  (M) Triggers                (subscriptions to triggers; an event starts a run)
 │   │   ├── A.4.5  (M) Tools                   (which registered tools this mission may use)
 │   │   ├── A.4.6  (M) Instructions            (prose: identity and purpose, what "done well" means; not the task of the day)
@@ -228,7 +232,7 @@ Harness
 │   └── I.3  (C*M) Promotion / write-back      write approved facts to core
 │
 └── J  (C) Local pages                         two local web pages, specified in chapters 5 and 6
-    ├── J.1  (C) Setup page                    (first setup, agent configuration, credentials, the service; chapter 5)
+    ├── J.1  (C) Settings page                 (first setup, missions, integrations, cost, audit, agent configuration; chapter 5)
     ├── J.2  (C) Dashboard                     (harness, missions, runs, cost, approvals, memory, tools and triggers; it only reads; chapter 6)
     └── J.3  (C) Rules                         (local only; no credential values; the dashboard only reads)
 ```
@@ -304,7 +308,7 @@ A test on 28 November 2026 used the latest Claude Haiku and ten greetings. With 
 5. A run started with the fixed `env` list (§A.5). Partly done. With `PATH` and `HOME` only, the run answered "Not logged in". A second test, on 25 November 2026, added `USER`, and the run then used the sign-in that Claude Code had on the machine. Not tested: a run with an API key, and a sign-in made for the harness's own configuration folder.
 6. What a shell command inside a run can read of the run's environment variables (§A.5). A shell command read a variable passed through `env`. The SDK program has a variable, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`. With it set to 1, test variables with names ending in `_SECRET`, `_API_KEY`, `_TOKEN` and `_PASSWORD` were hidden from the shell. The two real credential names were not tested.
 7. A read of the Keychain by the harness when it runs as a LaunchAgent (§A.5). Passed, with no permission dialog, when the macOS `security` command both created and read the item.
-8. Resuming a mission's session after the agent's root folder moves to another path ([chapter 5](#5-setup-page)). Passed for a renamed folder on the same machine. Not tested: the SDK's configuration folder inside the moved folder, and a move to another machine.
+8. Resuming a mission's session after the agent's root folder moves to another path ([chapter 5](#5-settings-page)). Passed for a renamed folder on the same machine. Not tested: the SDK's configuration folder inside the moved folder, and a move to another machine.
 9. Resuming a mission's session with a changed tool list (§C.3). Passed, for tools added and tools removed, including an MCP tool.
 
 ### A Configuration
@@ -313,7 +317,7 @@ The settings that define the agent.
 
 #### A.1 Agent configuration
 
-These parameters belong to the harness and apply to the whole agent. The user sets them in the setup page ([chapter 5](#5-setup-page)), and they are the same for every mission. Five of them are defaults that a manifest can override for its own mission: the model, the effort, and the three run limits, which a manifest can only lower (§A.4.8, §D). A manifest cannot change the others.
+These parameters belong to the harness and apply to the whole agent. The user sets them on the page Admin, Models and limits of the Settings page ([chapter 5.6](#56-admin)), and they are the same for every mission. Five of them are defaults that a manifest can override for its own mission: the model, the effort, and the three run limits, which a manifest can only lower (§A.4.8, §D). A manifest cannot change the others.
 
 | Parameter                                  | Default                                               | Used in      |
 | ------------------------------------------ | ----------------------------------------------------- | ------------ |
@@ -351,12 +355,12 @@ Two limits are fixed by the SDK and cannot be changed: a memory index loads at m
 
 The schedule of the self-improve pass is not in this table. It is in that mission's manifest ([Self-improve](#43-self-improve)).
 
-**Storage and portability.** The agent configuration is one file, `agent.yaml`, in the agent's root folder (§E.2.3). The setup page writes it ([chapter 5](#5-setup-page)), and the user can also edit it by hand. The harness reads it at startup and when it changes. The core system prompt and the paragraph about saving notes are text files in the same folder. The configuration must be fully portable: a copy on another machine gives the same agent configuration. Four rules ensure this:
+**Storage and portability.** The agent configuration is one file, `agent.yaml`, in the agent's root folder (§E.2.3). The Settings page writes it ([chapter 5](#5-settings-page)), and the user can also edit it by hand. The harness reads it at startup and when it changes. The core system prompt and the paragraph about saving notes are text files in the same folder. The configuration must be fully portable: a copy on another machine gives the same agent configuration. Four rules ensure this:
 
 - The files hold no secret value. Secret values are in the Keychain only (§A.5).
 - The files hold no value that belongs to one machine: no absolute path, no machine name and no account name of the operating system. A path is written relative to the agent's root folder.
 - The files are the only source of the parameters. No environment variable and no file outside the agent's root folder changes one.
-- What belongs to one machine is not part of the configuration. The setup page creates it on each machine: the Keychain items, the service that starts the harness (§H) and the token of the local pages (§J.3).
+- What belongs to one machine is not part of the configuration. The Settings page creates it on each machine: the Keychain items, the service that starts the harness (§H) and the token of the local pages (§J.3).
 
 #### A.2 System prompt
 
@@ -486,9 +490,9 @@ The identity fields:
 
 After the first word, an id uses lowercase letters, digits and underscores, with one dot between the thing and the verb or the event, or between the owner and the name. The registry rejects a manifest that refers to an id that does not exist in the harness.
 
-**Status (§A.4.3).** Either `active` or `frozen`. A new mission is `active`. A frozen mission does not run, and its folder is kept. The harness reads it from the mission registry to decide which missions load.
+**Status (§A.4.3).** One of `active`, `frozen` or `archived`. A new mission is `active`. A frozen mission does not run, and its folder is kept. An archived mission is a mission the user no longer uses but keeps. It runs nothing, takes no chat message and has no command. It is not offered to the chat mission or to the scope check (§B.3), and its timers do not fire. Its folder, its memory, its data and its session stay, and it can be set back to `active`. A system mission is always `active`. The harness reads the status from the mission registry to decide which missions load.
 
-**Lifecycle.** Four operations on a mission, done through the mission admin: create, edit, freeze and delete ([Mission management](#421-mission-management)). *Create* makes the mission's folder and writes its manifest. *Edit* changes the manifest, and the harness then increases its version (§A.4.2). *Freeze* sets its status to `frozen`. The same operation sets a frozen mission back to `active`. *Delete* removes the mission and what belongs only to it ([Mission management](#421-mission-management)). A manifest can also be edited manually. Transfer to another agent is planned for a later version ([Future developments](#8-future-developments)).
+**Lifecycle.** Four operations on a mission, done through the mission admin or the Settings page: create, edit, freeze and delete ([Mission management](#421-mission-management)). *Create* makes the mission's folder and writes its manifest. *Edit* changes the manifest, and the harness then increases its version (§A.4.2). *Freeze* sets its status to `frozen`. The same operation sets a frozen or archived mission back to `active`. *Delete* removes the mission and what belongs only to it ([Mission management](#421-mission-management)). The Settings page adds three operations: *archive*, which sets the status to `archived`, *share*, which writes the mission to a file, and *transfer*, which shares the mission and then deletes it here ([chapter 5.2](#52-missions)). A manifest can also be edited manually.
 
 **Instructions (§A.4.6).** Free text in the `context` section, which the model reads as part of the system prompt (§C.1). It describes the mission: what it is, what it is for, and what a good result is. The task for a given run is not here. It arrives as the run's input (§C.4), from a user message or a trigger (§B.2). The text is the same on every run, so the prompt cache stays valid. The maximum length is 4,000 characters. The registry rejects a manifest with longer instructions.
 
@@ -542,7 +546,7 @@ Every other tool, such as `tool:gmail` in the example of §A.4, is added by a de
 
 **The sign-in with a Claude plan.** The harness shows no sign-in screen of its own. It never asks for the plan's token, never reads it and never stores it. Claude Code keeps it. The harness passes on no server address, no key and no token from the shell that started it, so a run's requests go from Claude Code on the user's computer to Anthropic, under the user's own plan. No request goes through another server or another account.
 
-The setup page starts the sign-in when the user chooses the plan ([chapter 5](#5-setup-page)). The harness then starts Anthropic's own sign-in program, unmodified, as `claude auth login --claudeai`. It is the Claude Code program that comes with the SDK, the same one that runs the agent. That program opens Anthropic's sign-in page in the browser of the computer. The user approves there, and Claude Code keeps the sign-in. The harness reads nothing that the program prints, and passes nothing to it. Its input and output are closed. The program gets the same fixed environment as a run (see "How a value is read" below), with `/usr/bin` on its PATH so that it can open the browser. The harness only watches whether the program ended well, and then checks the login. A sign-in that is not finished after 10 minutes is stopped. One sign-in runs at a time, and it stops when the harness stops.
+The Settings page starts the sign-in when the user chooses the plan ([chapter 5](#5-settings-page)). The harness then starts Anthropic's own sign-in program, unmodified, as `claude auth login --claudeai`. It is the Claude Code program that comes with the SDK, the same one that runs the agent. That program opens Anthropic's sign-in page in the browser of the computer. The user approves there, and Claude Code keeps the sign-in. The harness reads nothing that the program prints, and passes nothing to it. Its input and output are closed. The program gets the same fixed environment as a run (see "How a value is read" below), with `/usr/bin` on its PATH so that it can open the browser. The harness only watches whether the program ended well, and then checks the login. A sign-in that is not finished after 10 minutes is stopped. One sign-in runs at a time, and it stops when the harness stops.
 
 The other way is Anthropic's own command, in a terminal. The sign-in belongs to one configuration folder (§3.3), so the user signs in once for the harness's folder:
 
@@ -550,7 +554,7 @@ The other way is Anthropic's own command, in a terminal. The sign-in belongs to 
 CLAUDE_CONFIG_DIR="<root>/state/claude" claude auth login
 ```
 
-The setup page shows this command with the real path, and does not run it. When `claude` is not on the PATH, the command names the Claude Code program of the SDK by its full path, so no other install is needed. A sign-in ends after some time. The harness then pauses and tells the user to sign in again.
+The Settings page shows this command with the real path, and does not run it. When `claude` is not on the PATH, the command names the Claude Code program of the SDK by its full path, so no other install is needed. A sign-in ends after some time. The harness then pauses and tells the user to sign in again.
 
 Anthropic's rules, as read on 25 November 2026, do not let a product offer a Claude plan login of its own, or collect, store or pass on a plan's credentials. They let a user sign in to the unmodified Claude Code program with their own plan. The harness runs that unmodified program through the SDK, and the sign-in happens in Anthropic's own flow. Anthropic has not confirmed that this is enough for a published harness.
 
@@ -562,7 +566,7 @@ Anthropic's rules, as read on 25 November 2026, do not let a product offer a Cla
 - `secret delete <id>` removes the value.
 - `secret list` shows each required id and whether a value is present. It never shows a value.
 
-The setup page offers the same three actions ([chapter 5](#5-setup-page)). A value is never accepted through a chat message, on Telegram or in the terminal. If the user sends one in the chat, the agent tells them to revoke it and to enter a new one (§A.2).
+The Integrations section of the Settings page offers the same three actions ([chapter 5.3](#53-integrations)). A value is never accepted through a chat message, on Telegram or in the terminal. If the user sends one in the chat, the agent tells them to revoke it and to enter a new one (§A.2).
 
 **Where a value is stored.** Each value is one item in the login Keychain of the user's macOS account. The item's service is `mission-agent` and its account is the credential id. No value is written to any file: the agent configuration, a manifest, a memory note, the logbook or a backup. The harness runs as a LaunchAgent of the user's account (§H), so the Keychain is unlocked while it runs.
 
@@ -801,7 +805,15 @@ Everything a run saves carries a tag, the run's `mission_id`. The tag controls t
 
 A SQL logbook records runs and costs. Every row has `(mission_id, version)`, so each run is attributed to the manifest version that produced it. Facts are stored in files (§E.2.3), not in the logbook.
 
-The database is one SQLite file, `state/agent.db`, inside the agent's root folder (§E.2.3). It moves with the folder ([chapter 5](#5-setup-page)). It holds three things: the logbook, the signal records (§I.1) and the harness's own state. No run can read or write it.
+A run row also holds the model of the run and its timing (§H): the milliseconds until the SDK process was ready, until the first output, until the result, and until the answer was sent. A row written before version 0.2.4 has none of these. Next to the run rows, the logbook has three tables:
+
+- The model calls: each plain model call that is not a run, which today is the scope check (§B.3). A row holds the time, the purpose, the mission, the model, the tokens, the cost, the duration and the outcome. It holds no text of the message.
+- The approval record: how each approval request ended, with the time, the mission, the action, the answer and its reason. The approval queue itself forgets a request once it is answered (§G).
+- The record of changes: one row for each change made in the Settings page ([chapter 5](#5-settings-page)), and for each change of a mission that the mission admin makes. A row holds the time, where the change came from, the section, the action, the target and a short summary. It never holds the value of a credential.
+
+The cost per day limit counts the runs and the model calls (§D).
+
+The database is one SQLite file, `state/agent.db`, inside the agent's root folder (§E.2.3). It moves with the folder ([chapter 5](#5-settings-page)). It holds three things: the logbook, the signal records (§I.1) and the harness's own state. No run can read or write it.
 
 The same database holds the harness's own state: the session registry, the approval queue, the event queues, the keys of events already seen, the pending notices, the current chat mission, the Telegram thread where the user last wrote, whether the notice about the one chat was sent (§F.1), the Telegram threads of the earlier layout, the date of the last self-improve pass of each mission and whether the agent is paused. This state survives a restart of the harness.
 
@@ -841,7 +853,7 @@ triggers/              ← the user's own triggers, one folder per trigger; no r
 
 The working directory of a run is the active mission's own folder. A run reads its own folder and `core/`, and writes only to the `memory/` and `data/` subfolders of its own folder. The hook refuses any write to `manifest.yaml` (§E.2.1).
 
-A mission's folder holds its manifest, its memory, its skills and its data. Transfer to another agent is planned for a later version ([Future developments](#8-future-developments)).
+A mission's folder holds its manifest, its memory, its skills and its data. The Settings page can share it as one file, and transfer it to another agent ([chapter 5.2](#52-missions)).
 
 A note in `memory/` is provisional until the next self-improvement pass (§I.1). Two things can then happen to it:
 
@@ -934,7 +946,9 @@ When the harness restarts, it cancels every action that was waiting, except a pr
 
 Every run writes one logbook row (§E.2.2) with its input, tools, tokens, cost and outcome, keyed by `mission_id`. Error capture and trace export are core and the same for every mission. When a run fails, the harness retries it once, in the same session, so the model sees what it already did. If it fails again, the harness tells the user in the chat and records the failure in the logbook row. A run stopped by a run limit (§D) is not retried, and the harness tells the user. The same applies when the model declines a request.
 
-**Timing.** For every chat message, the harness writes one line to its log, with no content of the message. It names the mission and the model. It gives four durations in milliseconds, counted from the moment the message arrived. They run until the SDK process was ready, the first output of the model, the result, and the answer that was sent. It also gives how many `rate_limit_event` and `api_retry` messages the SDK sent. A message that the chat mission handed over has "sent none" and the outcome "handed over to inbox-curator". The scope check writes the same line. A line of the chat mission also says whether its run used the process kept ready (§3.3). For example: "Timing of a chat message for chat: model claude-haiku-5-5, call 3 ms, ready 30 ms, first output 842 ms, result 978 ms, sent 979 ms, rate_limit_event 1, api_retry 0, ready process used."
+**Timing.** For every chat message, the harness writes one line to its log, with no content of the message. It also stores the four durations and the model in the run's logbook row (§E.2.2), and the Audit section of the Settings page shows them ([chapter 5.5](#55-audit)). It names the mission and the model. It gives four durations in milliseconds, counted from the moment the message arrived. They run until the SDK process was ready, the first output of the model, the result, and the answer that was sent. It also gives how many `rate_limit_event` and `api_retry` messages the SDK sent. A message that the chat mission handed over has "sent none" and the outcome "handed over to inbox-curator". The scope check writes the same line. A line of the chat mission also says whether its run used the process kept ready (§3.3). For example: "Timing of a chat message for chat: model claude-haiku-5-5, call 3 ms, ready 30 ms, first output 842 ms, result 978 ms, sent 979 ms, rate_limit_event 1, api_retry 0, ready process used."
+
+**What the user sees.** The Audit section of the Settings page shows the runs, the approvals, the record of changes and the last lines of the harness's log file. It also shows the state of the agent, the answer times and the failure rate of each mission, the missed timer runs and the recent errors ([chapter 5.5](#55-audit)). The Cost center shows the cost from the logbook ([chapter 5.4](#54-cost-center)).
 
 **Keeping the harness running.** The harness is installed as a service of the operating system. On macOS it is a LaunchAgent of the user's account, so the Keychain is unlocked while it runs (§A.5). The service starts it when the user logs in and restarts it after a crash. Four rules apply to the service:
 
@@ -943,7 +957,7 @@ Every run writes one logbook row (§E.2.2) with its input, tools, tokens, cost a
 - The service file names the `node` program by a path that stays valid after an upgrade of Node.js, when the PATH holds one.
 - launchd gives the harness 30 seconds to stop before it kills it. A stop waits up to 20 seconds for the runs in progress, and a kill would count as a crash.
 
-**The settings of the computer.** The agent depends on settings of the operating system that it cannot change itself. The harness has one list of checks for them. Each check reads one setting and says what it found, what to change and where. No check changes a setting. The `check` command, the install script (chapter 7.2) and the setup page ([chapter 5](#5-setup-page)) show the same list. It has two groups:
+**The settings of the computer.** The agent depends on settings of the operating system that it cannot change itself. The harness has one list of checks for them. Each check reads one setting and says what it found, what to change and where. No check changes a setting. The `check` command, the install script (chapter 7.2) and the Settings page ([chapter 5](#5-settings-page)) show the same list. It has two groups:
 
 - What every agent needs. The root folder can be read and written, and is in no folder that macOS protects from background programs. The Keychain answers. git is present. The service is installed, switched on and runs the harness. launchd starts services by itself.
 - What a computer needs to run the agent with nobody at it. Automatic login is on, and the screen then locks at once. The computer does not sleep by itself, and it starts by itself after a power cut.
@@ -957,7 +971,7 @@ Four rules apply at a start:
 - Waiting approvals are cancelled (§G), and a missed timer run executes once (§B.2).
 - If the harness crashes three times within ten minutes, it starts paused (§B.1), so that a failing run cannot repeat without end. The user removes the cause and sends `/resume`.
 
-**An invalid configuration.** If the agent configuration file is invalid at a start, the harness starts paused and shows the error in the terminal and in the setup page. If the file becomes invalid while the harness runs, the harness keeps the last valid values and reports the error. An invalid manifest stops only its own mission (§A.4). A missing model credential also makes the harness start paused (§A.5).
+**An invalid configuration.** If the agent configuration file is invalid at a start, the harness starts paused and shows the error in the terminal and in the Settings page. If the file becomes invalid while the harness runs, the harness keeps the last valid values and reports the error. An invalid manifest stops only its own mission (§A.4). A missing model credential also makes the harness start paused (§A.5).
 
 ### I Self-improvement loop
 
@@ -1051,11 +1065,11 @@ Example: the proposal list contains "The user prefers short replies". The user a
 
 ### J Local pages
 
-The harness serves two local web pages. In the setup page the user sets up the agent and changes its configuration ([chapter 5](#5-setup-page)). In the dashboard the user monitors the agent ([chapter 6](#6-dashboard)). Both are plain code. They start no run and call no model. They have no storage of their own. They read the agent configuration file (§A.1), the mission folders (§E.2.3), the logbook database, which also holds the harness state (§E.2.2), and the tools and triggers in the harness (§A.5, §B.2).
+The harness serves two local web pages. In the Settings page the user sets up the agent and manages it: its missions, its connections, its configuration, and the views of its cost and its record ([chapter 5](#5-settings-page)). In the dashboard the user monitors the agent ([chapter 6](#6-dashboard)). Both are plain code. They start no run and call no model. They have no storage of their own, except the record of changes in the database (§E.2.2). They read the agent configuration file (§A.1), the mission folders (§E.2.3), the logbook database, which also holds the harness state (§E.2.2), and the tools and triggers in the harness (§A.5, §B.2).
 
-#### J.1 Setup page
+#### J.1 Settings page
 
-The setup page writes the agent configuration file (§A.1) and the credentials in the Keychain (§A.5). It also installs the service that starts the harness (§H). It is specified in [chapter 5](#5-setup-page).
+The Settings page writes the agent configuration file (§A.1), the credentials in the Keychain (§A.5) and the missions' manifests (§A.4). It installs the service that starts the harness (§H), and pauses and resumes the agent. It also shows the cost and the record of the agent. It is specified in [chapter 5](#5-settings-page).
 
 #### J.2 Dashboard
 
@@ -1066,9 +1080,11 @@ The dashboard shows the state of the agent. It changes nothing in the agent. Its
 - The harness listens on one port, for connections from the local machine only. The two pages and the terminal chat (§F.1) use that connection. Every request must carry a secret token that the harness creates at each start.
 - The harness writes the port and the token to one file, `state/server`, that only the user's account can read. The commands read them there.
 - Neither page shows the value of a credential. A value goes straight to the Keychain (§A.5).
-- The dashboard changes no file, no setting and no mission. Its two buttons for releases are page routes behind the token, like those of the setup page. No tool of the agent can reach a page route.
+- The dashboard changes no file, no setting and no mission. Its two buttons for releases are page routes behind the token, like those of the Settings page. No tool of the agent can reach a page route.
+- Every route that changes something is a POST request behind the token, with a JSON body. The harness checks its Host and its Origin. Each page shows every text as text, never as HTML, and the content policy of the page allows no script but the page's own files.
+- Three things never pass through a model: the check of the sender, a command and the answer to an approval (§B.1, §G). A change made in the Settings page does not pass through a model either.
 - The progress page of an update is served by the maintenance program, not by the harness, because the update stops the harness (chapter 7.5). It follows the same rules: 127.0.0.1 only, its own token, the same checks of the request, and the same strict policy for the content of the page.
-- The harness program has three commands that connect to the harness. `setup` and `dashboard` open their page in the browser, with the token. `chat` opens the terminal chat (§F.1).
+- The harness program has three commands that connect to the harness. `settings` and `dashboard` open their page in the browser, with the token. `setup` is another name for `settings`. `chat` opens the terminal chat (§F.1).
 - The `secret` commands write to the Keychain directly (§A.5), so they work when the harness is stopped.
 - The agent's root folder is `~/mission-agent` by default. Every command accepts another path. The service that starts the harness records the path (§H).
 
@@ -1222,7 +1238,7 @@ The mission admin can edit the manifest of every mission except the three system
 
 #### 4.2.1 Mission management
 
-Missions are managed through the mission admin. Create, edit and freeze are described in §A.4 (Lifecycle).
+Missions are managed through the mission admin, or by the user in person in the Missions section of the Settings page ([chapter 5.2](#52-missions)). Both use the same registry functions and checks. Create, edit and freeze are described in §A.4 (Lifecycle).
 
 - A mission can be created.
 - A mission can be added from the mission library ([chapter 7.7](#77-mission-library)).
@@ -1324,13 +1340,19 @@ model: claude-fable-5-2                 # the most capable model: it decides wha
 
 ---
 
-## 5 Setup page
+## 5 Settings page
 
-The setup page is a local web page served by the harness (§J). The user sets up the agent there the first time, and changes its configuration later. The `setup` command of the harness program opens it in the browser.
+The Settings page is a local web page served by the harness (§J). The user sets up the agent there the first time, and manages it later: its missions, its connections, its cost, its record and its configuration. The `settings` command of the harness program opens it in the browser. `setup` is another name for that command, and the address `/setup` leads to the page.
+
+The page has a side bar with its sections, in this order: Missions, Integrations, Cost center and Audit, then a group named Admin, marked with a shield. The Admin group holds four pages: Agent, Models and limits, Computer and Version (5.6). Each section and each page of the group has its own address and its own icon: `/settings/missions`, `/settings/integrations`, `/settings/cost`, `/settings/audit`, `/settings/admin/agent`, `/settings/admin/models`, `/settings/admin/computer` and `/settings/admin/version`. The address `/settings/admin` opens Agent. One mission has the address `/settings/missions/<id>`. The address `/settings` opens Missions, or the first setup on a new agent (5.1). On a wide window the side bar is a column on the left. On a narrow window it is one row above the content, and it scrolls sideways. Each section has a title and cards of a fixed largest width.
+
+Every change in the page is made by the user in person, behind the token of the local server (§J.3). No model takes part, and no approval request is made. The page uses the same code as the commands and the mission admin's registry tool, so a change made here is checked in the same way (§A.4, §B.1). Each change writes one row in the record of changes (§E.2.2).
+
+A new value applies from the next run. A change to the agent name, to the core system prompt or to the paragraph about saving notes reaches every mission at its next run, in the same session (§C.3). If the configuration file is edited by hand and becomes invalid, the page shows the error and the harness keeps the last valid values (§H).
 
 ### 5.1 First setup
 
-The user installs the harness program and runs its `setup` command. No agent configuration file exists yet, so the harness starts paused (§H) and the page opens. The page asks for six things, in this order:
+The user installs the harness program and runs its `settings` command. No agent configuration file exists yet, so the harness starts paused (§H) and the page opens. The first setup opens inside the Settings page when the agent has no name or no model login that works. The side bar is disabled while it shows. The page asks for six things, in this order:
 
 1. The agent name (§A.2). It is required.
 2. The model login (§A.5): the user's own Claude plan, which is the default, or an API key. For a plan, the page starts Anthropic's own sign-in program, which opens Anthropic's sign-in page in the browser. The page waits until the sign-in ends, then moves on. It also shows Anthropic's sign-in command for a terminal, as the other way. The page stores an API key in the Keychain. One of the two is required.
@@ -1339,36 +1361,103 @@ The user installs the harness program and runs its `setup` command. No agent con
 5. The service. The page installs the harness as a service of the user's account, so that it starts at login (§H). When the install script installed it already (chapter 7.2), the page shows it as installed.
 6. The computer. The page shows the checks of the computer's settings (§H), in both groups. The user says whether the computer runs with nobody at it, and the page then counts the second group as faults. The page keeps this answer only while it is open. The user can finish with a setting still not in order, because some changes need a new login. The page says which settings are still open.
 
-The page saves each answer when the user gives it, so the user can close the page and continue later. The harness stays paused until the agent name is present and the model login is ready. It then ends the pause. If Telegram is set, the harness publishes the bot's menu of commands for the user's chat (§F.1). The page then shows the two ways to reach the agent: the terminal and the Telegram bot.
+The page saves each answer when the user gives it, so the user can close the page and continue later. The harness stays paused until the agent name is present and the model login is ready. It then ends the pause. If Telegram is set, the harness publishes the bot's menu of commands for the user's chat (§F.1). Once the name and the login are ready, the user can also leave the first setup at any step, and the side bar works again. The page Admin, Agent then shows the two ways to reach the agent: the terminal and the Telegram bot.
 
 The page does not test a credential. A wrong model credential shows on the first run: the run fails, and the user gets the credential's id (§A.5).
 
-### 5.2 Changes after setup
+### 5.2 Missions
 
-The same page changes the configuration at any time. It has five parts:
+The Missions section manages the missions directly. It uses the registry functions of the mission admin (§4.2.1), so a manifest that the page writes is checked in the same way, and the harness increases its version (§A.4).
 
-- The agent part holds the agent name, the default surface, the core system prompt and the paragraph about saving notes.
-- The models part holds the model login, the default model and effort, and the triage model and effort.
-- The limits part holds every limit in the table of §A.1.
-- The Telegram part holds the bot and the user's Telegram account.
-- The credentials part lists each credential that the harness requires (§A.5), with its id and whether a value is present. The user can set, replace or delete a value.
+**The list.** For each mission, the list shows its display name (§B.1), its description, its status and version, its last run with the outcome, its next timer run and its cost this month. Archived missions are hidden until the user turns on the filter that shows them. A system mission carries a mark.
 
-A new value applies from the next run. A change to the agent name, to the core system prompt or to the paragraph about saving notes reaches every mission at its next run, in the same session (§C.3). The page cannot change a mission. That is done through the mission admin or a manual edit of the manifest (§A.4).
+**Add.** There are three ways to add a mission: from an empty form, from the mission library that came with the program (chapter 7.7), and from a shared file (below). A mission from the library is added as the `library add` command adds it.
 
-If the configuration file is edited by hand and becomes invalid, the page shows the error and the harness keeps the last valid values (§H).
+**Edit.** A form holds the name, the description, the instructions, the triggers, the tools, the gates, the model and the effort. The triggers are the chat and the timers, each timer with its cron text. The page lists the tools and the actions that exist in the harness. "Edit as text" shows the whole manifest as YAML in a text box. The registry checks the text, and the page shows each error. When a change adds a `gate:allow`, the page says so before it saves: that action then runs with no approval (§D.3).
 
-The page has two more parts, which change no configuration. The service part shows the service and installs it. The computer part shows the checks of the computer's settings (§H), and reads them again every minute. For a check that is not in order it shows what to change and the command, and it can open System Settings at that place. The page itself changes no setting of the computer. A check that every agent needs and that is not in order is also named at the top of the page.
+**Manage.** The page freezes and unfreezes a mission. It stops the run in progress, as `/stop` does (§B.1). It starts a new session for the mission: the next run starts a new conversation, and the memory and the data stay (§C.3). It refuses a new session while the mission runs.
 
-### 5.3 Moving the agent to another machine
+**Archive and restore.** Archive sets the status to `archived` (§A.4), and restore sets it back to `active`. An archived mission keeps its folder and its session. As for a freeze, its waiting approvals are cancelled and a run in progress is stopped.
+
+**Remove.** Remove deletes the mission as the mission admin's delete does (§4.2.1). The page first lists what is removed and what stays, and the user types the mission's name to confirm.
+
+**System missions.** The page shows them. It edits only the one that has a manifest file, the general agent, and only within the rules of its manifest (§4.1). It never removes, archives, shares or transfers a system mission.
+
+**Share.** Share writes a copy of the mission to one file, which the browser downloads. The user chooses what goes in. The manifest and the skills always go in. The memory and the data go in when the user ticks them. The file never holds a secret value, the session or the logbook rows.
+
+**Transfer.** Transfer moves the mission to another agent in two steps. First the browser downloads the same file as for Share. Then the page asks the user to confirm that the file is saved, and to type the mission's name. Only then is the mission removed here, as by Remove. Step 2 is open for 30 minutes after the download of step 1. A download with Share does not open it.
+
+**Add from a shared file.** The user chooses a file. Before anything is written, the page shows the manifest and the list of files in it. Five rules apply:
+
+- Every path in the file is checked. It is relative, uses `/` between its parts, has no `.` or `..` part and no empty part, and starts with `manifest.yaml`, `README.md`, `skills/`, `memory/` or `data/`. Two paths that differ only in case are refused, because the disk of a Mac does not tell them apart. The harness writes each file as a new regular file, and writes nothing outside the new mission's folder.
+- The files in a shared file add up to at most 64 MB, and there are at most 2,000 of them. The shared file itself is at most 90 MB, because base64 makes the content a third larger. The harness checks the sizes that the file states before it decodes anything. Each file carries its SHA-256, and a file whose content does not match is refused. Share refuses to write a file over these limits, and says to leave out the data.
+- Every `gate:allow` of the manifest is removed, and the page names each one. The user decides again which actions run with no approval, as for the mission library (chapter 7.7).
+- An id that this agent already uses is not overwritten: the mission gets a new id. A name that is taken is refused, and the page asks for another name.
+- The page says that the memory and the skills in the file are text that the model will read. The user reads them before adding a mission from someone else.
+
+The new mission gets version 1. It is active, unless the file says that it is frozen.
+
+**The shared file.** The file is JSON, and its name ends in `.mission.json`. It has these fields: `format`, which is `mission-agent.mission`; `format_version`, which is 1; `created_at`; `program_version`; `mission`, with the id, the name and the description; `contains`, which says whether the memory and the data are in it; and `files`. Each file has its `path` relative to the mission's folder, its `size`, its `sha256` and its `content_base64`. The harness writes and reads the file with Node.js alone, and unpacks nothing with another program. It refuses a file with another format number.
+
+### 5.3 Integrations
+
+The Integrations section has one card for each connection, with its state:
+
+- The model login (§A.5): the user's own Claude plan or an API key. For a plan, the card starts Anthropic's own sign-in program and shows the command for a terminal. For a key, it stores the key in the Keychain.
+- Telegram: the three stages of the first setup (5.1), the pairing of another account, and "Stop using Telegram", which forgets the account. The bot token stays in the Keychain until the user deletes it.
+- The credentials: each credential that the harness requires (§A.5), with its id and whether a value is present. The user can set, replace or delete a value. A value goes to the Keychain only, and the page never shows it.
+
+### 5.4 Cost center
+
+The Cost center shows figures from the logbook (§E.2.2). It changes nothing. It shows:
+
+- The cost of today, of the last 7 days and of this month. Today is shown against the cost per day limit (§D).
+- For a period that the user picks: the cost by mission, by model and by day, drawn as bars, the tokens in and out, and the most expensive runs.
+- A download of the runs of that period as a CSV file.
+
+The cost of a run is the estimate that the SDK reported (§D). With the `subscription` login, the runs draw from the user's plan, so the figures are estimates at API prices, not charges. The page says so. The scope checks (§B.3) are counted on a line of their own. A row written before version 0.2.4 has no model, and counts as "model not recorded". Days are local days.
+
+### 5.5 Audit
+
+The Audit section has two parts. It changes nothing.
+
+**Log.**
+
+- The runs, with filters for the mission, the outcome, the period and a text. A run opens to show its input, the tools called, the tokens, the cost, its timing, its error and its final text.
+- The approvals: those that wait, and how past requests ended, as the database keeps them (§E.2.2).
+- The record of changes (§E.2.2).
+- The last 200 lines of the harness's log file, after the redactor (§A.5). The page reads the file only when it is a regular file in `state/logs/`, where the service writes it (§H).
+
+**Observability.**
+
+- The state of the agent: running or paused and why, Telegram, and the model login.
+- For each mission, over the last 30 days: the median and the slowest answer to a chat message, from its arrival to the answer sent (§H), and the share of runs that failed.
+- The timer runs missed at the last start (§B.2).
+- The recent errors: failed runs, and manifests that do not load.
+
+### 5.6 Admin
+
+The Admin group holds the configuration of the agent and the service, on four pages:
+
+- Agent, at `/settings/admin/agent`: the agent name, the default surface, the core system prompt and the paragraph about saving notes. It shows how to reach the agent: the terminal command and the Telegram bot. It also has pause and resume, which do what the `/pause` and `/resume` commands do (§B.1), with the same code.
+- Models and limits, at `/settings/admin/models`: the default model and effort, the triage model and effort, `keep_chat_process_ready` (§3.3), and every limit in the table of §A.1. Emptying a box goes back to its default.
+- Computer, at `/settings/admin/computer`: the service, with its state, what its file holds and the install (§H). Then the checks of the computer's settings (§H), read again every minute. For a check that is not in order it shows what to change and the command, and it can open System Settings at that place. The page itself changes no setting of the computer. A check that every agent needs and that is not in order is also named at the top of every page, with a link to this page.
+- Version, at `/settings/admin/version`: the installed version and the newest release, with the buttons "Check for updates" and "Install version X", as in the dashboard (chapter 6).
+
+The data wipe is not on the page. It stays a command in a terminal, which asks twice (chapter 7.5).
+
+### 5.7 Moving the agent to another machine
 
 The agent configuration is portable and the secrets are not (§A.1). The user moves the agent in four steps:
 
 1. Stop the agent on the first machine. One Telegram bot can serve one harness only.
 2. Copy the agent's root folder to the second machine. It holds the configuration, the missions with their memory and data, the database and the sessions (§E.2.3).
-3. Run the `setup` command there. The page opens with every parameter filled in. It lists each credential as missing, because a Keychain belongs to one machine.
+3. Run the `settings` command there. The page opens with every parameter filled in. It lists each credential as missing, because a Keychain belongs to one machine.
 4. Enter the credentials and install the service. With the `subscription` login, sign in to Claude Code again on that machine (§A.5).
 
 Nothing else is entered again. A session resumed after the folder was renamed on the same machine (§3.3). A move to another machine is not tested. If a session does not resume, the harness starts a new session for that mission (§C.3).
+
+To move one mission instead of the whole agent, transfer it (5.2).
 
 ---
 
@@ -1388,7 +1477,9 @@ The dashboard shows nine things:
 - The self-improve pass: the date of the last pass and the proposal list waiting for approval (§I.3).
 - The tools and the triggers: each id, the missions that use it, and whether its credentials are present.
 
-The dashboard changes nothing in the agent. The Install button starts the maintenance program, which does the update and shows its progress on a page of its own (chapter 7.5). The button is refused in the cases where the update refuses (chapter 7.4), and the page says why. The user answers an approval in the chat (§G), freezes a mission through the mission admin ([Mission admin](#42-mission-admin)) and pauses the agent with a command (§B.1). The configuration is changed in the setup page ([chapter 5](#5-setup-page)).
+Each part links to the matching section of the Settings page: the harness to Admin, Agent, the version to Admin, Version, the missions and the memory to Missions, the runs and the approvals to Audit, the cost to the Cost center, and the tools and the triggers to Integrations. The link at the top of the page opens the Settings page.
+
+The dashboard changes nothing in the agent. The Install button starts the maintenance program, which does the update and shows its progress on a page of its own (chapter 7.5). The button is refused in the cases where the update refuses (chapter 7.4), and the page says why. The user answers an approval in the chat (§G). A mission, the configuration and the pause are changed in the Settings page ([chapter 5](#5-settings-page)), through the mission admin ([Mission admin](#42-mission-admin)) or with a command (§B.1).
 
 ---
 
@@ -1420,8 +1511,8 @@ The install then does six things:
 2. It copies the maintenance program next to it, and writes the `mission-agent` command.
 3. It asks for the agent's root folder. The harness never chooses the root folder of a service: the `service` commands need the path (§H).
 4. It says what the service is and asks before it installs it (§H). This is where the user allows the agent to start at login and after a crash. The service belongs to the user's account, so it needs no password. The program installs its own service, once its tests pass.
-5. It leaves the checks of the computer's settings (§H) to the setup page, which shows them in the last step of the first setup (chapter 5.1). Over SSH or with `--no-open`, the install runs them in the terminal instead. For each setting that is not in order, it says what to change, offers to open System Settings there, and checks again after the change. The user can skip a setting.
-6. It opens the setup page ([chapter 5](#5-setup-page)). Over SSH or with `--no-open`, it prints the command that opens the page instead. Over SSH, a browser would open on the screen of the computer, not on the user's screen, and the page answers only on that computer.
+5. It leaves the checks of the computer's settings (§H) to the Settings page, which shows them in the last step of the first setup (chapter 5.1). Over SSH or with `--no-open`, the install runs them in the terminal instead. For each setting that is not in order, it says what to change, offers to open System Settings there, and checks again after the change. The user can skip a setting.
+6. It opens the Settings page ([chapter 5](#5-settings-page)). Over SSH or with `--no-open`, it prints the command that opens the page instead. Over SSH, a browser would open on the screen of the computer, not on the user's screen, and the page answers only on that computer.
 
 When the install finds a past install, it offers four answers: continue the setup with that program, remove it and install it again from scratch, uninstall it, or uninstall it and delete the agent's data too. With nobody to ask, it continues. It never removes a program that a service runs.
 
@@ -1558,7 +1649,7 @@ Stuff that I've considered but not developed yet:
 
 - subagents, with no access to memory, messages and schedules
 
-- mission transfer to another agent, where the sending agent either retains the mission or forgets it. Notes so far:
+- mission transfer to another agent that also carries the code behind the mission. The Settings page already moves the manifest, the skills, the memory and the data in one file, and the sending agent either keeps the mission or removes it (chapter 5.2). Notes so far:
   
   - Decided: the transfer pulls the mission's dependencies, meaning the code behind every id in its manifest.
   - Open: the receiving harness already has code under the same id, in a different version. The transfer could replace it, keep it, or stop and ask.

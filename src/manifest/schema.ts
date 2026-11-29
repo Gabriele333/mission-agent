@@ -48,7 +48,7 @@ export const manifestSchema = z.strictObject({
   name: missionName,
   description: nonEmpty.refine((s) => !s.includes('\n'), { message: 'must be one line.' }),
   version: z.number().int().positive(),
-  status: z.enum(['active', 'frozen']),
+  status: z.enum(['active', 'frozen', 'archived']),
   triggers: z.array(z.looseObject({ use: idOf(TRIGGER_ID_RE, 'trigger:email.received') })).default([]),
   tools: z.array(idOf(TOOL_ID_RE, 'tool:gmail')).default([]),
   context: z.strictObject({ instructions: nonEmpty }),

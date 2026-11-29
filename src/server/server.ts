@@ -69,7 +69,8 @@ export type RouteHandler = (req: RouteRequest, res: RouteResponse) => void | Pro
 
 export interface LocalServer {
   /** Adds a route. A path part `:name` matches one part of the request path. Can be called at any time. */
-  route(method: HttpMethod, path: string, handler: RouteHandler): void;
+  /** `maxBodyBytes` raises or lowers the body limit of this one route, such as the import of a shared mission. */
+  route(method: HttpMethod, path: string, handler: RouteHandler, options?: { maxBodyBytes?: number }): void;
   /** Listens, creates the token and writes `state/server`. */
   start(): Promise<{ port: number; token: string }>;
   /** Closes the event streams and the connections, and removes `state/server`. */
@@ -82,6 +83,7 @@ interface Route {
   method: string;
   parts: string[];
   handler: RouteHandler;
+  maxBodyBytes?: number;
 }
 
 class HttpError extends Error {
@@ -102,9 +104,9 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
   let port: number | undefined;
   let token: string | undefined;
 
-  function route(method: HttpMethod, path: string, handler: RouteHandler): void {
+  function route(method: HttpMethod, path: string, handler: RouteHandler, opts?: { maxBodyBytes?: number }): void {
     if (!path.startsWith('/')) throw new Error(`A route path must start with "/": ${path}`);
-    routes.push({ method, parts: splitPath(path), handler });
+    routes.push({ method, parts: splitPath(path), handler, ...(opts?.maxBodyBytes !== undefined ? { maxBodyBytes: opts.maxBodyBytes } : {}) });
   }
 
   route('GET', '/api/ping', (_req, res) => res.json({ ok: true, pid: process.pid }));
@@ -172,10 +174,10 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     let body: unknown;
     if (changes) {
       try {
-        body = await readJsonBody(req, maxBody);
+        body = await readJsonBody(req, found.route.maxBodyBytes ?? maxBody);
       } catch (err) {
         if (err instanceof HttpError) {
-          if (err.status === 413) return refuseLargeBody(req, res, err.message, maxBody);
+          if (err.status === 413) return refuseLargeBody(req, res, err.message, found.route.maxBodyBytes ?? maxBody);
           return sendText(res, err.status, err.message);
         }
         throw err;
@@ -455,24 +457,28 @@ function matchParts(pattern: string[], parts: string[]): Record<string, string> 
 
 /** Reads the body up to the limit and parses it as JSON. An empty body gives undefined. */
 async function readJsonBody(req: IncomingMessage, limit: number): Promise<unknown> {
-  const tooLarge = () => new HttpError(413, `The body is larger than ${limit} bytes.`);
+  const tooLarge = () => new HttpError(413, `The body is larger than ${limit} bytes (${(limit / (1024 * 1024)).toFixed(1)} MB), the limit of this address.`);
   const declared = Number(req.headers['content-length']);
   if (Number.isFinite(declared) && declared > limit) throw tooLarge();
 
+  // With a stated length, each piece is copied into one buffer as it arrives, so a large body,
+  // such as a shared mission, is held once and not twice.
+  const known = Number.isFinite(declared) && declared >= 0 ? Buffer.allocUnsafe(declared) : undefined;
   const raw = await new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     const onData = (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > limit) {
+      if (size + chunk.length > limit || (known !== undefined && size + chunk.length > known.length)) {
         req.off('data', onData);
         reject(tooLarge());
         return;
       }
-      chunks.push(chunk);
+      if (known !== undefined) chunk.copy(known, size);
+      else chunks.push(chunk);
+      size += chunk.length;
     };
     req.on('data', onData);
-    req.once('end', () => resolve(Buffer.concat(chunks)));
+    req.once('end', () => resolve(known !== undefined ? known.subarray(0, size) : Buffer.concat(chunks)));
     req.once('error', reject);
   });
   if (raw.length === 0) return undefined;

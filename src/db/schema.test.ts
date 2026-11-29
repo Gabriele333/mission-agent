@@ -30,8 +30,11 @@ describe('schema', () => {
     migrate(db);
     expect(readSchemaVersion(db)).toBe(SCHEMA_VERSION);
     expect(tables(db)).toEqual([
+      'approval_log',
       'approvals',
+      'changes',
       'event_queue',
+      'model_calls',
       'notices',
       'runs',
       'seen_event_keys',
@@ -71,6 +74,41 @@ describe('schema', () => {
     expect(newer.prepare('SELECT value FROM state WHERE key = ?').get('paused')?.value).toBe('true');
     expect(newer.prepare('SELECT label FROM extra').get()?.label).toBe('from paused');
     newer.close();
+  });
+
+  it('brings a database of version 0.2.3 (schema 1) to schema 2, and keeps its runs readable', () => {
+    const file = join(dir, 'agent.db');
+    const older = new DatabaseSync(file);
+    migrate(older, MIGRATIONS.slice(0, 1));
+    older
+      .prepare(
+        `INSERT INTO runs (mission_id, manifest_version, started_at, ended_at, input, tools_called, input_tokens, output_tokens, cost_usd, status, final_text)
+         VALUES ('sys-general', 1, '2026-11-20T10:00:00.000Z', '2026-11-20T10:00:05.000Z', 'hi', '[]', 3, 4, 0.5, 'success', 'ok')`,
+      )
+      .run();
+    older.close();
+
+    const store = openStore(file);
+    expect(SCHEMA_VERSION).toBe(2);
+    const [old] = store.listRuns();
+    // A row written before version 0.2.4 has no model, no trigger and no timing.
+    expect(old).toMatchObject({ missionId: 'sys-general', costUsd: 0.5, input: 'hi' });
+    expect(old?.model).toBeUndefined();
+    expect(old?.trigger).toBeUndefined();
+    expect(old?.answerMs).toBeUndefined();
+    const id = store.insertRun({ ...old!, model: 'claude-x', trigger: 'chat', readyMs: 1, firstOutputMs: 2, resultMs: 3 });
+    store.setRunAnswer(id, 40);
+    expect(store.getRun(id)).toMatchObject({ model: 'claude-x', trigger: 'chat', readyMs: 1, firstOutputMs: 2, resultMs: 3, answerMs: 40 });
+    store.insertModelCall({ at: '2026-11-20T11:00:00.000Z', purpose: 'scope check', model: 'claude-y', inputTokens: 1, outputTokens: 1, costUsd: 0.25, durationMs: 9, outcome: 'success' });
+    expect(store.costSince('2026-11-20T00:00:00.000Z')).toBeCloseTo(1.25);
+    store.close();
+
+    const check = new DatabaseSync(file);
+    expect(readSchemaVersion(check)).toBe(2);
+    const cols = check.prepare('PRAGMA table_info(runs)').all().map((c) => String(c.name));
+    expect(cols).toEqual(expect.arrayContaining(['model', 'run_trigger', 'ready_ms', 'first_output_ms', 'result_ms', 'answer_ms']));
+    expect(tables(check)).toEqual(expect.arrayContaining(['model_calls', 'approval_log', 'changes']));
+    check.close();
   });
 
   it('openStore brings a file at version 0 up to the current version', () => {

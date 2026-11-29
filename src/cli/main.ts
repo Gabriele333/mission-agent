@@ -26,7 +26,7 @@ import {
   MissionNotFoundError,
   SystemMissionError,
 } from '../manifest/index.js';
-import { attachPages, DASHBOARD_PATH, SETUP_PATH } from '../pages/index.js';
+import { attachPages, DASHBOARD_PATH, SETTINGS_PATH } from '../pages/index.js';
 import { DEFAULT_ROOT, pathsFor, type Paths } from '../paths.js';
 import { libraryDir, programDir, programVersion } from '../program.js';
 import { loginHelp, shippedClaudeBinary } from '../run/index.js';
@@ -119,7 +119,8 @@ Commands:
   secret delete <id>          Remove a credential.
   secret list                 Show each required credential and whether it has a value.
   login-help                  Show how to sign in with a Claude plan, or how to use an API key.
-  setup [--no-open]           Open the setup page of the running harness in the browser.
+  settings [--no-open]        Open the Settings page of the running harness in the browser.
+  setup [--no-open]           The older name of settings.
   dashboard [--no-open]       Open the dashboard of the running harness in the browser.
                               With --no-open, print the address instead.
   service install             Install the harness as a macOS service (a LaunchAgent) that starts
@@ -186,6 +187,7 @@ const COMMAND_OPTIONS: Record<string, (keyof Values)[]> = {
   status: [],
   secret: [],
   'login-help': [],
+  settings: ['no-open'],
   setup: ['no-open'],
   dashboard: ['no-open'],
   service: [],
@@ -281,10 +283,12 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
       case 'login-help':
         expectArgs(positionals, 1, 'login-help');
         return loginHelpCommand(paths, rootFlag, out);
+      case 'settings':
       case 'setup':
       case 'dashboard':
         expectArgs(positionals, 1, command);
-        return await pageCommand(paths, rootFlag, command, values['no-open'] === true, io, out);
+        // setup is the older name of settings. It keeps working (chapter 5).
+        return await pageCommand(paths, rootFlag, command === 'dashboard' ? 'dashboard' : 'settings', values['no-open'] === true, io, out);
       case 'service':
         return await serviceCommand(paths, positionals, values.root !== undefined, io, out);
       case 'library':
@@ -384,7 +388,7 @@ async function startCommand(
   const releaseCheck =
     io.releaseCheck ?? (() => checkForRelease({ programDir: dir, notes: true, ...(io.runCommand ? { run: io.runCommand } : {}) }));
   const harness = make({ root: paths.root, log, releaseCheck });
-  // The setup page and the dashboard are served by this harness (§J).
+  // The Settings page and the dashboard are served by this harness (§J).
   const home = homeOf(io);
   attachPages(harness, {
     log,
@@ -411,7 +415,7 @@ async function startCommand(
   out(`The harness is running for ${paths.root} (process ${st.pid}${st.version !== undefined ? `, version ${st.version}` : ''}).`);
   out(st.paused ? `It started paused. ${st.pauseReason}` : 'It is not paused.');
   out(`Chat with it from another terminal: mission-agent chat${rootFlag}`);
-  out(`Open the setup page: mission-agent setup${rootFlag}    The dashboard: mission-agent dashboard${rootFlag}`);
+  out(`Open the Settings page: mission-agent settings${rootFlag}    The dashboard: mission-agent dashboard${rootFlag}`);
   if (st.defaultSurface === 'telegram') out('You can also write to the Telegram bot.');
   out('Press Ctrl+C to stop it.');
   const signal = await (io.waitForSignal ?? waitForSignalDefault)();
@@ -599,7 +603,7 @@ async function secretCommand(paths: Paths, positionals: string[], io: CliIo, out
 
 function loginHelpCommand(paths: Paths, rootFlag: string, out: (line: string) => void): number {
   out('Your own Claude plan is the default login: "model_login: subscription" in agent.yaml.');
-  out('The setup page can start the sign-in for you. It opens Anthropic\'s sign-in page in the browser.');
+  out('The Settings page can start the sign-in for you. It opens Anthropic\'s sign-in page in the browser.');
   out(`Or, in a terminal: ${loginHelp('subscription', paths.sdkConfigDir)}`);
   out('The sign-in belongs to this agent only. Sign in again when the sign-in ends.');
   out('');
@@ -608,7 +612,7 @@ function loginHelpCommand(paths: Paths, rootFlag: string, out: (line: string) =>
   return 0;
 }
 
-// ---------------------------------------------------------------- setup and dashboard
+// ---------------------------------------------------------------- settings and dashboard
 
 function openInBrowser(url: string): Promise<void> {
   return new Promise((resolvePromise, reject) => {
@@ -620,20 +624,20 @@ function openInBrowser(url: string): Promise<void> {
 async function pageCommand(
   paths: Paths,
   rootFlag: string,
-  which: 'setup' | 'dashboard',
+  which: 'settings' | 'dashboard',
   noOpen: boolean,
   io: CliIo,
   out: (line: string) => void,
 ): Promise<number> {
-  const name = which === 'setup' ? 'setup page' : 'dashboard';
+  const name = which === 'settings' ? 'Settings page' : 'dashboard';
   const info = await runningHarness(paths);
   if (info === undefined) {
     out(`The harness is not running for ${paths.root}, so the ${name} cannot open.`);
     out(`Start it first with: mission-agent start${rootFlag}`);
-    if (which === 'setup') out('Without a configuration it starts paused, and it serves the setup page.');
+    if (which === 'settings') out('Without a configuration it starts paused, and it serves the Settings page.');
     return 1;
   }
-  const url = pageUrl(info, which === 'setup' ? SETUP_PATH : DASHBOARD_PATH);
+  const url = pageUrl(info, which === 'settings' ? SETTINGS_PATH : DASHBOARD_PATH);
   if (noOpen) {
     out(`Open this address in a browser on this computer: ${url}`);
     out('The address holds the access token of this start of the harness. Do not share it.');

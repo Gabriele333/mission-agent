@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import type { Paths } from '../paths.js';
 import { MODEL_API_KEY, type SecretCache } from '../secrets/index.js';
 import type { AgentConfig, CallTiming, Effort, LoadedConfig, RunResult } from '../types.js';
-import { MessageCollector, errorText } from './messages.js';
+import { MessageCollector, errorText, type UsageTotals } from './messages.js';
 import { buildRunEnv, hostEnvFromProcess, type HostEnv } from './options.js';
 import { sdkQuery, type QueryFn } from './sdk.js';
 import { terminalClaudeCommand } from './sign-in.js';
@@ -148,7 +148,15 @@ export class ModelCallError extends Error {
 
 export type ModelCaller = (
   prompt: string,
-  opts: { model: string; effort: Effort; system?: string; timeoutMs?: number; onTiming?: (timing: CallTiming) => void },
+  opts: {
+    model: string;
+    effort: Effort;
+    system?: string;
+    timeoutMs?: number;
+    onTiming?: (timing: CallTiming) => void;
+    /** Receives the tokens and the cost of the call, when its result arrived. Must not throw. */
+    onUsage?: (usage: UsageTotals) => void;
+  },
 ) => Promise<string>;
 
 /** After the result, a process that has not ended after this time is closed. */
@@ -238,6 +246,11 @@ export function createModelCaller(deps: ModelLoginDeps): ModelCaller {
       opts.onTiming?.({ ...recorder.timing });
     } catch {
       // The timing is for the log only.
+    }
+    try {
+      if (collector.result !== undefined) opts.onUsage?.({ ...collector.result.totals });
+    } catch {
+      // The usage is for the logbook only.
     }
 
     if (collector.loginError !== undefined) {

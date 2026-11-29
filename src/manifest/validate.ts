@@ -16,7 +16,7 @@ export function validateManifest(m: Manifest, ctx: ValidationContext): string[] 
 
   if (isSystemMissionId(m.id)) {
     if (m.name !== m.id) problems.push(`name must be "${m.id}", the same as the id of this system mission.`);
-    if (m.status !== 'active') problems.push(`status must be active: the system mission ${m.id} cannot be frozen.`);
+    if (m.status !== 'active') problems.push(`status must be active: the system mission ${m.id} cannot be frozen or archived.`);
   } else if (m.name.startsWith('sys-')) {
     problems.push(`name "${m.name}" starts with "sys-", which is reserved for the system missions.`);
   }

@@ -6,12 +6,12 @@ import type { Paths } from '../paths.js';
 import type { AgentConfig } from '../types.js';
 
 /**
- * What the setup page reads and writes in the agent configuration (§A.1, §5.2).
+ * What the Settings page reads and writes in the agent configuration (§A.1, §5.6).
  * Keys are the keys of agent.yaml. A key of `run_limits` is written with a dot, as `run_limits.max_steps`.
  * The configuration module checks every value. Its error texts are shown next to the field.
  */
 
-/** Every key the setup page can change. */
+/** Every key the Settings page can change. */
 export const CONFIG_FIELDS = [
   'agent_name',
   'default_surface',
@@ -34,6 +34,7 @@ export const CONFIG_FIELDS = [
   'approval_wait_hours',
   'triage_switch_confidence',
   'retries_after_failure',
+  'keep_chat_process_ready',
 ] as const;
 
 export type ConfigField = (typeof CONFIG_FIELDS)[number];
@@ -118,7 +119,7 @@ function readRaw(paths: Paths): RawRead {
   return { ok: true, data: data as Record<string, unknown> };
 }
 
-/** What the setup page shows of agent.yaml. An invalid file shows its own values and its errors. */
+/** What the Settings page shows of agent.yaml. An invalid file shows its own values and its errors. */
 export function readConfigView(paths: Paths): ConfigView {
   const defaults = defaultsView();
   if (!existsSync(paths.agentYaml)) {

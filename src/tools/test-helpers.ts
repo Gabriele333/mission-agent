@@ -5,6 +5,7 @@ import { defaultConfig, initRootFolder } from '../config/index.js';
 import { createMissionRegistry, CODE_MANIFESTS, type WatchingMissionRegistry } from '../manifest/index.js';
 import { pathsFor, type Paths } from '../paths.js';
 import type {
+  ChangeInput,
   HandOverResult,
   AgentConfig,
   CodeCatalog,
@@ -44,6 +45,8 @@ export interface FakeHost extends ToolHost {
   changed: MissionId[];
   cleanedUp: MissionId[];
   handedOver: { from: MissionId; target: string }[];
+  /** Each change the tools wrote to the record of changes. */
+  recorded: ChangeInput[];
   /** What a hand-over answers. Default: it works, with the name as given. */
   handOverResult?: (target: string) => HandOverResult;
 }
@@ -64,6 +67,10 @@ export function fakeHost(registry: ToolHost['registry']): FakeHost {
       host.changed.push(id);
     },
     handedOver: [],
+    recorded: [],
+    recordChange: (change) => {
+      host.recorded.push(change);
+    },
     handOver: async (from, target) => {
       host.handedOver.push({ from, target });
       return host.handOverResult?.(target) ?? { ok: true, missionName: target };

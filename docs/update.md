@@ -75,6 +75,16 @@ Version 0.2.3 makes the chat faster in two ways.
 
 Nothing in your root folder changes. You do not need to do anything.
 
+## From version 0.2.3
+
+Version 0.2.4 replaces the setup page with the Settings page. It has a side bar with four sections, Missions, Integrations, Cost center and Audit, and a group named Admin with four pages: Agent, Models and limits, Computer and Version. Open it with `mission-agent settings`. The command `mission-agent setup` and the old address `/setup` still work, and lead to the Settings page. The dashboard links each of its parts to the matching section. See [The Settings page](configure.md#the-settings-page).
+
+In the Missions section you can add, edit, freeze, archive, share and transfer a mission. A mission has a new status, `archived`. An archived mission runs nothing and has no command until you restore it.
+
+The harness changes the database at the first start. It adds the model, the trigger and the timing to each new run, and three new tables: the model calls of the scope check, the approval record and the record of changes. A run written before version 0.2.4 has no model, and the Cost center shows it as "model not recorded". The scope check is now counted in the cost per day limit. You do not need to do anything.
+
+To go back to version 0.2.3, use the copy of the root folder that the update made. Version 0.2.3 cannot open the changed database. It stops with "The database has schema version 2, which is newer than this program supports (1)." It also refuses a manifest with `status: archived`. See [Go back to the old version](#go-back-to-the-old-version).
+
 ## Repair
 
 ```

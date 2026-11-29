@@ -44,6 +44,10 @@ describe('the command of a mission', () => {
     expect(missionOfCommand('agent', list)?.id).toBe(SYS_GENERAL);
     expect(missionOfCommand('general', list)).toBeUndefined();
     expect(missionOfCommand('nope', list)).toBeUndefined();
+    // An archived mission has no command until it is restored (§A.4).
+    const archived = [{ id: 'm_k7q3zp2xw9ha', name: 'inbox-curator', status: 'archived' as const }];
+    expect(missionOfCommand('inbox_curator', archived)).toBeUndefined();
+    expect(missionOfCommand('inbox_curator', [{ ...archived[0]!, status: 'frozen' as const }])?.name).toBe('inbox-curator');
   });
 
   it('commandProblem refuses a long or clashing name with a clear message, and accepts the rest', () => {
@@ -63,9 +67,10 @@ describe('menuCommands', () => {
     const chat = exampleManifest({ id: SYS_CHAT, name: SYS_CHAT, description: 'First contact' });
     const inbox = exampleManifest({ id: 'm_k7q3zp2xw9ha', name: 'inbox-curator', description: `Sorts my inbox.\n${'x'.repeat(300)}` });
     const frozen = exampleManifest({ id: 'm_aaaaaaaaaaaa', name: 'frozen-one', status: 'frozen' });
+    const archived = exampleManifest({ id: 'm_dddddddddddd', name: 'archived-one', status: 'archived' });
     const timer = exampleManifest({ id: 'm_bbbbbbbbbbbb', name: 'timer-only', triggers: [{ use: 'trigger:cron', at: '0 7 * * *' }] });
     const long = exampleManifest({ id: 'm_cccccccccccc', name: 'x'.repeat(40) });
-    const { commands, left } = menuCommands([inbox, frozen, timer, long, general, chat]);
+    const { commands, left } = menuCommands([inbox, frozen, archived, timer, long, general, chat]);
     expect(commands.map((c) => c.command)).toEqual(['mission', 'stop', 'pause', 'resume', 'chat', 'agent', 'inbox_curator']);
     expect(left).toBe(0);
     expect(commands[5]!.description).toBe('Anything else');

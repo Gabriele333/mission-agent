@@ -37,8 +37,8 @@ The script checks what the program needs. The maintenance program of a release d
 3. It copies the maintenance program to `~/.mission-agent/maintenance`, and writes the command `~/.mission-agent/bin/mission-agent`. It links the command into a folder of your PATH when it can write to one. Otherwise it shows the line to add to `~/.zshrc`.
 4. It asks for the agent's root folder. See the next section.
 5. It asks whether to install the service. See [Start at login](#start-at-login).
-6. It opens the setup page in the browser. Continue with [Configure](configure.md). The last step of the page checks the settings of the computer. See [Check the computer](#check-the-computer).
-7. Over SSH, with `--no-open`, or when nobody can be asked, it opens no browser. Over SSH, a browser would open on the screen of the computer, not on yours. The script then checks the settings of the computer in the terminal, and prints the command that opens the setup page.
+6. It opens the Settings page in the browser, at the first setup. Continue with [Configure](configure.md). The last step of the page checks the settings of the computer. See [Check the computer](#check-the-computer).
+7. Over SSH, with `--no-open`, or when nobody can be asked, it opens no browser. Over SSH, a browser would open on the screen of the computer, not on yours. The script then checks the settings of the computer in the terminal, and prints the command that opens the Settings page.
 
 Run it with `--help` to see its options. With `--yes` it asks nothing: it uses `~/mission-agent` and installs the service. With `--version v0.2.0`, it installs that release instead of the newest.
 
@@ -89,13 +89,13 @@ If `service install` or `service status` says that launchd holds back the start,
 
 ## Check the computer
 
-The agent depends on a few settings of macOS. The setup page checks them in the last step of the first setup. You can check them at any time:
+The agent depends on a few settings of macOS. The Settings page checks them in the last step of the first setup. You can check them at any time:
 
 ```
 mission-agent check --root ~/agents/ada
 ```
 
-The check only reads. It changes no setting. For each one that is not in order, it says what to change and where. The setup page shows the same list under "Computer", and reads it again every minute.
+The check only reads. It changes no setting. For each one that is not in order, it says what to change and where. The page Admin, Computer of the Settings page shows the same list, and reads it again every minute.
 
 What every agent needs:
 
@@ -112,7 +112,7 @@ What a computer needs to run the agent with nobody at it, such as a computer wit
 - The computer does not go to sleep by itself.
 - The computer starts by itself after a power cut. A computer with a battery has no such setting.
 
-On a computer that you sit at, the second list is your choice, and the check shows those settings as "not set". With `--unattended`, they count as problems. On the setup page, the box "This computer runs the agent with nobody at it" does the same. The page keeps that choice only while it is open.
+On a computer that you sit at, the second list is your choice, and the check shows those settings as "not set". With `--unattended`, they count as problems. On the Settings page, the box "This computer runs the agent with nobody at it" does the same. The page keeps that choice only while it is open.
 
 With `--guide`, the check goes through each problem with you. It can open System Settings at the right place, and it checks again after your change. The install script runs it this way when it opens no browser.
 

@@ -125,6 +125,11 @@ export interface Dispatcher {
   /** A pause that the harness sets and ends. Undefined ends it. */
   setBlocker(blocker: PauseEntry<BlockerKind> | undefined): void;
   resume(): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** What /pause and /resume do, with their answer (§B.1). The Settings page uses the same code. */
+  pauseCommand(): Promise<string>;
+  resumeCommand(): Promise<string>;
+  /** What /stop does for one mission: stops its run and cancels its waiting approval. False when no run was in progress. */
+  stopMission(missionId: MissionId, why: string): Promise<boolean>;
   /** Starts the waiting work of every mission that is free. */
   kick(): void;
   /** The run of a mission waits for an approval: the sign that the agent works ends (§F.1). */
@@ -466,7 +471,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     const manifest = registry.get(missionId);
     const queue = chatQueues.get(missionId);
     if (manifest === undefined || manifest.status !== 'active') {
-      // A mission that was deleted or frozen since the work arrived does not run.
+      // A mission that was deleted, frozen or archived since the work arrived does not run.
       chatQueues.delete(missionId);
       const why =
         manifest === undefined ? 'The mission no longer exists, so this message was not passed on.' : frozenText(manifest);
@@ -643,6 +648,14 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
   /** One line in the log with the durations of a chat message, and no content of it (§H). */
   function logTiming(manifest: Manifest, item: ChatItem, result: RunResult, sentAt: number | undefined, outcome?: string): void {
     const sent = sentAt === undefined ? 'none' : `${Math.max(0, sentAt - item.receivedAt)} ms`;
+    // The answer time is also kept in the logbook row, for the Audit section (§H).
+    if (sentAt !== undefined && result.runId !== undefined) {
+      try {
+        store.setRunAnswer(result.runId, Math.max(0, sentAt - item.receivedAt));
+      } catch (err) {
+        log(`The answer time of a run could not be stored: ${errorText(err)}`);
+      }
+    }
     const extra: Record<string, string> = { sent };
     if (outcome !== undefined) extra.outcome = outcome;
     const timing = result.timing ?? { model: 'none', startedAt: item.receivedAt, rateLimitEvents: 0, apiRetries: 0 };
@@ -672,7 +685,11 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
 
   // ------------------------------------------------------------ chat messages (§B.1, §B.3, §F.1)
 
+  /** Why a mission that is not active takes no message. */
   function frozenText(m: Manifest): string {
+    if (m.status === 'archived') {
+      return `The mission ${displayName(m)} is archived, so it takes no messages. It can be restored in the Settings page.`;
+    }
     return `The mission ${displayName(m)} is frozen, so it takes no messages.`;
   }
 
@@ -767,7 +784,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       const m = registry.get(msg.missionId);
       // A reply to a message of a mission that no longer exists goes to the current mission.
       if (m !== undefined) {
-        if (m.status === 'frozen') return reply(msg.surface, null, frozenText(m));
+        if (m.status !== 'active') return reply(msg.surface, null, frozenText(m));
         if (!takesChat(m)) return reply(msg.surface, null, noChatText(m));
         await deliver(msg, m, msg.text, { receivedAt });
         return;
@@ -782,7 +799,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
 
   /** A mission's own command (§B.1): `/inbox_curator <text>` goes to that mission with no model call. */
   async function handleMissionCommand(msg: IncomingMessage, m: Manifest, rest: string): Promise<void> {
-    if (m.status === 'frozen') return reply(msg.surface, null, frozenText(m));
+    if (m.status !== 'active') return reply(msg.surface, null, frozenText(m));
     if (!takesChat(m)) return reply(msg.surface, null, noChatText(m));
     const hasFiles = msg.saveFiles !== undefined || (msg.files ?? []).length > 0;
     if (rest === '' && !hasFiles) {
@@ -988,7 +1005,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     }
     const m = lookUp(arg);
     if (m === undefined) return `There is no mission named "${arg}". ${list}`;
-    if (m.status === 'frozen') return `${frozenText(m)} ${list}`;
+    if (m.status !== 'active') return `${frozenText(m)} ${list}`;
     if (!takesChat(m)) return `${noChatText(m)} ${list}`;
     setCurrent(m.id);
     return `The current mission is now ${displayName(m)}.`;
@@ -1003,12 +1020,17 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       if (m === undefined) return `There is no mission named "${arg}", so nothing was stopped.`;
       target = m.id;
     }
-    const stopped = await engine.stop(target);
-    // The engine cancels the waiting approval of the run it stops. This covers a request left without a run.
-    deps.approvals.cancelForMission(target, 'the user sent /stop');
+    const stopped = await stopMission(target, 'the user sent /stop');
     return stopped
       ? `Stopped the run of ${nameOf(target)}. It is not continued and not tried again.`
       : `The mission ${nameOf(target)} has no run in progress.`;
+  }
+
+  async function stopMission(target: MissionId, why: string): Promise<boolean> {
+    const stopped = await engine.stop(target);
+    // The engine cancels the waiting approval of the run it stops. This covers a request left without a run.
+    deps.approvals.cancelForMission(target, why);
+    return stopped;
   }
 
   async function pauseCommand(): Promise<string> {
@@ -1105,6 +1127,9 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
     hold: holdPause,
     setBlocker,
     resume,
+    pauseCommand,
+    resumeCommand,
+    stopMission,
     kick,
     cancelWaitingApproval,
     runWaitsForApproval(missionId) {

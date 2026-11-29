@@ -18,6 +18,7 @@ import type { Paths } from '../paths.js';
 import type {
   AgentConfig,
   CodeCatalog,
+  EditOptions,
   Manifest,
   ManifestDraft,
   ManifestError,
@@ -258,7 +259,9 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     }
   }
 
-  function guardSystem(id: MissionId, operation: string): void {
+  function guardSystem(id: MissionId, operation: string, options?: EditOptions): void {
+    // The user, in the Settings page, may change a system mission whose manifest is a file (§5.2).
+    if (options?.systemFile === true && !codeIds.has(id) && fileTexts.has(id)) return;
     if (isSystemMissionId(id) || id.startsWith('sys-') || codeIds.has(id)) throw new SystemMissionError(id, operation);
   }
 
@@ -350,8 +353,8 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     return structuredClone(manifest);
   }
 
-  function edit(id: MissionId, patch: Partial<ManifestDraft>, operation = 'edited'): Manifest {
-    guardSystem(id, operation);
+  function edit(id: MissionId, patch: Partial<ManifestDraft>, operation = 'edited', options?: EditOptions): Manifest {
+    guardSystem(id, operation, options);
     reload();
     const current = requireValid(id);
     const data: Record<string, unknown> = manifestToPlain(current);
@@ -364,6 +367,29 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     if (isDeepStrictEqual(manifestToPlain(next), manifestToPlain(current))) return structuredClone(current);
     next.version = current.version + 1;
     writeManifest(next, updateManifestText(fileTexts.get(id), next));
+    reload();
+    return structuredClone(next);
+  }
+
+  /**
+   * Replaces the manifest of a mission with a whole text (§5.2). The id must stay the same, and
+   * the registry sets the version. A text with the same values as the manifest changes nothing.
+   */
+  function editText(id: MissionId, text: string, options?: EditOptions): Manifest {
+    guardSystem(id, 'edited', options);
+    reload();
+    const current = requireValid(id);
+    const parsed = parseManifestText(text);
+    if (!parsed.ok) throw new ManifestValidationError(parsed.errors);
+    if (parsed.manifest.id !== id) {
+      throw new ManifestValidationError([`id must stay ${id}: the id of a mission never changes.`]);
+    }
+    const data = manifestToPlain(parsed.manifest);
+    data.version = current.version;
+    const next = checkForWrite(data, id, parsed.manifest.name !== current.name);
+    if (isDeepStrictEqual(manifestToPlain(next), manifestToPlain(current))) return structuredClone(current);
+    next.version = current.version + 1;
+    writeManifest(next, bumpVersionText(text.endsWith('\n') ? text : `${text}\n`, next.version) ?? serializeManifest(next));
     reload();
     return structuredClone(next);
   }
@@ -414,8 +440,10 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     },
     create,
     install,
-    edit: (id, patch) => edit(id, patch),
-    setStatus: (id: MissionId, status: MissionStatus) => edit(id, { status }, status === 'frozen' ? 'frozen' : 'changed'),
+    edit: (id, patch, options) => edit(id, patch, 'edited', options),
+    editText,
+    textOf: (id) => fileTexts.get(id),
+    setStatus: (id: MissionId, status: MissionStatus) => edit(id, { status }, status === 'active' ? 'changed' : status),
     remove,
     watch() {
       if (watcher !== undefined) return;

@@ -2,21 +2,36 @@
 
 The configuration is in the agent's root folder ([Install](install.md), "The agent's folder"). Secrets are in the macOS Keychain, never in a file. The harness reads a change without a restart.
 
-You configure the agent in the setup page, or by hand.
+You configure the agent in the Settings page, or by hand.
 
-## The setup page
+## The Settings page
 
 The harness must be running. Then:
 
 ```
-mission-agent setup --root ~/agents/ada
+mission-agent settings --root ~/agents/ada
 ```
 
-The page opens in the browser. It asks for the agent name, the model login, Telegram (you can skip it), the limits and the service. Its last step shows the settings of the computer. It saves each answer when you give it. The harness ends its pause when the name and the model login are present.
+`mission-agent setup` does the same. The page opens in the browser. It has a side bar with four sections and a group named Admin:
+
+- Missions: add, edit, freeze, archive, share, transfer and remove missions.
+- Integrations: the model login, Telegram and the credentials.
+- Cost center: the cost by mission, by model and by day, and a download of the runs.
+- Audit: the runs, the approvals, the record of changes, the log, and how fast and how reliable each mission is.
+- Admin, Agent: the agent name, the default surface, the core text, the paragraph about notes, how to reach the agent, and pause and resume.
+- Admin, Models and limits: the models, the efforts, every limit, and `keep_chat_process_ready`.
+- Admin, Computer: the service and the checks of the computer.
+- Admin, Version: the installed version, and the buttons to check for an update and install it.
+
+Every change you make there is written to the record of changes, which the Audit section shows. No model takes part in a change.
+
+### First setup
+
+On a new agent, the page opens the first setup. It asks for the agent name, the model login, Telegram (you can skip it), the limits and the service. Its last step shows the settings of the computer. It saves each answer when you give it. The harness ends its pause when the name and the model login are present.
 
 The last step shows whether the settings of macOS that the agent depends on are in order, such as the service, the Keychain, sleep and automatic login. Check the box "This computer runs the agent with nobody at it" if nobody sits at the computer. The settings that such a computer needs then count as problems. You can finish the first setup with a problem still open, because some changes need you to log out first. The page says which problems are still open.
 
-After the first setup, the page shows the same list in its part named "Computer". The page reads the settings again every minute, and it changes none of them. See [Install](install.md), "Check the computer".
+After the first setup, the page Admin, Computer shows the same list. The page reads the settings again every minute, and it changes none of them. See [Install](install.md), "Check the computer".
 
 ## By hand
 
@@ -41,15 +56,15 @@ The keys you are most likely to change:
 
 The other keys are in the [design](design.md), §A.1. If the file becomes invalid, the harness keeps the last valid values and tells you the error.
 
-Every mission also reads one core text. You change it in the setup page, or in the file `core-prompt.md` in the root folder. Without that file, the harness uses its default text.
+Every mission also reads one core text. You change it on the page Admin, Agent of the Settings page, or in the file `core-prompt.md` in the root folder. Without that file, the harness uses its default text.
 
 ## Model login
 
 Choose one. Your own Claude plan is the default.
 
-With your own Claude plan, sign in on the setup page. Choose "My own Claude plan", or press "Sign in with my Claude plan". The page starts Anthropic's own sign-in program, which opens Anthropic's sign-in page in your browser. You approve there. The page waits, and moves on when the sign-in is done. The harness shows no sign-in screen of its own. It reads nothing that the sign-in program prints, and passes nothing to it. It never asks for the token of your plan, never reads it and never stores it.
+With your own Claude plan, sign in on the Settings page, in the first setup or in Integrations. Choose "My own Claude plan", or press "Sign in with my Claude plan". The page starts Anthropic's own sign-in program, which opens Anthropic's sign-in page in your browser. You approve there. The page waits, and moves on when the sign-in is done. The harness shows no sign-in screen of its own. It reads nothing that the sign-in program prints, and passes nothing to it. It never asks for the token of your plan, never reads it and never stores it.
 
-You can also sign in from a terminal. The setup page shows the command under "Sign in from a terminal instead". This prints it too:
+You can also sign in from a terminal. The Settings page shows the command under "Sign in from a terminal instead". This prints it too:
 
 ```
 mission-agent login-help --root ~/agents/ada
@@ -81,7 +96,7 @@ mission-agent secret list --root ~/agents/ada
 
 Telegram is optional. Without it you chat in the terminal: `mission-agent chat --root ~/agents/ada`.
 
-The Telegram step of the setup page has three stages:
+The Telegram step of the first setup, and the Telegram card in Integrations, have three stages:
 
 1. Create a bot. In Telegram, search for `@BotFather` and open the chat with the blue check mark. The page also links to it. Send `/newbot`, a name, then a user name that ends in `bot`. BotFather answers with a token.
 2. Paste the token. The page stores it in the macOS Keychain and checks the bot with Telegram at once. To store it from a terminal instead: `mission-agent secret set credential:telegram.bot_token --root ~/agents/ada`.
@@ -114,7 +129,12 @@ A new agent has three missions: the chat mission, the general agent and the miss
 
 - Ask in the chat, for example "create a mission that sends me the news each morning". The mission admin writes it, and every change waits for your approval.
 - Add one that someone published. Ask the mission admin for it in the chat, or run `mission-agent library add <name> --root ~/agents/ada`. See the [mission library](../mission-library/README.md).
+- Add one in the Missions section of the Settings page: from an empty form, from the mission library, or from a file that another agent shared.
 - Edit a `missions/<id>/manifest.yaml` file by hand. The harness reads the change and reports an error in the file.
+
+In the Missions section you also edit a mission, by form or as text, and freeze, archive, restore or remove it. An archived mission does nothing, and keeps its folder, memory and data until you restore it.
+
+Share writes a mission to one file, `<name>.mission.json`, that another agent can add. You choose whether its memory and its data go in. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then removes the mission here once you confirm that the file is saved. When you add a mission from a file, the page removes every `gate:allow` and says so. Read the memory and skills of a file from someone else first: the model will read them.
 
 ## Check it
 
@@ -123,4 +143,4 @@ mission-agent status --root ~/agents/ada
 mission-agent dashboard --root ~/agents/ada
 ```
 
-`status` says whether the harness runs and why it is paused. The dashboard shows the missions, the runs, the cost and the waiting approvals.
+`status` says whether the harness runs and why it is paused. The dashboard shows the missions, the runs, the cost and the waiting approvals. It changes nothing. Each part links to the section of the Settings page where you change it.

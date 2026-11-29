@@ -363,7 +363,7 @@ function isFile(path: string): boolean {
 /**
  * Writes the plist, loads it with `launchctl bootstrap` and starts it with `launchctl kickstart`. It refuses when the built program
  * cannot be found, and when a harness for the root runs in the foreground. `callerPid` is the
- * harness that serves the setup page: that one may ask, and the service then starts the harness
+ * harness that serves the Settings page: that one may ask, and the service then starts the harness
  * once the foreground one stops.
  */
 export async function installService(options: ServiceOptions & { callerPid?: number }): Promise<InstallResult> {

@@ -166,6 +166,15 @@ function registryError(err: unknown, what: string): ToolResult {
   return errorResult(`${what} failed: ${errorText(err)}`);
 }
 
+/** Writes one row of the record of changes (§E.2.2), as a change of the mission admin. Never throws. */
+function record(ctx: ToolContext, action: string, target: MissionId, summary: string): void {
+  try {
+    ctx.host.recordChange?.({ source: 'mission-admin', section: 'missions', action, target, summary });
+  } catch {
+    // The record is for the user to read. A failure does not undo the change.
+  }
+}
+
 /** Tells the harness about a change. A failure here does not undo the change, so it is reported, not returned as an error. */
 async function notifyChanged(ctx: ToolContext, id: MissionId): Promise<string> {
   try {
@@ -297,6 +306,7 @@ export async function createMission(ctx: ToolContext, args: CreateArgs): Promise
   } catch (err) {
     return registryError(err, 'The mission');
   }
+  record(ctx, 'create', created.id, `Created the mission ${created.name}.`);
   const notice = await notifyChanged(ctx, created.id);
   return okResult(`Created mission ${created.name} with id ${created.id}, version ${created.version}.${notice}`);
 }
@@ -314,6 +324,7 @@ export async function editMission(ctx: ToolContext, args: EditArgs): Promise<Too
     return registryError(err, 'The change');
   }
   if (edited.version === before) return okResult(`Mission ${edited.name} already had these values. Nothing changed.`);
+  record(ctx, 'edit', edited.id, `Edited ${Object.keys(patch).join(', ')} of ${edited.name}. Now version ${edited.version}.`);
   const notice = await notifyChanged(ctx, edited.id);
   return okResult(
     `Edited mission ${edited.name} (${edited.id}). Changed: ${Object.keys(patch).join(', ')}. It is now version ${edited.version}.${notice}`,
@@ -332,6 +343,7 @@ export async function freezeMission(ctx: ToolContext, args: { mission: string; f
     return registryError(err, 'The status change');
   }
   if (before === status) return okResult(`Mission ${result.name} is already ${status}. Nothing changed.`);
+  record(ctx, args.frozen ? 'freeze' : 'unfreeze', result.id, `Set the status of ${result.name} to ${status}.`);
   const notice = await notifyChanged(ctx, result.id);
   return okResult(`Mission ${result.name} (${result.id}) is now ${status}, version ${result.version}.${notice}`);
 }
@@ -346,6 +358,7 @@ export async function deleteMission(ctx: ToolContext, args: { mission: string })
   } catch (err) {
     return registryError(err, 'The deletion');
   }
+  record(ctx, 'delete', id, `Deleted the mission ${name}.`);
   let cleanUp = '';
   try {
     await ctx.host.cleanUpDeletedMission(id);
@@ -421,6 +434,7 @@ export async function addLibraryMission(
   } catch (err) {
     return registryError(err, 'The mission');
   }
+  record(ctx, 'add-from-library', added.id, `Added the mission ${added.name} from the mission library.`);
   const notice = await notifyChanged(ctx, added.id);
   return okResult(
     `Added the mission ${added.name} from the mission library, with id ${added.id}, version ${added.version}. ` +

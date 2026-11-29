@@ -70,7 +70,7 @@ export function loadConfig(paths: Paths): LoadedConfig {
 }
 
 const FILE_HEADER = [
-  ' The agent configuration (§A.1). The setup page writes this file, and you can edit it by hand.',
+  ' The agent configuration (§A.1). The Settings page writes this file, and you can edit it by hand.',
   ' Only agent_name is required. A missing key takes its default.',
   ' This file holds no secret value and no absolute path. Secrets are in the Keychain.',
 ].join('\n');

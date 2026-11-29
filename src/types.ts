@@ -66,7 +66,11 @@ export interface LoadedConfig {
 
 // ---------------------------------------------------------------- manifest (§A.4)
 
-export type MissionStatus = 'active' | 'frozen';
+/**
+ * `frozen` and `archived` both stop a mission. An archived mission is one the user keeps but no
+ * longer uses: it is also hidden from the lists of the Settings page and the dashboard (§A.4).
+ */
+export type MissionStatus = 'active' | 'frozen' | 'archived';
 
 export interface TriggerSubscription {
   /** A trigger id, such as `trigger:cron`. */
@@ -125,6 +129,14 @@ export interface CodeCatalog {
   validateTriggerParams(sub: TriggerSubscription): string | null;
 }
 
+export interface EditOptions {
+  /**
+   * True when the user edits in person in the Settings page. It allows a change of a system
+   * mission whose manifest is a file, the general agent (§5.2). The mission admin never sets it.
+   */
+  systemFile?: boolean;
+}
+
 /** The valid manifests, kept in memory (§A.4, Mission registry). */
 export interface MissionRegistry {
   /** Every valid manifest, system missions included. */
@@ -145,7 +157,11 @@ export interface MissionRegistry {
    * `sourceDir` holds its `manifest.yaml`, and optionally a `README.md` and a `skills/` folder.
    */
   install(sourceDir: string): Manifest;
-  edit(id: MissionId, patch: Partial<ManifestDraft>): Manifest;
+  edit(id: MissionId, patch: Partial<ManifestDraft>, options?: EditOptions): Manifest;
+  /** Replaces the manifest with a whole YAML text, for the Settings page (§5.2). The id must stay the same. */
+  editText(id: MissionId, text: string, options?: EditOptions): Manifest;
+  /** The text of the manifest file. Undefined for a manifest that is part of the code. */
+  textOf(id: MissionId): string | undefined;
   setStatus(id: MissionId, status: MissionStatus): Manifest;
   /** Removes the mission's folder. The caller removes the session and the approvals. */
   remove(id: MissionId): void;
@@ -207,6 +223,8 @@ export interface ToolHost {
   handOver(fromMissionId: MissionId, target: string): Promise<HandOverResult>;
   /** Called after a mission is created, renamed, frozen or unfrozen, so that surfaces update their list of mission commands. */
   missionChanged(id: MissionId): Promise<void>;
+  /** Writes one row of the record of changes (§E.2.2). Optional for tests. Must not throw. */
+  recordChange?(change: ChangeInput): void;
 }
 
 export interface ToolCatalog extends Pick<CodeCatalog, 'toolIds' | 'actionIds' | 'toolReservedFor'> {
@@ -359,6 +377,8 @@ export interface RunResult {
   retried: boolean;
   /** When the SDK call of the last attempt reached each step (§H). Unset when no call started. */
   timing?: CallTiming;
+  /** The id of the logbook row of the run. Unset when the row could not be written. */
+  runId?: number;
 }
 
 /**
@@ -422,6 +442,78 @@ export interface RunRow {
   status: RunStatus;
   error?: string;
   finalText: string;
+  /** The model of the run. Unset in rows written before version 0.2.4, and when no call started. */
+  model?: string;
+  /** What started the run. Unset in rows written before version 0.2.4. */
+  trigger?: 'chat' | 'events';
+  /** Milliseconds from the start of the SDK call until the process was ready, the first output and the result (§H). */
+  readyMs?: number;
+  firstOutputMs?: number;
+  resultMs?: number;
+  /** For a chat message: milliseconds from its arrival until the answer was sent (§H). */
+  answerMs?: number;
+}
+
+/** A plain model call that is not a run, such as the scope check (§B.3, §E.2.2). It holds no text. */
+export interface ModelCallRow {
+  id?: number;
+  at: string;
+  /** What the call was for, such as `scope check`. */
+  purpose: string;
+  missionId?: MissionId;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  durationMs: number;
+  /** `success` or `failed`. */
+  outcome: string;
+}
+
+/** How one approval request ended (§G). The queue itself forgets a request once it is answered. */
+export interface ApprovalLogRow {
+  id: string;
+  missionId: MissionId;
+  action: string;
+  createdAt: string;
+  endedAt: string;
+  answer: 'approved' | 'rejected' | 'cancelled';
+  /** The reason of a rejection or a cancellation, redacted. */
+  reason?: string;
+}
+
+/** Where a change came from: the Settings page or the mission admin. */
+export type ChangeSource = 'settings' | 'mission-admin';
+
+/** One change, as the caller gives it. The store sets the id and the time. */
+export interface ChangeInput {
+  source: ChangeSource;
+  /** The section of the Settings page, such as `missions` or `admin`. */
+  section: string;
+  /** What was done, such as `edit` or `archive`. */
+  action: string;
+  /** What it was done to, such as a mission id or a configuration key. */
+  target: string;
+  /** A short summary. Never the value of a credential. */
+  summary: string;
+}
+
+/** One row of the record of changes (§E.2.2). */
+export interface ChangeRow extends ChangeInput {
+  id: number;
+  at: string;
+}
+
+/** A filter for the runs of the Audit section and the Cost center. Times are ISO times. */
+export interface RunQuery {
+  since?: string;
+  until?: string;
+  missionId?: MissionId;
+  status?: RunStatus;
+  /** Matched against the input, the final text, the error and the tools. */
+  text?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface QueuedEvent {
@@ -436,8 +528,24 @@ export interface Store {
   // logbook
   insertRun(row: RunRow): number;
   listRuns(filter?: { missionId?: MissionId; limit?: number }): RunRow[];
-  /** Total cost of the runs that started at or after the given ISO time. */
+  /**
+   * Total cost since the given ISO time. Without a mission it counts the runs and the plain
+   * model calls, such as the scope check. With a mission it counts that mission's runs.
+   */
   costSince(isoTime: string, missionId?: MissionId): number;
+  /** The runs that match, newest first. */
+  queryRuns(query: RunQuery): RunRow[];
+  getRun(id: number): RunRow | undefined;
+  /** Stores the answer time of a chat message on its run row (§H). */
+  setRunAnswer(id: number, answerMs: number): void;
+
+  // plain model calls, the approval record and the record of changes (§E.2.2)
+  insertModelCall(row: ModelCallRow): number;
+  listModelCalls(filter?: { since?: string; until?: string; limit?: number }): ModelCallRow[];
+  logApproval(row: ApprovalLogRow): void;
+  listApprovalLog(limit?: number): ApprovalLogRow[];
+  recordChange(change: ChangeInput): ChangeRow;
+  listChanges(filter?: { limit?: number; section?: string }): ChangeRow[];
 
   // session registry (§C.3)
   getSession(missionId: MissionId): string | undefined;

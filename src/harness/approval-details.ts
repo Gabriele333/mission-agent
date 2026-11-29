@@ -142,7 +142,7 @@ async function editDetails(input: Record<string, unknown>, ctx: ApprovalDetailsC
 function freezeDetails(input: Record<string, unknown>, ctx: ApprovalDetailsContext): string {
   const current = findMission(input.mission, ctx);
   const name = current?.name ?? visibleLine(show(input.mission));
-  if (input.frozen === false) return `Makes the frozen mission ${name} active again.`;
+  if (input.frozen === false) return `Makes the ${current?.status === 'archived' ? 'archived' : 'frozen'} mission ${name} active again.`;
   return `Freezes the mission ${name}: it no longer runs, its waiting approvals are cancelled, and its folder is kept.`;
 }
 

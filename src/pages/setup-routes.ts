@@ -15,7 +15,9 @@ import { shellQuote } from '../shell.js';
 import { GROUP_TITLES, runSystemChecks, type SystemCheck, type SystemCheckDeps } from '../system/index.js';
 
 /**
- * The routes of the setup page (chapter 5, §J.1). Every changing route is a POST with a JSON body.
+ * The routes of the first setup, the Integrations section and the Admin pages of the Settings
+ * page (chapter 5, §J.1). Every changing route is a POST with a JSON body, and writes one row of
+ * the record of changes (§E.2.2).
  * A credential value comes in one POST, goes to the secret store through the harness, and is
  * never sent back, logged or written to a file (§J.3). Answers say only whether a value is present.
  */
@@ -24,6 +26,8 @@ export interface PageRoute {
   method: 'GET' | 'POST';
   path: string;
   handler: RouteHandler;
+  /** A body limit of its own. Default: the limit of the server. */
+  maxBodyBytes?: number;
 }
 
 export interface SetupOptions {
@@ -75,8 +79,17 @@ export function signInCommand(sdkConfigDir: string, program: string = terminalCl
   return `CLAUDE_CONFIG_DIR=${shellQuote(sdkConfigDir)} ${program} auth login`;
 }
 
+/** A value of agent.yaml for the record of changes: short, on one line. */
+export function shortValue(v: unknown): string {
+  if (v === null || v === undefined) return 'its default';
+  const t = (typeof v === 'string' ? v : JSON.stringify(v)).replace(/\s+/g, ' ');
+  return t.length > 80 ? `${t.slice(0, 77)}...` : t;
+}
+
 export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
   const paths = h.paths;
+  const record = (section: string, action: string, target: string, summary: string) =>
+    h.recordChange({ source: 'settings', section, action, target, summary });
   let pairing: Pairing = { state: 'idle' };
   let pairAbort: AbortController | undefined;
   let lastLoginCheck: LoginCheck | undefined;
@@ -189,6 +202,9 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
       });
     }
     await h.reloadConfig();
+    const keys = Object.keys(values);
+    const section = keys.length > 0 && keys.every((k) => k === 'model_login') ? 'integrations' : 'admin';
+    record(section, 'configure', keys.join(', '), keys.map((k) => `Set ${k} to ${shortValue(values[k])}.`).join(' '));
     res.json({ ok: true });
   };
 
@@ -201,6 +217,12 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
     const error = writeTexts(paths, texts);
     if (error !== undefined) return fail(res, 400, error);
     await h.reloadConfig();
+    for (const [key, file] of [['corePrompt', 'core-prompt.md'], ['noteParagraph', 'note-paragraph.md']] as const) {
+      const value = texts[key];
+      if (value === undefined || value === null) continue;
+      const empty = typeof value !== 'string' || value.trim() === '';
+      record('admin', 'edit-text', file, empty ? `Removed ${file}, so the default applies.` : `Saved ${file}, ${String(value).length} characters.`);
+    }
     res.json({ ok: true });
   };
 
@@ -246,6 +268,8 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
       return fail(res, 500, `The value of ${id} could not be stored: ${text}`, { id, present: await h.secrets.has(id).catch(() => false) });
     }
     if (id === TELEGRAM_BOT_TOKEN) bot = undefined;
+    // The record names the credential only. The value never goes in it (§J.3).
+    record('integrations', 'set-credential', id, `Stored a value for ${id} in the Keychain.`);
     res.json({ ok: true, id, present: await h.secrets.has(id) });
   };
 
@@ -258,6 +282,7 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
       return fail(res, 500, `The value of ${id} could not be deleted: ${errorText(err)}`);
     }
     if (id === TELEGRAM_BOT_TOKEN) bot = undefined;
+    record('integrations', 'delete-credential', id, `Deleted the value of ${id} from the Keychain.`);
     res.json({ ok: true, id, present: await h.secrets.has(id) });
   };
 
@@ -290,6 +315,7 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
         return finishPairing({ state: 'failed', reason: `The account was found, but agent.yaml could not be saved: ${problems.join(' ')}` });
       }
       await h.reloadConfig();
+      record('integrations', 'telegram-pair', 'telegram', `Paired the Telegram account ${userId}.`);
       finishPairing({ state: 'paired', userId });
     } catch (err) {
       if (err instanceof StoppedError || abort.signal.aborted) finishPairing({ state: 'cancelled', reason: 'The pairing was stopped.' });
@@ -333,6 +359,7 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
       });
     }
     await h.reloadConfig();
+    record('integrations', 'telegram-forget', 'telegram', 'Stopped using Telegram. The bot token stays in the Keychain.');
     if (pairing.state !== 'waiting') pairing = { state: 'idle' };
     res.json({ ok: true });
   };
@@ -367,6 +394,7 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
     try {
       const result = await installService({ ...serviceOptions(), callerPid: process.pid });
       options.log(`The service ${result.plan.label} was installed: ${result.plan.plistPath}`);
+      record('admin', 'install-service', result.plan.label, `Installed the service ${result.plan.label}.`);
       res.json({
         ok: true,
         plistPath: result.plan.plistPath,

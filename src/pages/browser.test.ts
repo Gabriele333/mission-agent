@@ -1,5 +1,5 @@
 import type { AccountInfo } from '@anthropic-ai/claude-agent-sdk';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { terminalClaudeCommand } from '../run/index.js';
@@ -8,7 +8,9 @@ import { textUpdate, USER } from '../surfaces/telegram/test-helpers.js';
 import { SYS_GENERAL } from '../types.js';
 import { COMMON_JS } from './assets/common.js';
 import { DASHBOARD_JS } from './assets/dashboard.js';
-import { SETUP_JS } from './assets/setup.js';
+import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
+import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
+import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { qrEncode } from './qr.js';
 import { pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
 
@@ -60,14 +62,22 @@ function everything(page: Awaited<ReturnType<typeof runPageScript>>): string {
     .join('\n');
 }
 
+/** The scripts of the Settings page, in the order of its HTML file. */
+const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_RECORDS_JS, SETTINGS_START_JS];
+
+/** Opens the Settings page at an address. */
+function settingsPage(r: PagesRig, path = '/settings', extra: Record<string, unknown> = {}) {
+  return runPageScript(r, SETTINGS, { location: { assign: () => undefined, href: '', pathname: path }, ...extra });
+}
+
 const HOSTILE = '<img src=x onerror=alert(1)></script><script>alert(1)</script> "q" \'s\'';
 
-describe('the setup page script', () => {
+describe('the Settings page script: first setup and Admin', () => {
   it('shows the checks of the computer, opens System Settings, and checks again', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
     r.commandAnswers.defaults = { code: 1, stdout: '', stderr: 'The domain/default pair of (x, autoLoginUser) does not exist' };
     r.commandAnswers.pmset = { code: 0, stdout: 'AC Power:\n sleep                10\n autorestart          1\n', stderr: '' };
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings/admin/computer');
     await page.waitForText('What every agent needs');
 
     // The service is not installed, which every agent needs: the top of the page says so.
@@ -97,7 +107,7 @@ describe('the setup page script', () => {
 
   it('goes through the six steps of the first setup', async () => {
     const r = await rig({ account: { apiKeySource: 'ANTHROPIC_API_KEY' } as AccountInfo });
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings');
     await waitForStep(page, 1, 'The agent name');
     expect(page.text()).toContain('The agent is paused.');
 
@@ -162,16 +172,60 @@ describe('the setup page script', () => {
     // The user can finish with a problem still open.
     await page.button('Finish').fire('click');
     await page.waitForText('The first setup is done.');
+    // The first setup ends in the Missions section, and the side bar opens the other sections.
+    expect(page.path()).toBe('/settings/missions');
+    expect(page.find((n) => n.tagName === 'H1' && n.textContent === 'Missions')).toBeDefined();
     expect(page.text()).toContain('This computer needs a change. Not in order: Service.');
-    for (const part of ['Reach the agent', 'Agent', 'Models', 'Limits', 'Telegram', 'Credentials', 'Service', 'Computer']) {
+    // The Missions section holds only missions. How to reach the agent is under Admin, Agent.
+    expect(page.find((n) => n.tagName === 'H2' && n.textContent === 'Reach the agent')).toBeUndefined();
+    const h2 = () => page.app.all().filter((n) => n.tagName === 'H2').map((n) => n.textContent);
+    const pages: [string, string, string[]][] = [
+      ['Agent', '/settings/admin/agent', ['Agent', 'Reach the agent', 'Pause']],
+      ['Models and limits', '/settings/admin/models', ['Models', 'Limits']],
+      ['Computer', '/settings/admin/computer', ['Service', 'Computer']],
+      ['Version', '/settings/admin/version', ['Version']],
+    ];
+    for (const [text, path, parts] of pages) {
+      await link(page, text).fire('click');
+      expect(page.path()).toBe(path);
+      expect(h2()).toEqual(parts);
+    }
+    await link(page, 'Agent').fire('click');
+    expect(page.text()).toContain('mission-agent chat --root');
+    await link(page, 'Integrations').fire('click');
+    for (const part of ['Model login', 'Telegram', 'Credentials']) {
       expect(page.find((n) => n.tagName === 'H2' && n.textContent === part), part).toBeDefined();
     }
-    expect(page.text()).toContain('mission-agent chat --root');
+  });
+
+  it('opens Agent at /settings/admin, and links the banner of the computer to Admin, Computer', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    const page = await settingsPage(r, '/settings/admin');
+    await page.waitForText('Reach the agent');
+    expect(page.find((n) => n.tagName === 'H1' && n.textContent === 'Agent')).toBeDefined();
+    const current = page.find((n) => n.tagName === 'A' && n.getAttribute('aria-current') === 'page');
+    expect(current?.textContent).toBe('Agent');
+    expect(current?.getAttribute('href')).toBe('/settings/admin/agent');
+    // The side bar: four items under the group label Admin, and no item named Admin.
+    expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Admin')).toBeUndefined();
+    expect(page.find((n) => n.tagName === 'P' && n.className === 'nav-label')?.textContent).toBe('Admin');
+    await link(page, 'Admin, Computer').fire('click');
+    expect(page.path()).toBe('/settings/admin/computer');
+  });
+
+  it('keeps the side bar closed during the first setup, and opens the first setup on a new agent at any address', async () => {
+    const r = await rig({ account: { apiKeySource: 'ANTHROPIC_API_KEY' } as AccountInfo });
+    const page = await settingsPage(r, '/settings/cost');
+    await waitForStep(page, 1, 'The agent name');
+    // The items of the side bar are not links while the first setup is open.
+    expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Cost center')).toBeUndefined();
+    expect(page.find((n) => n.tagName === 'SPAN' && n.getAttribute('aria-disabled') === 'true')).toBeDefined();
+    expect(page.text()).toContain('The sections open after the first setup.');
   });
 
   it('shows the errors of the configuration module next to the field', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings/admin/models');
     await page.waitForText('Save limits');
     const field = page.byId('f-triage-switch-confidence');
     field.value = '3';
@@ -186,7 +240,7 @@ describe('the setup page script', () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', account: {} });
     writeFileSync(join(r.root, 'agent.yaml'), 'agent_name: Ada\nmodel_login: subscription\nmax_steps_typo: 3\n');
     await until(() => r.harness.configError() !== undefined, 'the harness to see the invalid file');
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings/integrations');
     await page.waitForText('agent.yaml is invalid.');
     expect(page.text()).toContain('Unknown key "max_steps_typo".');
     expect(page.text()).toContain('The harness keeps the last valid values');
@@ -196,7 +250,7 @@ describe('the setup page script', () => {
   it('starts the sign-in when the user chooses the plan, shows that it waits, and moves on when it ends well', async () => {
     const account: AccountInfo = {};
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: api_key\n', account });
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings');
     await waitForStep(page, 2, 'The model login');
     expect(page.byId('login-api-key').checked).toBe(true);
 
@@ -232,7 +286,7 @@ describe('the setup page script', () => {
 
   it('starts the sign-in with its button, and stops waiting when asked', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\n', account: {} });
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings');
     await waitForStep(page, 2, 'The model login');
     // The plan is already chosen, so arriving at the step starts nothing.
     expect(r.signIns).toHaveLength(0);
@@ -250,7 +304,7 @@ describe('the setup page script', () => {
   it('does not start the sign-in when the user chooses the plan and the login is already ready', async () => {
     // Claude Code already holds a sign-in with a plan, but agent.yaml asks for an API key that has no value.
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: api_key\n', account: { email: 'user@example.com', subscriptionType: 'pro' } });
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings');
     await waitForStep(page, 2, 'The model login');
     page.byId('login-subscription').checked = true;
     await page.byId('login-subscription').fire('change');
@@ -259,10 +313,10 @@ describe('the setup page script', () => {
   });
 });
 
-describe('the Telegram part of the setup page script', () => {
+describe('the Telegram part of the Settings page script', () => {
   it('stores the token, checks the bot by itself, opens the bot with the code, and reports the pairing', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings/integrations');
     await page.waitForText('Create the bot');
 
     // Stage 1: BotFather, in a new tab, and what to send to it.
@@ -310,7 +364,7 @@ describe('the Telegram part of the setup page script', () => {
     expect(page.text()).toContain('Scan it with the camera of your phone, then press Start in Telegram.');
 
     // The QR code holds the same link: the page draws the matrix of the harness, with a quiet zone.
-    const svg = page.find((n) => n.tagName === 'svg');
+    const svg = page.find((n) => n.tagName === 'svg' && n.getAttribute('class') === 'qr');
     const expected = qrEncode(`https://t.me/ada_bot?start=${code}`).rows;
     expect(svg?.getAttribute('viewBox')).toBe(`0 0 ${expected.length + 8} ${expected.length + 8}`);
     expect(svg?.getAttribute('role')).toBe('img');
@@ -333,7 +387,7 @@ describe('the Telegram part of the setup page script', () => {
   it('pairs at once, whether or not Threaded Mode is on for the bot', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', secrets: { [TELEGRAM_BOT_TOKEN]: BOT_TOKEN } });
     r.telegram.script('getMe', () => ({ ok: true, result: { id: 1, is_bot: true, first_name: 'A', username: 'ada_bot', has_topics_enabled: false } }));
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings/integrations');
     // The token is stored already, so the page checks the bot by itself and the pairing starts by itself.
     await page.waitForText('Waiting for you to press Start in Telegram');
     expect(page.text()).toContain('Bot @ada_bot connected');
@@ -345,7 +399,7 @@ describe('the Telegram part of the setup page script', () => {
   it('shows an error of Telegram in plain words, and keeps the token stage open', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
     r.telegram.script('getMe', () => ({ ok: false, error_code: 401, description: 'Unauthorized' }));
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings/integrations');
     await page.waitForText('Create the bot');
     await page.button('I have the token').fire('click');
     const token = page.byId('secret-credential-telegram-bot-token');
@@ -360,7 +414,7 @@ describe('the Telegram part of the setup page script', () => {
   it('in the first setup, pairs the account and moves on to the next step by itself', async () => {
     const account: AccountInfo = {};
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', account });
-    const page = await runPageScript(r, [COMMON_JS, SETUP_JS]);
+    const page = await settingsPage(r, '/settings');
     await waitForStep(page, 2, 'The model login');
     await page.button('Sign in with my Claude plan').fire('click');
     await page.waitForText('Waiting for you to sign in');
@@ -428,6 +482,199 @@ describe('the dashboard script', () => {
     const failedRow = page.find((n) => n.tagName === 'TR' && n.className === 'failed');
     expect(failedRow?.textContent).toContain('failed');
     expect(page.document.title).toBe('Dashboard · Ada');
+    // Each part links to the page of the Settings page where it is changed.
+    expect(link(page, 'Settings: Agent').getAttribute('href')).toBe('/settings/admin/agent');
+    expect(link(page, 'Settings: Version').getAttribute('href')).toBe('/settings/admin/version');
+    expect(link(page, 'Settings: Cost center').getAttribute('href')).toBe('/settings/cost');
     r.harness.approvals.cancelAll('test');
   });
 });
+
+describe('the Missions section script (§5.2)', () => {
+  it('adds a mission, edits it as text, freezes, archives, restores, shares, adds the copy and removes it', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    await r.harness.settle();
+    const page = await settingsPage(r, '/settings/missions');
+    await page.waitForText('All missions');
+    expect(page.text()).toContain('mission-admin');
+
+    await link(page, 'Add a mission').fire('click');
+    expect(page.path()).toBe('/settings/missions/new');
+    await page.waitForText('From an empty form');
+    expect(page.text()).toContain('morning-news');
+    page.byId('m-name').value = 'daily-brief';
+    page.byId('m-description').value = HOSTILE;
+    page.byId('m-instructions').value = 'Write the brief.';
+    page.byId('m-tool-tool-web-search').checked = true;
+    await page.button('Create the mission').fire('click');
+    await page.waitForText('The mission daily-brief is created.');
+    const m = r.harness.registry.getByName('daily-brief');
+    expect(m?.tools).toEqual(['tool:web_search']);
+    expect(page.path()).toBe(`/settings/missions/${m?.id}`);
+    // The hostile description is text, and no element came from it.
+    expect(page.text()).toContain('<img src=x onerror=alert(1)>');
+    expect(page.tags.has('img')).toBe(false);
+    expect(page.tags.has('script')).toBe(false);
+
+    await link(page, 'Edit as text').fire('click');
+    await until(() => page.find((n) => n.id === 'manifest-text') !== undefined, 'the text of the manifest');
+    const area = page.byId('manifest-text');
+    area.value = area.value.replace(/^description: .*$/m, 'description: Edited as text');
+    await page.button('Check and save').fire('click');
+    await page.waitForText('Saved. The mission is now version 2.');
+    expect(r.harness.registry.get(m!.id)?.description).toBe('Edited as text');
+
+    await page.button('Freeze').fire('click');
+    await page.waitForText('The mission is frozen.');
+    await page.button('Archive').fire('click');
+    await page.waitForText('The mission is archived.');
+    expect(r.harness.registry.get(m!.id)?.status).toBe('archived');
+    await page.button('Restore').fire('click');
+    await page.waitForText('The mission is restored.');
+
+    writeFileSync(join(r.root, 'missions', m!.id, 'memory', 'a.md'), 'remember\n');
+    await link(page, 'Share and transfer').fire('click');
+    await page.waitForText('The memory: ');
+    page.byId('share-memory').checked = true;
+    await page.button('Download the shared file').fire('click');
+    await page.waitForText('The browser saves daily-brief.mission.json');
+    expect(page.downloads.map((d) => d.name)).toEqual(['daily-brief.mission.json']);
+    const blob = page.downloads[0]!.content as Blob;
+    expect(blob).toBeInstanceOf(Blob);
+    const shared = await blob.text();
+    expect(JSON.parse(shared).files.map((f: { path: string }) => f.path)).toContain('memory/a.md');
+
+    // The copy is added under another name. The page shows what is in the file first.
+    await link(page, 'Back to the missions').fire('click');
+    await page.waitForText('All missions');
+    await link(page, 'Add a mission').fire('click');
+    await page.waitForText('From a shared file');
+    const input = page.byId('import-file');
+    // The page sends the chosen file as it is.
+    input.files = [new Blob([shared], { type: 'application/json' })];
+    await input.fire('change');
+    await page.waitForText('Read it before you add it.');
+    expect(page.text()).toContain('The name daily-brief is taken by a mission here.');
+    expect(page.text()).toContain('memory/a.md');
+    page.byId('import-name').value = 'daily-copy';
+    await page.button('Add this mission').fire('click');
+    await page.waitForText('The mission daily-copy is added from the shared file. Its id was taken here, so it got a new id.');
+    const copy = r.harness.registry.getByName('daily-copy');
+    expect(readFileSync(join(r.root, 'missions', copy!.id, 'memory', 'a.md'), 'utf8')).toBe('remember\n');
+
+    await link(page, 'Remove').fire('click');
+    await page.waitForText('Removing the mission deletes:');
+    page.byId('remove-name').value = 'wrong';
+    await page.button('Remove the mission').fire('click');
+    await page.waitForText('Type the name of the mission, daily-copy, to remove it.');
+    page.byId('remove-name').value = 'daily-copy';
+    await page.button('Remove the mission').fire('click');
+    await page.waitForText('The mission daily-copy is removed.');
+    expect(page.path()).toBe('/settings/missions');
+    expect(r.harness.registry.getByName('daily-copy')).toBeUndefined();
+  });
+
+  it('asks before a gate:allow is saved, and saves nothing when the user says no', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    await r.harness.settle();
+    let asked = '';
+    let answer = false;
+    const page = await settingsPage(r, '/settings/missions/new', {
+      confirm: (text: string) => {
+        asked = text;
+        return answer;
+      },
+    });
+    await page.waitForText('From an empty form');
+    page.byId('m-name').value = 'runner';
+    page.byId('m-description').value = 'Runs things';
+    page.byId('m-instructions').value = 'Run.';
+    page.byId('m-tool-tool-shell').checked = true;
+    await page.button('Add a gate').fire('click');
+    const gate = page.find((n) => n.tagName === 'SELECT' && n.getAttribute('aria-label') === 'Kind of gate')!;
+    gate.value = 'gate:allow';
+    await gate.fire('change');
+    expect(page.text()).toContain('This action will run with no approval.');
+    page.find((n) => n.tagName === 'SELECT' && n.getAttribute('aria-label') === 'Action of the gate')!.value = 'action:shell.run';
+    await page.button('Create the mission').fire('click');
+    await until(() => asked !== '', 'the question');
+    expect(asked).toContain('adds gate:allow for action:shell.run');
+    expect(r.harness.registry.getByName('runner')).toBeUndefined();
+    answer = true;
+    await page.button('Create the mission').fire('click');
+    await page.waitForText('It runs action:shell.run with no approval.');
+    expect(r.harness.registry.getByName('runner')?.gates).toEqual([{ use: 'gate:allow', for: 'action:shell.run' }]);
+  });
+});
+
+describe('the Cost center and Audit scripts (§5.4, §5.5)', () => {
+  it('shows the totals, the bars and the runs, says what is left out, and gives the CSV file', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    const now = new Date().toISOString();
+    const row = { missionId: SYS_GENERAL, manifestVersion: 1, startedAt: now, endedAt: now, toolsCalled: [], inputTokens: 1000, outputTokens: 200, status: 'success' as const, finalText: 'ok' };
+    r.harness.store.insertRun({ ...row, input: HOSTILE, costUsd: 0.75, model: 'claude-a' });
+    r.harness.store.insertRun({ ...row, input: 'old', costUsd: 0.25 });
+    const page = await settingsPage(r, '/settings/cost');
+    await page.waitForText('Most expensive runs');
+    expect(page.text()).toContain('These are estimates, not charges.');
+    expect(page.byId('cost-totals').textContent).toContain('$1.00');
+    expect(page.byId('cost-models').textContent).toContain('claude-a');
+    expect(page.byId('cost-models').textContent).toContain('model not recorded');
+    expect(page.text()).toContain('A model call that ends before its result arrives has no cost from the SDK, so it counts as 0.');
+    expect(page.text()).toContain('1 run(s) of this period were written before version 0.2.4.');
+    expect(page.tags.has('rect')).toBe(true);
+    await page.button('Download the runs as CSV').fire('click');
+    await page.waitForText('with 2 run(s).');
+    expect(page.downloads[0]?.name).toMatch(/^runs-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/);
+    expect(page.downloads[0]?.content).toContain('claude-a');
+    expect(page.tags.has('img')).toBe(false);
+  });
+
+  it('shows the log, a run with its detail, the record of changes and the observability part', async () => {
+    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+    const now = new Date().toISOString();
+    const id = r.harness.store.insertRun({
+      missionId: SYS_GENERAL,
+      manifestVersion: 1,
+      startedAt: now,
+      endedAt: now,
+      input: 'what is new',
+      toolsCalled: ['WebSearch'],
+      inputTokens: 1,
+      outputTokens: 2,
+      costUsd: 0.5,
+      status: 'failed',
+      error: HOSTILE,
+      finalText: '',
+      resultMs: 1200,
+      answerMs: 1500,
+    });
+    r.harness.recordChange({ source: 'settings', section: 'admin', action: 'configure', target: 'agent_name', summary: 'Set agent_name to "Eve".' });
+    const page = await settingsPage(r, '/settings/audit');
+    await page.waitForText('Set agent_name to "Eve".');
+    expect(page.byId('audit-runs').textContent).toContain('what is new');
+    expect(page.byId('audit-approvals').textContent).toContain('No action waits for your answer.');
+    expect(page.byId('audit-logfile').textContent).toContain('There is no log file.');
+
+    await link(page, MA_TIME(page, now)).fire('click');
+    expect(page.path()).toBe(`/settings/audit/run/${id}`);
+    await page.waitForText(`Run ${id} of agent`);
+    expect(page.text()).toContain('WebSearch');
+    expect(page.text()).toContain('<img src=x onerror=alert(1)>');
+    expect(page.tags.has('img')).toBe(false);
+
+    await link(page, 'Back to the log').fire('click');
+    await page.waitForText('Log of the harness');
+    await link(page, 'Observability').fire('click');
+    await page.waitForText('Answer times and failures, last 30 days');
+    expect(page.byId('health-missions').textContent).toContain('1500 ms');
+    expect(page.byId('health-errors').textContent).toContain('<img src=x');
+  });
+});
+
+/** The text that MA.time shows for a time, read from the first link of the runs table. */
+function MA_TIME(page: Awaited<ReturnType<typeof runPageScript>>, _iso: string): string {
+  const a = page.byId('audit-runs').all().find((n) => n.tagName === 'A');
+  if (a === undefined) throw new Error('No run link.');
+  return a.textContent;
+}

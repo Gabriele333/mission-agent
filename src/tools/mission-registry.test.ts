@@ -303,6 +303,27 @@ describe('freeze_mission', () => {
   });
 });
 
+describe('the record of changes (§5.5)', () => {
+  it('records each change of the mission admin, and nothing for a read or a change that changes nothing', async () => {
+    const m = await created();
+    listMissions(ctx);
+    await editMission(ctx, { mission: m.id, changes: { description: 'A new line' } });
+    await editMission(ctx, { mission: m.id, changes: { description: 'A new line' } });
+    await freezeMission(ctx, { mission: m.id, frozen: true });
+    await freezeMission(ctx, { mission: m.id, frozen: true });
+    await freezeMission(ctx, { mission: m.id, frozen: false });
+    await deleteMission(ctx, { mission: m.id });
+    expect(h.host.recorded.map((c) => `${c.source} ${c.section} ${c.action} ${c.target}`)).toEqual([
+      `mission-admin missions create ${m.id}`,
+      `mission-admin missions edit ${m.id}`,
+      `mission-admin missions freeze ${m.id}`,
+      `mission-admin missions unfreeze ${m.id}`,
+      `mission-admin missions delete ${m.id}`,
+    ]);
+    expect(h.host.recorded[1]?.summary).toContain('version 2');
+  });
+});
+
 describe('delete_mission', () => {
   it('removes the folder, asks the harness to clean up, and reminds the model about outside systems', async () => {
     const m = await created();

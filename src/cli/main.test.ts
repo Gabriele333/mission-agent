@@ -267,7 +267,9 @@ describe('setup and dashboard', () => {
     await h.start();
     const info = JSON.parse(readFileSync(join(root, 'state', 'server'), 'utf8')) as { port: number; token: string };
     for (const [cmd, path] of [
-      ['setup', '/setup'],
+      ['settings', '/settings'],
+      // setup is the older name of settings: it opens the Settings page too.
+      ['setup', '/settings'],
       ['dashboard', '/dashboard'],
     ] as const) {
       const opened: string[] = [];

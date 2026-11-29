@@ -90,6 +90,16 @@ describe('createModelCaller', () => {
     expect(o.env).toEqual({ PATH: '/usr/bin', HOME: '/h', USER: 'u', CLAUDE_CONFIG_DIR: paths.sdkConfigDir });
   });
 
+  it('reports the tokens and the cost of the call, so the harness can count it (§5.4)', async () => {
+    const { d } = deps('subscription', undefined, [async function* () {
+      yield initMsg('s');
+      yield resultMsg({ result: 'ok', cost: 0.0125, inputTokens: 40, outputTokens: 5 });
+    }]);
+    const seen: unknown[] = [];
+    await createModelCaller(d)('x', { model: 'm', effort: 'low', onUsage: (u) => void seen.push(u) });
+    expect(seen).toEqual([expect.objectContaining({ inputTokens: 40, outputTokens: 5, costUsd: 0.0125 })]);
+  });
+
   it('throws a "Not logged in" error that says so', async () => {
     const { d } = deps('subscription', undefined, [async function* () {
       yield initMsg('s');

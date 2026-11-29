@@ -15,9 +15,29 @@ export const DASHBOARD_JS = `'use strict';
   let missionsCache = [];
 
   const parts = {};
+  // The section of the Settings page where each part is changed or seen in more detail.
+  const SETTINGS = {
+    harness: ['admin/agent', 'Agent'],
+    version: ['admin/version', 'Version'],
+    approvals: ['audit', 'Audit'],
+    missions: ['missions', 'Missions'],
+    runs: ['audit', 'Audit'],
+    cost: ['cost', 'Cost center'],
+    memory: ['missions', 'Missions'],
+    code: ['integrations', 'Integrations'],
+  };
+
+  function heading(key, title) {
+    const to = SETTINGS[key];
+    return el('div', { className: 'card-head' }, [
+      el('h2', { text: title }),
+      to ? el('a', { className: 'card-link', href: '/settings/' + to[0], text: 'Settings: ' + to[1] }) : null,
+    ]);
+  }
+
   function section(key, title) {
     const body = el('div', { className: 'section-body' }, el('p', { className: 'muted', text: 'Loading.' }));
-    const node = el('section', { className: 'card', id: 'part-' + key }, [el('h2', { text: title }), body]);
+    const node = el('section', { className: 'card', id: 'part-' + key }, [heading(key, title), body]);
     parts[key] = body;
     return node;
   }
@@ -30,7 +50,7 @@ export const DASHBOARD_JS = `'use strict';
     section('version', 'Version'),
     section('approvals', 'Approvals that wait'),
     section('missions', 'Missions'),
-    el('section', { className: 'card', id: 'part-runs' }, [el('h2', { text: 'Runs' }), runControls, (parts.runs = el('div', { className: 'section-body' }))]),
+    el('section', { className: 'card', id: 'part-runs' }, [heading('runs', 'Runs'), runControls, (parts.runs = el('div', { className: 'section-body' }))]),
     section('cost', 'Cost'),
     section('memory', 'Memory'),
     section('code', 'Tools and triggers'),
@@ -192,7 +212,7 @@ export const DASHBOARD_JS = `'use strict';
         td(state),
         td(String(m.version), 'num'),
         td(last),
-        td(m.nextTimerRun ? MA.time(m.nextTimerRun) : (m.timers.length > 0 ? 'none while frozen' : 'no timer')),
+        td(m.nextTimerRun ? MA.time(m.nextTimerRun) : (m.timers.length > 0 ? 'none while ' + m.status : 'no timer')),
       ]);
     });
     const out = [table([{ text: 'Name' }, { text: 'Description' }, { text: 'Status' }, { text: 'Version', num: true }, { text: 'Last run' }, { text: 'Next timer run' }], rows)];
@@ -285,7 +305,7 @@ export const DASHBOARD_JS = `'use strict';
     ]);
     const rows = d.missions.map(function (m) {
       return el('tr', null, [
-        td(el('div', null, [m.name, m.status === 'frozen' ? ' ' : null, m.status === 'frozen' ? badge('frozen', 'warn') : null])),
+        td(el('div', null, [m.name, m.status !== 'active' ? ' ' : null, m.status !== 'active' ? badge(m.status, 'warn') : null])),
         td(String(m.notes), 'num'),
         td(badge(m.indexLines + ' of ' + d.index.maxLines, level(m.indexLines, d.index.maxLines)), 'num'),
         td(badge(MA.bytes(m.indexBytes) + ' of ' + MA.bytes(d.index.maxBytes), level(m.indexBytes, d.index.maxBytes)), 'num'),
@@ -299,7 +319,7 @@ export const DASHBOARD_JS = `'use strict';
   function codeTable(items) {
     const rows = items.map(function (t) {
       const users = t.missions.length === 0 ? el('span', { className: 'muted', text: 'no mission' }) : el('div', null, t.missions.map(function (m, i) {
-        return el('span', null, [i > 0 ? ', ' : '', m.name, m.status === 'frozen' ? ' (frozen)' : '']);
+        return el('span', null, [i > 0 ? ', ' : '', m.name, m.status !== 'active' ? ' (' + m.status + ')' : '']);
       }));
       const creds = t.credentials.length === 0 ? el('span', { className: 'muted', text: 'none needed' }) : el('div', null, t.credentials.map(function (c) {
         return el('div', null, [el('code', { text: c.id }), ' ', badge(c.present ? 'present' : 'missing', c.present ? 'ok' : 'bad')]);

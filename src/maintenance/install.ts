@@ -260,7 +260,7 @@ async function installLocked(m: Maint, o: InstallOptions, unlock: () => void): P
         m.out('No root folder was given, and nobody can be asked, so the agent is not started.');
         m.out('Choose a folder, then run:');
         m.out(`  ${name} service install --root <folder>`);
-        m.out(`  ${name} setup --root <folder>`);
+        m.out(`  ${name} settings --root <folder>`);
         return 0;
       }
     }
@@ -330,25 +330,26 @@ async function installLocked(m: Maint, o: InstallOptions, unlock: () => void): P
   const inBrowser = o.open && canAsk() && !ssh;
   m.out('');
   if (inBrowser) {
-    m.out('The setup continues in the browser. The setup page also checks the settings of this computer.');
+    m.out('The setup continues in the browser. The Settings page also checks the settings of this computer.');
     m.out(`To check them again later: ${name} check --root ${q}`);
   } else {
     // The check only reads. With a person to ask, it goes through each setting that is not in order.
     m.out('Checking the settings of this computer that the agent depends on.');
     await m.runAttached(m.nodePath, canAsk() ? [cli, 'check', '--guide', '--root', root] : [cli, 'check', '--root', root]);
     m.out(`To check again later: ${name} check --root ${q}`);
-    m.out('The setup page shows the same checks, under Computer.');
+    m.out('The Settings page shows the same checks, under Admin, Computer.');
   }
   m.out('');
 
-  // ---------------------------------------------------------------- the setup page
+  // ---------------------------------------------------------------- the Settings page
 
   if (inBrowser) {
-    m.out('Opening the setup page, where you enter the model login and the rest of the configuration.');
-    if ((await m.runAttached(m.nodePath, [cli, 'setup', '--root', root])) === 0) m.out(`To open it again: ${name} setup --root ${q}`);
-    else m.out(`Open it with: ${name} setup --root ${q}`);
+    m.out('Opening the Settings page, where you enter the model login and the rest of the configuration.');
+    // The command setup is the older name of settings. Every version knows it.
+    if ((await m.runAttached(m.nodePath, [cli, 'setup', '--root', root])) === 0) m.out(`To open it again: ${name} settings --root ${q}`);
+    else m.out(`Open it with: ${name} settings --root ${q}`);
   } else {
-    m.out(`Configure it on the setup page: ${name} setup --root ${q}`);
+    m.out(`Configure it in the Settings page: ${name} settings --root ${q}`);
   }
   m.out(`Chat with it: ${name} chat --root ${q}`);
   return 0;

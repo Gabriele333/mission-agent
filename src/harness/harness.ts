@@ -15,6 +15,7 @@ import {
   type LoginCheck,
   type SignIn,
   type SignInDeps,
+  type ModelCaller,
   type ModelLoginDeps,
   type QueryFn,
   type StartupFn,
@@ -62,6 +63,7 @@ import {
   type LoadedConfig,
   type Manifest,
   type ManifestError,
+  type ChangeInput,
   type MissionId,
   type MissionStatus,
   type SecretStore,
@@ -123,7 +125,7 @@ export interface HarnessOptions {
   configDebounceMs?: number;
   /** The time zone of the date in a run's input. Defaults to the machine's. */
   timeZone?: string;
-  /** Replaces `fetch` for the bot check and the pairing of the setup page. For tests. */
+  /** Replaces `fetch` for the bot check and the pairing of the Settings page. For tests. */
   telegramFetch?: FetchFn;
   /**
    * Looks for a newer release (chapter 7.4). Without it the harness never looks. The command
@@ -184,7 +186,7 @@ export interface Harness {
   refreshSecret(id: string): Promise<void>;
   /** Resolves when the mission changes seen so far are handled and no run is in progress. */
   settle(): Promise<void>;
-  /** The setup page stops the Telegram surface while it pairs the user's account (§5.1). */
+  /** The Settings page stops the Telegram surface while it pairs the user's account (§5.1). */
   telegram: {
     stop(): Promise<void>;
     start(): Promise<void>;
@@ -202,7 +204,7 @@ export interface Harness {
 
   // What the two local pages need (§J). Each of these was added for the pages.
 
-  /** Reads the configuration files now, after the setup page wrote one, and applies them as a change of agent.yaml does. */
+  /** Reads the configuration files now, after the Settings page wrote one, and applies them as a change of agent.yaml does. */
   reloadConfig(): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Writes through the secret store and reads the value again (§A.5). A value is never returned. */
   secrets: {
@@ -212,7 +214,7 @@ export interface Harness {
   };
   /** Checks the model login without a model call, and ends the pause when the login was what kept it (§5.1). */
   checkLogin(): Promise<LoginCheck>;
-  /** The sign-in with a Claude plan that the setup page starts (§A.5). One at a time. `stop()` ends it. */
+  /** The sign-in with a Claude plan that the Settings page starts (§A.5). One at a time. `stop()` ends it. */
   signIn: SignIn;
   /** The tools and triggers of the harness (§A.5, §B.2). */
   catalogs: { tools: ToolCatalog; triggers: TriggerCatalog };
@@ -226,6 +228,22 @@ export interface Harness {
     checkNow(): Promise<ReleaseCheck & { checkedAt?: string }>;
     /** What the last check that got an answer found. */
     last(): ReleaseInfo;
+  };
+  /** Writes one row of the record of changes (§E.2.2). The summary is redacted. Never throws. */
+  recordChange(change: ChangeInput): void;
+  /** What the Missions section of the Settings page does to a mission, with the code of the mission admin and the commands (§5.2). */
+  missions: {
+    /** Call after a change of the registry: the surfaces update the commands, and a stopped mission stops (§A.4.3). */
+    changed(): Promise<void>;
+    /** Removes what belongs to a deleted mission outside its folder, as the mission admin's delete does. */
+    cleanUp(id: MissionId): Promise<void>;
+    /** Stops the run in progress, as /stop does. False when there was none. */
+    stop(id: MissionId): Promise<boolean>;
+    running(): MissionId[];
+    /** Forgets the session, so the next run starts a new conversation (§C.3). Refused while the mission runs. */
+    newSession(id: MissionId): { ok: true } | { ok: false; reason: string };
+    /** Drops the chat messages that wait for a mission, and makes the chat mission current when it was. */
+    forget(id: MissionId): void;
   };
 }
 
@@ -370,7 +388,7 @@ export function createHarness(options: HarnessOptions): Harness {
         paused,
         pauseReason: paused ? pauseReason(rec) : '',
         resumeHint: paused ? resumeHint(rec) : '',
-        setupCommand: `mission-agent setup --root ${shellQuote(paths.root)}`,
+        setupCommand: `mission-agent settings --root ${shellQuote(paths.root)}`,
       };
     },
   });
@@ -449,7 +467,17 @@ export function createHarness(options: HarnessOptions): Harness {
     cleanUpDeletedMission: (id) => inMissionChain(() => cleanUp(id)),
     missionChanged: () => syncMissions(),
     handOver: (from, target) => dispatcher.handOver(from, target),
+    recordChange: (change) => recordChange(change),
   };
+
+  /** One row of the record of changes. A secret value found in the summary is replaced (§A.5). */
+  function recordChange(change: ChangeInput): void {
+    try {
+      store.recordChange({ ...change, summary: safeRedact(change.summary), target: safeRedact(change.target) });
+    } catch (err) {
+      log(`A row of the record of changes could not be written: ${errorText(err)}`);
+    }
+  }
 
   const engine = createRunEngine({
     paths,
@@ -479,7 +507,42 @@ export function createHarness(options: HarnessOptions): Harness {
     sdkConfigDir: options.sdkConfigDir,
     ...(options.queryFn !== undefined ? { queryFn: options.queryFn } : {}),
   };
-  const triage = createTriage({ callModel: createModelCaller(loginDeps), config: cfg });
+  const plainCall = createModelCaller(loginDeps);
+  /**
+   * The scope check is the only plain model call. Each one is a row of the logbook, with its
+   * tokens and cost and no text, so the Cost center and the cost per day limit count it (§E.2.2).
+   */
+  const recordedCall: ModelCaller = async (prompt, opts) => {
+    const started = Date.now();
+    let usage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    let outcome = 'failed';
+    try {
+      const text = await plainCall(prompt, {
+        ...opts,
+        onUsage: (u) => {
+          usage = u;
+        },
+      });
+      outcome = 'success';
+      return text;
+    } finally {
+      try {
+        store.insertModelCall({
+          at: new Date(started).toISOString(),
+          purpose: 'scope check',
+          model: opts.model,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          costUsd: usage.costUsd,
+          durationMs: Date.now() - started,
+          outcome,
+        });
+      } catch (err) {
+        log(`The logbook row of a scope check could not be written: ${errorText(err)}`);
+      }
+    }
+  };
+  const triage = createTriage({ callModel: recordedCall, config: cfg });
 
   // ------------------------------------------------------------ pause blockers (§A.5, §H, §5.1)
 
@@ -502,7 +565,7 @@ export function createHarness(options: HarnessOptions): Harness {
     if (!holder.exists()) {
       return (
         `agent.yaml does not exist in ${paths.root}, so the agent has no name yet. ` +
-        `Set it up in the setup page (mission-agent setup --root "${paths.root}"), ` +
+        `Set it up in the Settings page (mission-agent settings --root "${paths.root}"), ` +
         `or create the file with: mission-agent init --root "${paths.root}" --name <agent name>`
       );
     }
@@ -725,9 +788,9 @@ export function createHarness(options: HarnessOptions): Harness {
         continue;
       }
       if (prev.name !== m.name || prev.status !== m.status || prev.version !== m.version) changed = true;
-      if (prev.status === 'active' && m.status === 'frozen') {
-        // A frozen mission does not run, so nothing of it may wait for the user (§A.4.3).
-        approvals.cancelForMission(m.id, 'the mission was frozen');
+      if (prev.status === 'active' && m.status !== 'active') {
+        // A frozen or archived mission does not run, so nothing of it may wait for the user (§A.4.3).
+        approvals.cancelForMission(m.id, `the mission was ${m.status}`);
         if (engine.running().includes(m.id)) await engine.stop(m.id);
       }
       if (prev.version !== m.version && m.status === 'active') await checkMissionCredentials(m);
@@ -795,7 +858,7 @@ export function createHarness(options: HarnessOptions): Harness {
     }).join('\u0000');
   }
 
-  // A check from the watcher and one from the setup page run one after the other.
+  // A check from the watcher and one from the Settings page run one after the other.
   let configChain: Promise<void> = Promise.resolve();
   function queueConfigCheck(): Promise<void> {
     const run = configChain.then(onConfigChanged);
@@ -1273,5 +1336,20 @@ export function createHarness(options: HarnessOptions): Harness {
     missedTimerRuns: () => [...missed],
     redact: (text) => redactor.redact(text),
     release: { checkNow: checkReleaseNow, last: releaseInfo },
+    recordChange,
+    missions: {
+      changed: () => syncMissions(),
+      cleanUp: (id) => inMissionChain(() => cleanUp(id)),
+      stop: (id) => dispatcher.stopMission(id, 'the user stopped the run in the Settings page'),
+      running: () => engine.running(),
+      newSession(id) {
+        if (engine.running().includes(id) || dispatcher.busy().includes(id)) {
+          return { ok: false, reason: 'The mission has a run in progress. Stop it first, or wait until it ends.' };
+        }
+        store.deleteSession(id);
+        return { ok: true };
+      },
+      forget: (id) => dispatcher.forgetMission(id),
+    },
   };
 }

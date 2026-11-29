@@ -16,7 +16,7 @@ import type { PageRoute } from './setup-routes.js';
  * The Version part of the dashboard (chapter 6): what is installed, the newest release, and two
  * buttons. "Check for updates" runs the release check now. "Install" starts the maintenance
  * program as a separate process, which serves its own progress page (chapter 7.5). These are page
- * routes behind the page token, like the routes of the setup page, so no tool of the agent reaches them.
+ * routes behind the page token, like the routes of the Settings page, so no tool of the agent reaches them.
  */
 
 export interface UpdateRoutesOptions {

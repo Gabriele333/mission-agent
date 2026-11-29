@@ -95,6 +95,60 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    // Version 0.2.4: the model and the timing of each run, the plain model calls, the approval
+    // record and the record of changes (§E.2.2). Old rows keep empty values in the new columns.
+    version: 2,
+    up(db) {
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN model TEXT;
+        ALTER TABLE runs ADD COLUMN run_trigger TEXT;
+        ALTER TABLE runs ADD COLUMN ready_ms INTEGER;
+        ALTER TABLE runs ADD COLUMN first_output_ms INTEGER;
+        ALTER TABLE runs ADD COLUMN result_ms INTEGER;
+        ALTER TABLE runs ADD COLUMN answer_ms INTEGER;
+
+        -- Plain model calls that are not runs, such as the scope check. No text of a message.
+        CREATE TABLE model_calls (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at TEXT NOT NULL,
+          purpose TEXT NOT NULL,
+          mission_id TEXT,
+          model TEXT NOT NULL,
+          input_tokens INTEGER NOT NULL,
+          output_tokens INTEGER NOT NULL,
+          cost_usd REAL NOT NULL,
+          duration_ms INTEGER NOT NULL,
+          outcome TEXT NOT NULL
+        );
+        CREATE INDEX model_calls_at ON model_calls (at);
+
+        -- How each approval request ended (§G).
+        CREATE TABLE approval_log (
+          id TEXT PRIMARY KEY,
+          mission_id TEXT NOT NULL,
+          action TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          ended_at TEXT NOT NULL,
+          answer TEXT NOT NULL,
+          reason TEXT
+        );
+        CREATE INDEX approval_log_ended_at ON approval_log (ended_at);
+
+        -- The record of changes made in the Settings page and by the mission admin.
+        CREATE TABLE changes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at TEXT NOT NULL,
+          source TEXT NOT NULL,
+          section TEXT NOT NULL,
+          action TEXT NOT NULL,
+          target TEXT NOT NULL,
+          summary TEXT NOT NULL
+        );
+        CREATE INDEX changes_at ON changes (at);
+      `);
+    },
+  },
 ];
 
 /** The schema version that this program writes and expects. */

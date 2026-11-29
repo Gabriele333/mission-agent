@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentConfig, ApprovalRequest } from '../types.js';
+import type { AgentConfig, ApprovalLogRow, ApprovalRequest } from '../types.js';
 import { clearStaleApprovals, createApprovalQueue, describeApproval, type ApprovalQueueOptions } from './approvals.js';
 
 function fakeStore() {
   const rows = new Map<string, ApprovalRequest>();
+  const log: ApprovalLogRow[] = [];
   return {
     rows,
+    log,
+    logApproval: (row: ApprovalLogRow) => void log.push(row),
     saveApproval: (req: ApprovalRequest) => void rows.set(req.id, req),
     deleteApproval: (id: string) => void rows.delete(id),
     listApprovals: () => [...rows.values()],
@@ -173,6 +176,29 @@ describe('approval queue', () => {
   });
 });
 
+describe('approval queue: the approval record (§E.2.2)', () => {
+  it('records how each request ended, with the reason redacted', async () => {
+    const { queue, store } = setup({ redact: (t) => t.replaceAll('hidden-value', '[credential:x.key]') });
+    const a = queue.request(call);
+    const b = queue.request(call);
+    queue.answer('apr_1', { kind: 'approved' });
+    queue.answer('apr_2', { kind: 'rejected', reason: 'not with hidden-value' });
+    await Promise.all([a, b]);
+    expect(store.log).toEqual([
+      { id: 'apr_1', missionId: 'm_abc', action: 'action:email.send', createdAt: '2026-11-25T10:00:00.000Z', endedAt: '2026-11-25T10:00:00.000Z', answer: 'approved' },
+      {
+        id: 'apr_2',
+        missionId: 'm_abc',
+        action: 'action:email.send',
+        createdAt: '2026-11-25T10:00:00.000Z',
+        endedAt: '2026-11-25T10:00:00.000Z',
+        answer: 'rejected',
+        reason: 'not with [credential:x.key]',
+      },
+    ]);
+  });
+});
+
 describe('approval queue: redaction', () => {
   const SECRET = 'very-secret-value-123';
   const redact = (t: string) => t.replaceAll(SECRET, '[credential:x.key]');
@@ -224,6 +250,7 @@ describe('clearStaleApprovals', () => {
     store.saveApproval(old);
     expect(clearStaleApprovals(store)).toEqual([old]);
     expect(store.rows.size).toBe(0);
+    expect(store.log).toEqual([expect.objectContaining({ id: 'apr_old', answer: 'cancelled', reason: 'the harness restarted' })]);
     expect(clearStaleApprovals(store)).toEqual([]);
   });
 });

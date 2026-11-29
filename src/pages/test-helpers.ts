@@ -269,9 +269,21 @@ function textNode(text: string): FakeNode {
   return n;
 }
 
+/** A file that a page gave to the browser to save. */
+export interface Download {
+  name: string;
+  /** A text, or a Blob that the harness sent, such as a shared mission. */
+  content: string | Blob;
+  type: string;
+}
+
 export interface PageRun {
   app: FakeNode;
   document: { title: string; hidden: boolean };
+  /** The files the page gave to the browser, in order. */
+  downloads: Download[];
+  /** The path of the address of the page now. */
+  path(): string;
   text(): string;
   find(test: (n: FakeNode) => boolean): FakeNode | undefined;
   byId(id: string): FakeNode;
@@ -301,6 +313,9 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
     getElementById: (id: string) => (id === 'app' ? app : null),
     addEventListener() {},
   };
+  // The Settings page reads its section from the address, and opens another one with pushState.
+  const location = { assign: () => undefined, href: '', pathname: '/settings' };
+  const downloads: Download[] = [];
   const ctx: Record<string, unknown> = {
     document,
     console,
@@ -313,15 +328,32 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
     fetch: (path: string, init: RequestInit = {}) =>
       fetch(`${r.base}${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${r.token}` } }),
     URL,
-    location: { assign: () => undefined, href: '' },
+    Blob,
+    location,
+    history: {
+      pushState(_state: unknown, _title: string, path: string) {
+        (ctx.location as { pathname: string }).pathname = path;
+      },
+    },
+    addEventListener() {},
+    scrollTo() {},
     ...extra,
   };
   ctx.window = ctx;
   createContext(ctx);
-  for (const code of scripts) new Script(code).runInContext(ctx);
+  // The scripts of a page run in order. The last one starts the page, so the files a page saves are
+  // caught before it: each call of MA.download is kept in `downloads`.
+  scripts.forEach((code, i) => {
+    if (i === scripts.length - 1 && ctx.MA !== undefined) {
+      (ctx.MA as Record<string, unknown>).download = (name: string, content: string | Blob, type: string) => downloads.push({ name, content, type });
+    }
+    new Script(code).runInContext(ctx);
+  });
   const run: PageRun = {
     app,
     document,
+    downloads,
+    path: () => String((ctx.location as { pathname?: string }).pathname ?? ''),
     tags,
     text: () => app.textContent,
     find: (test) => app.all().find(test),

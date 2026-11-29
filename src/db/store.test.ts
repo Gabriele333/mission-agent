@@ -434,7 +434,20 @@ describe('openStoreReadOnly', () => {
     track(openStore(dbFile)).close();
     const view = track(openStoreReadOnly(dbFile));
     expect(Object.keys(view).sort()).toEqual(
-      ['close', 'costSince', 'getSession', 'getState', 'listApprovals', 'listRuns', 'missionsWithEvents'].sort(),
+      [
+        'close',
+        'costSince',
+        'getRun',
+        'getSession',
+        'getState',
+        'listApprovalLog',
+        'listApprovals',
+        'listChanges',
+        'listModelCalls',
+        'listRuns',
+        'missionsWithEvents',
+        'queryRuns',
+      ].sort(),
     );
     expect(view).not.toHaveProperty('setState');
   });

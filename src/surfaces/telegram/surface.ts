@@ -234,7 +234,7 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
 
   function requireUser(): number {
     const id = options.userId();
-    if (id === undefined) throw new Error("The user's Telegram account is not set. Pair it on the setup page.");
+    if (id === undefined) throw new Error("The user's Telegram account is not set. Pair it in the Settings page.");
     return id;
   }
 
@@ -790,7 +790,7 @@ export function createTelegramSurface(options: TelegramSurfaceOptions): Surface 
 
   /**
    * The entry for a press on a request that this surface object did not show, because the surface
-   * was stopped and started again (a new bot token, or pairing on the setup page) while the
+   * was stopped and started again (a new bot token, or pairing in the Settings page) while the
    * request waited. The request must still wait in the store, and the press must come from a
    * message that Telegram still lets the bot edit. Undefined otherwise.
    */

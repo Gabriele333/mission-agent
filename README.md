@@ -17,10 +17,11 @@ Built and tested:
 - The safety layer. A run reads only its own folder and `core/`. Every tool call passes one check. An action that changes something outside the agent waits for your approval.
 - Triggers (a timer and the chat), triage of chat messages, and the commands `/mission`, `/stop`, `/pause` and `/resume`.
 - The mission admin, a system mission that creates, edits, freezes and deletes missions from the chat. Every change waits for your approval.
+- The Settings page, where you manage the agent in person: missions (including archive, share and transfer), integrations, cost, the record of changes, and the configuration.
 - Secrets in the macOS Keychain.
-- A chat in the terminal, a setup page and a dashboard. All three are local.
+- A chat in the terminal, the Settings page and a dashboard. All three are local.
 - The mission library: the `library` commands, and the mission admin's tools that list, read and add a published mission.
-- The `check` command and the "Computer" part of the setup page. They read the settings of macOS that the agent depends on, and say what to change.
+- The `check` command and the "Computer" part of the Settings page. They read the settings of macOS that the agent depends on, and say what to change.
 - The maintenance program, which installs, uninstalls, updates and repairs the program. It is copied outside the program folder, so it runs when the program is broken. A real install test runs the install script, git and npm against a test repository in every `npm test`. The update, a failed update, a killed update, a repair and the move from version 0.1.3 were also run on one Mac with a real service and the real `launchctl`.
 - The daily check for a newer release, and the Version part of the dashboard, with its buttons "Check for updates" and "Install".
 
@@ -47,7 +48,7 @@ Not built yet:
 
 You can use your own Claude plan, which is the default, or an API key from the Claude Console.
 
-With a plan, you sign in on Anthropic's own page. The setup page starts Anthropic's own sign-in program, and that program opens the page in your browser. You can also run Anthropic's `claude auth login` command in a terminal instead. The harness shows no sign-in screen of its own. It reads nothing that the sign-in program prints and passes nothing to it. It never asks for the login of your plan, never reads it and never stores it. It sends no request through another server or another account. Claude Code, which comes with the Claude Agent SDK, runs on your computer and talks to Anthropic under your own plan and its limits. You need no other install of Claude Code.
+With a plan, you sign in on Anthropic's own page. The Settings page starts Anthropic's own sign-in program, and that program opens the page in your browser. You can also run Anthropic's `claude auth login` command in a terminal instead. The harness shows no sign-in screen of its own. It reads nothing that the sign-in program prints and passes nothing to it. It never asks for the login of your plan, never reads it and never stores it. It sends no request through another server or another account. Claude Code, which comes with the Claude Agent SDK, runs on your computer and talks to Anthropic under your own plan and its limits. You need no other install of Claude Code.
 
 Your use of Claude through this harness is under your own agreement with Anthropic. Anthropic decides what a plan may be used for, and it has changed those rules before: read its terms for the login you choose. Anthropic has not reviewed this project, and nothing here is a statement by Anthropic.
 
@@ -87,7 +88,7 @@ The service test installs and removes a service for a temporary folder. Set `MIS
 | `src/tools` | The tool catalog and the tools that come with the harness |
 | `src/server`, `src/surfaces` | The local connection, the terminal chat and the Telegram surface |
 | `src/harness` | Start-up, and the dispatcher that decides which run starts when |
-| `src/pages`, `src/service` | The setup page, the dashboard and the macOS service |
+| `src/pages`, `src/service` | The Settings page, the dashboard and the macOS service |
 | `src/maintenance` | The maintenance program: install, uninstall, update, repair, and the progress page of an update |
 | `src/update`, `src/library` | The release check, the copies of the root folder made by an update, and the reader of the mission library |
 | `src/system` | The checks of the computer's settings |

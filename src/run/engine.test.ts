@@ -104,6 +104,10 @@ function registryOf(m: Manifest | undefined): MissionRegistry & { current: Manif
     setStatus: () => {
       throw new Error('not used');
     },
+    editText: () => {
+      throw new Error('not used');
+    },
+    textOf: () => undefined,
     remove: () => {},
   };
   return reg;
