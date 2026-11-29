@@ -75,9 +75,13 @@ window.MAS = window.MAS || { sections: {} };
   }
 
   /** A card of the page with a title, and a state badge next to it when given. */
+  /** A card. state is { kind, text } for a badge after the title, and { action } for a button there, such as "+ New". */
   function card(id, title, items, state) {
-    const head = state
-      ? el('div', { className: 'card-head' }, [el('h2', { text: title }), el('span', { className: 'badge ' + state.kind, text: state.text })])
+    const end = [];
+    if (state && state.text) end.push(el('span', { className: 'badge ' + state.kind, text: state.text }));
+    if (state && state.action) end.push(state.action);
+    const head = end.length > 0
+      ? el('div', { className: 'card-head' }, [el('h2', { text: title }), end.length === 1 ? end[0] : el('div', { className: 'card-head-end' }, end)])
       : el('h2', { text: title });
     return el('section', { className: 'card', id: id }, [head].concat(items));
   }
@@ -1329,7 +1333,11 @@ window.MAS = window.MAS || { sections: {} };
     shield: 'M12 3l7 3v5.5c0 4.5-3 8-7 9.5c-4-1.5-7-5-7-9.5V6Z',
     memory: 'M6 3.5h11.5A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5H6Z M9 3.5v17 M12 8h4 M12 11.5h4',
     tools: 'M14.5 4.2a4 4 0 0 0-4.8 5.3L4.3 14.9a1.9 1.9 0 0 0 2.7 2.7l5.4-5.4a4 4 0 0 0 5.3-4.8l-2.5 2.5l-2.4-.6l-.6-2.4Z',
+    // Three dots in a row: each is a line of no length with a round end.
+    dots: 'M5.5 12h.01 M12 12h.01 M18.5 12h.01',
   };
+  // The icons drawn with a thicker line.
+  const THICK = { dots: '3.2' };
 
   function icon(name) {
     const svg = document.createElementNS(SVG, 'svg');
@@ -1338,7 +1346,7 @@ window.MAS = window.MAS || { sections: {} };
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-width', THICK[name] || '1.8');
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('stroke-linejoin', 'round');
     const path = document.createElementNS(SVG, 'path');
@@ -1346,6 +1354,340 @@ window.MAS = window.MAS || { sections: {} };
     svg.appendChild(path);
     return svg;
   }
+
+
+  // ------------------------------------------------------------ the parts of every list (chapter 5)
+  // Every list of the Settings page has the same parts: a dot for the state before the name, a
+  // shield after the name of a part of the program, "+ New" to add a row, a menu of actions at the
+  // end of each row, and dialogs that ask before a change.
+
+  /** Where a box that floats above the page goes: the body, or the page itself in a test. */
+  function host() {
+    return document.body || document.getElementById('app');
+  }
+
+  function detach(node) {
+    const p = node && (node.parentNode || node.parent);
+    if (p) p.removeChild(node);
+  }
+
+  function focusOn(node) {
+    if (node && typeof node.focus === 'function') node.focus({ preventScroll: true });
+  }
+
+  /** Whether a node is the box or inside it. */
+  function inside(box, node) {
+    for (let n = node; n; n = n.parentNode || n.parent) if (n === box) return true;
+    return false;
+  }
+
+  /**
+   * Places a floating box next to an anchor and inside the window: below it, or above it when there
+   * is no room below. The box is fixed to the window, so no scroll box or card cuts it off.
+   */
+  function place(box, anchor, align) {
+    if (!box.style || typeof anchor.getBoundingClientRect !== 'function') return;
+    const a = anchor.getBoundingClientRect();
+    const w = box.offsetWidth || 0;
+    const h = box.offsetHeight || 0;
+    const vw = window.innerWidth || 0;
+    const vh = window.innerHeight || 0;
+    let left = align === 'end' ? a.right - w : a.left - 8;
+    left = Math.max(8, Math.min(left, vw - w - 8));
+    let top = a.bottom + 6;
+    if (top + h > vh - 8 && a.top - h - 6 >= 8) top = a.top - h - 6;
+    box.style.left = Math.round(left) + 'px';
+    box.style.top = Math.round(Math.max(8, top)) + 'px';
+  }
+
+  // The hover text of a dot. One at a time.
+  let tip = null;
+
+  function hideTip() {
+    if (tip) detach(tip);
+    tip = null;
+  }
+
+  function showTip(anchor, text) {
+    hideTip();
+    tip = el('div', { className: 'tip', attrs: { role: 'tooltip' }, text: text });
+    host().appendChild(tip);
+    place(tip, anchor, 'start');
+  }
+
+  // The colours of the progress page: green done or working, amber running or waiting, red failed,
+  // grey off. "run" is green with a ring: a run in progress.
+  const DOT_KINDS = ['ok', 'warn', 'bad', 'off', 'run'];
+
+  /**
+   * A round dot that shows a state before a name. The text names the state in words, so the dot
+   * never depends on colour alone. It is in the aria-label, and in a box that the page draws on
+   * hover and on focus. The dot can be reached with the keyboard.
+   */
+  function statusDot(kind, text) {
+    const k = DOT_KINDS.indexOf(kind) === -1 ? 'off' : kind;
+    const dot = el('span', { className: 'dot dot-' + k, tabIndex: 0, attrs: { role: 'img', 'aria-label': text, 'data-state': k } });
+    const show = function () { showTip(dot, text); };
+    dot.addEventListener('mouseenter', show);
+    dot.addEventListener('focus', show);
+    dot.addEventListener('mouseleave', hideTip);
+    dot.addEventListener('blur', hideTip);
+    dot.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') hideTip(); });
+    return dot;
+  }
+
+  /** The shield after the name of a part that comes with the program, such as a system mission. */
+  function shieldMark(text) {
+    const label = text || 'Comes with the program';
+    return el('span', { className: 'shield-mark', title: label, attrs: { role: 'img', 'aria-label': label } }, icon('shield'));
+  }
+
+  /** The button that adds a row to a list. target is an address of the page, or a function. */
+  function newButton(thing, target) {
+    const label = 'New ' + thing;
+    if (typeof target === 'string') {
+      return el('a', { href: target, className: 'button new-button', text: '+ New', attrs: { 'aria-label': label }, on: { click: function (ev) { ev.preventDefault(); go(target); } } });
+    }
+    return el('button', { type: 'button', className: 'new-button', text: '+ New', attrs: { 'aria-label': label }, on: { click: target } });
+  }
+
+  // The menu that is open. Only one is open at a time.
+  let openMenu = null;
+
+  function closeMenu(returnFocus) {
+    if (!openMenu) return;
+    const m = openMenu;
+    openMenu = null;
+    detach(m.menu);
+    m.button.setAttribute('aria-expanded', 'false');
+    if (returnFocus) focusOn(m.button);
+  }
+
+  /**
+   * The menu of actions at the end of a row. items are { text, run, danger }. A danger item, such
+   * as Delete, comes last, after a line. Enter or Space opens the menu, the arrow keys move, Escape
+   * closes it and goes back to its button, and a click outside closes it.
+   */
+  function rowMenu(name, items) {
+    const list = items.filter(function (x) { return !!x; });
+    const label = 'Actions for ' + name;
+    const button = el('button', { type: 'button', className: 'row-menu-button', attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label } }, icon('dots'));
+    function open(focusLast) {
+      closeMenu(false);
+      hideTip();
+      const nodes = [];
+      const menu = el('div', { className: 'row-menu', attrs: { role: 'menu', 'aria-label': label } });
+      list.forEach(function (it, i) {
+        if (it.danger && i > 0) menu.appendChild(el('div', { className: 'menu-sep', attrs: { role: 'separator' } }));
+        const item = el('button', { type: 'button', className: 'menu-item' + (it.danger ? ' danger' : ''), tabIndex: -1, text: it.text, attrs: { role: 'menuitem' }, on: { click: function () {
+          closeMenu(true);
+          it.run();
+        } } });
+        nodes.push(item);
+        menu.appendChild(item);
+      });
+      menu.addEventListener('keydown', function (ev) {
+        const at = nodes.indexOf(ev.target);
+        let next = -1;
+        if (ev.key === 'ArrowDown') next = (at + 1) % nodes.length;
+        else if (ev.key === 'ArrowUp') next = (at - 1 + nodes.length) % nodes.length;
+        else if (ev.key === 'Home') next = 0;
+        else if (ev.key === 'End') next = nodes.length - 1;
+        else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeMenu(true);
+          return;
+        } else if (ev.key === 'Tab') {
+          closeMenu(false);
+          return;
+        }
+        if (next !== -1) {
+          ev.preventDefault();
+          focusOn(nodes[next]);
+        }
+      });
+      host().appendChild(menu);
+      openMenu = { menu: menu, button: button };
+      button.setAttribute('aria-expanded', 'true');
+      place(menu, button, 'end');
+      focusOn(nodes[focusLast ? nodes.length - 1 : 0]);
+    }
+    button.addEventListener('click', function () {
+      if (openMenu && openMenu.button === button) closeMenu(true);
+      else open(false);
+    });
+    button.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        open(ev.key === 'ArrowUp');
+      }
+    });
+    return button;
+  }
+
+  if (typeof document.addEventListener === 'function') {
+    // A click outside the open menu closes it.
+    document.addEventListener('mousedown', function (ev) {
+      if (openMenu && !inside(openMenu.menu, ev.target) && !inside(openMenu.button, ev.target)) closeMenu(false);
+    }, true);
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') hideTip(); });
+  }
+  if (typeof window.addEventListener === 'function') {
+    // The menu and the hover text are placed for one place of the page. A scroll or a resize closes them.
+    window.addEventListener('resize', function () { closeMenu(false); hideTip(); });
+    window.addEventListener('scroll', function () { closeMenu(false); hideTip(); }, true);
+  }
+
+  let dialogCount = 0;
+
+  /**
+   * A modal dialog: a title, a body, Cancel and the buttons given. Focus starts on Cancel, and
+   * Escape cancels. Each button is { text, danger, disabled, run(handle) }. handle.close() closes the
+   * dialog, and handle.error(text) shows a problem in it. When the browser has no showModal, as in a
+   * test, the dialog is only opened.
+   */
+  function dialog(o) {
+    closeMenu(false);
+    hideTip();
+    const opener = document.activeElement || null;
+    dialogCount += 1;
+    const titleId = 'dialog-title-' + dialogCount;
+    const errorBox = el('div', { className: 'dialog-error', attrs: { 'aria-live': 'polite' } });
+    const cancel = el('button', { type: 'button', className: 'secondary', text: o.cancelText || 'Cancel' });
+    let closed = false;
+    const handle = {
+      node: null,
+      cancel: cancel,
+      closed: function () { return closed; },
+      close: close,
+      error: function (text) {
+        MA.replace(errorBox, text ? el('p', { className: 'error', attrs: { role: 'alert' }, text: text }) : null);
+      },
+    };
+    const buttons = (o.buttons || []).map(function (b) {
+      const node = el('button', { type: 'button', className: b.danger ? 'danger' : '', text: b.text, disabled: !!b.disabled });
+      node.addEventListener('click', async function () {
+        if (node.disabled) return;
+        node.disabled = true;
+        handle.error(null);
+        try {
+          await b.run(handle);
+        } finally {
+          if (!closed) node.disabled = typeof b.blocked === 'function' ? b.blocked() : false;
+        }
+      });
+      b.node = node;
+      return node;
+    });
+    const box = el('dialog', { className: 'dialog', attrs: { 'aria-labelledby': titleId } }, [
+      el('h2', { id: titleId, text: o.title }),
+      el('div', { className: 'dialog-body' }, o.body || []),
+      errorBox,
+      el('div', { className: 'dialog-actions' }, [cancel].concat(buttons)),
+    ]);
+    handle.node = box;
+    function close(value) {
+      if (closed) return;
+      closed = true;
+      if (typeof box.close === 'function' && box.open) box.close();
+      detach(box);
+      if (opener && opener.isConnected !== false) focusOn(opener);
+      if (o.onClose) o.onClose(value);
+    }
+    cancel.addEventListener('click', function () { close(false); });
+    // Escape: the browser sends cancel to a modal dialog. The key is caught too, for the fallback.
+    box.addEventListener('cancel', function (ev) {
+      ev.preventDefault();
+      close(false);
+    });
+    box.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        close(false);
+      }
+    });
+    host().appendChild(box);
+    if (typeof box.showModal === 'function') box.showModal();
+    else box.open = true;
+    focusOn(cancel);
+    return handle;
+  }
+
+  /** A dialog that asks one question. Resolves with true when the user confirms. */
+  function confirmDialog(title, text, confirmText, danger) {
+    return new Promise(function (resolve) {
+      dialog({
+        title: title,
+        body: Array.isArray(text) ? text : [el('p', { text: text })],
+        buttons: [{ text: confirmText, danger: !!danger, run: function (h) { h.close(true); } }],
+        onClose: function (v) { resolve(v === true); },
+      });
+    });
+  }
+
+  /**
+   * A dialog that deletes something only after the user types its name. The button stays disabled
+   * until the typed text is the name. o.run(typed, handle) does the change, and returns a problem to
+   * show, or nothing to close the dialog.
+   */
+  function typedNameDialog(o) {
+    const input = el('input', { id: 'dialog-typed-name', type: 'text', autocomplete: 'off', spellcheck: false });
+    const differs = function () { return input.value.trim() !== o.name; };
+    const button = {
+      text: o.confirmText,
+      danger: true,
+      disabled: true,
+      blocked: differs,
+      run: async function (h) {
+        if (differs()) return;
+        const problem = await o.run(input.value.trim(), h);
+        if (problem) h.error(problem);
+        else h.close(true);
+      },
+    };
+    const field = el('div', { className: 'field' }, [el('label', { htmlFor: 'dialog-typed-name', text: o.label || 'Type ' + o.name + ' to confirm' }), input]);
+    const d = dialog({ title: o.title, body: (o.body || []).concat([field]), buttons: [button], onClose: o.onClose });
+    input.addEventListener('input', function () { button.node.disabled = differs(); });
+    return d;
+  }
+
+  /** A table of a list. A header { menu: true } is the column of the row menus: empty, with a hidden label. */
+  function listTable(headers, rows, className) {
+    const head = el('tr', null, headers.map(function (h) {
+      if (h.menu) return el('th', { className: 'menu-cell' }, el('span', { className: 'sr-only', text: 'Actions' }));
+      return el('th', { className: h.num ? 'num' : '', text: h.text });
+    }));
+    return el('div', { className: 'table-wrap' + (className ? ' ' + className : '') }, el('table', { className: 'list' }, [el('thead', null, head), el('tbody', null, rows)]));
+  }
+
+  function td(content, className) {
+    return el('td', { className: className || '' }, typeof content === 'string' || typeof content === 'number' ? String(content) : content);
+  }
+
+  /** The first cell of a row: the dot, the name and the shield. */
+  function nameCell(dot, name, shield) {
+    return el('td', { className: 'name-cell' }, el('div', { className: 'name-line' }, [dot, name, shield || null]));
+  }
+
+  /** The last cell of a row: its menu, or nothing. */
+  function menuCell(menu) {
+    return el('td', { className: 'menu-cell' }, menu || null);
+  }
+
+  const ui = {
+    statusDot: statusDot,
+    shieldMark: shieldMark,
+    newButton: newButton,
+    rowMenu: rowMenu,
+    closeMenu: closeMenu,
+    dialog: dialog,
+    confirmDialog: confirmDialog,
+    typedNameDialog: typedNameDialog,
+    listTable: listTable,
+    td: td,
+    nameCell: nameCell,
+    menuCell: menuCell,
+  };
 
   // The sections of this file. The other files add theirs to window.MAS.sections.
   const OWN = {
@@ -1464,6 +1806,7 @@ window.MAS = window.MAS || { sections: {} };
     state: function () { return data; },
     reload: reload,
     route: function () { return route; },
+    ui: ui,
   };
 
   /** What the Missions section shows above its own cards: what the first setup left open. */
@@ -1590,6 +1933,7 @@ window.MAS = window.MAS || { sections: {} };
 
   window.MAS.start = start;
   window.MAS.shell = shell;
+  window.MAS.ui = ui;
 })();
 `;
 

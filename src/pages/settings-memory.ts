@@ -28,7 +28,7 @@ import {
   type MemoryLimitValues,
 } from './memory-notes.js';
 import { shareSources } from './mission-file.js';
-import { buildBundle, sendBuiltShare, type ShareKind } from './share-file.js';
+import { buildZipBundle, sendBuiltShare, type ShareKind } from './share-file.js';
 import type { PageRoute } from './setup-routes.js';
 
 /**
@@ -39,15 +39,18 @@ import type { PageRoute } from './setup-routes.js';
  */
 
 export const MEMORY_SHARE_FORMAT = 'mission-agent.memory';
-const MEMORY_KIND: ShareKind = {
+/** Version 2 is a zip file (0.2.8). Version 1 was JSON. Adding memory from a shared file is not built (5.3). */
+export const MEMORY_SHARE_FORMAT_VERSION = 2;
+export const MEMORY_KIND: ShareKind = {
   format: MEMORY_SHARE_FORMAT,
-  writeVersion: 1,
-  readVersions: [1],
+  zipVersion: MEMORY_SHARE_FORMAT_VERSION,
+  jsonVersions: [1],
   label: 'a shared memory',
   maxContentBytes: 64 * 1024 * 1024,
   maxFileBytes: 90 * 1024 * 1024,
+  maxZipBytes: 70 * 1024 * 1024,
   maxFiles: 2000,
-  pathProblem: (path) => (typeof path === 'string' && path.startsWith('memory/') ? undefined : 'A path of a shared memory starts with memory/.'),
+  pathProblem: (path) => (typeof path === 'string' && path.startsWith('memory/') && path.length > 'memory/'.length ? undefined : 'A path of a shared memory starts with memory/.'),
 };
 
 export interface MemoryRoutesOptions {
@@ -247,7 +250,7 @@ export function memoryRoutes(h: Harness, options: MemoryRoutesOptions = {}): Pag
   const postShare: RouteHandler = (req, res) => {
     const m = missionOf(req, res);
     if (m === undefined) return;
-    const sources = shareSources(paths, m, { memory: true, data: false });
+    const sources = shareSources(paths, m, { skills: false, memory: true, data: false });
     if (!sources.ok) return fail(res, 400, sources.error);
     const files = sources.value.files.filter((f) => f.path.startsWith('memory/'));
     const head = {
@@ -255,7 +258,7 @@ export function memoryRoutes(h: Harness, options: MemoryRoutesOptions = {}): Pag
       program_version: programVersion() ?? 'unknown',
       mission: { id: m.id, name: m.name, description: m.description },
     };
-    const built = buildBundle(MEMORY_KIND, head, files, `${m.name}.memory.json`, 'Archive or delete large notes first.', sources.value.skipped.filter((s) => s.startsWith('memory')));
+    const built = buildZipBundle(MEMORY_KIND, head, files, `${m.name}.memory.zip`, 'Archive or delete large notes first.', sources.value.skipped.filter((s) => s.startsWith('memory')), now());
     if (!built.ok) return fail(res, 400, built.error);
     record('share-memory', m.id, `Wrote the shared memory of ${displayName(m)}: ${built.value.files.length} file(s).`);
     sendBuiltShare(res.raw, built.value, 'Memory');

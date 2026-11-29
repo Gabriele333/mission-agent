@@ -418,6 +418,7 @@ a.button.secondary { background: var(--surface); color: var(--fg); border-color:
 a.button.secondary:hover { background: var(--panel); border-color: var(--muted); }
 button.danger { background: transparent; color: var(--bad); border-color: var(--bad); }
 button.danger:hover { background: var(--bad-bg); }
+button.danger:disabled, button.danger:disabled:hover { background: transparent; color: var(--muted); border-color: var(--line-strong); }
 .actions-quiet > button.quiet:first-child, .login-foot > button.quiet { margin-left: calc(-1 * var(--s2)); }
 .login-foot { margin-top: var(--s2); }
 .login-foot > .status-line { margin: 0; }
@@ -631,10 +632,127 @@ ol.lines .badge { font-family: inherit; }
 mark { background: var(--warn-bg); color: var(--fg); outline: 1px solid var(--warn); border-radius: 2px; padding: 0 1px; }
 .search-hit .lines { margin-top: var(--s2); }
 
+
+/* ---------------------------------------------------------------- the parts of every list (chapter 5) */
+
+/* A dot before a name: green, amber, red or grey, as the progress page. Its text names the state. */
+.dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); cursor: default; }
+.dot:focus { outline: none; }
+.dot:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.dot-ok { background: var(--ok); }
+.dot-warn { background: var(--warn); }
+.dot-bad { background: var(--bad); }
+.dot-off { background: var(--muted); opacity: 0.7; }
+/* A run in progress: green, with a ring that grows and fades. */
+.dot-run { background: var(--ok); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ok); animation: dot-ring 1.6s ease-in-out infinite; }
+@keyframes dot-ring {
+  0%, 100% { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ok); }
+  50% { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ok-bg); }
+}
+.tip {
+  position: fixed;
+  z-index: 40;
+  max-width: 20rem;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.shield-mark { display: inline-flex; flex: none; color: var(--muted); }
+.shield-mark .icon { width: 15px; height: 15px; }
+.name-line { display: flex; align-items: center; gap: var(--s2); white-space: nowrap; }
+.name-line .muted { white-space: normal; }
+table.list td { vertical-align: middle; }
+table.list td.name-cell { min-width: 10rem; }
+th.menu-cell, td.menu-cell { width: 1%; text-align: right; white-space: nowrap; padding-top: 2px; padding-bottom: 2px; }
+.card-head-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.card-head a.button.new-button, .card-head button.new-button { margin: 0; min-height: 36px; padding: 6px 14px; }
+button.row-menu-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 4px;
+  margin: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+button.row-menu-button .icon { width: 20px; height: 20px; }
+button.row-menu-button:hover, button.row-menu-button[aria-expanded="true"] { background: var(--panel); border-color: var(--line); color: var(--fg); }
+.row-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 12rem;
+  padding: var(--s1);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 24px rgba(10, 12, 18, 0.18);
+}
+.row-menu button.menu-item {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 7px 12px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.row-menu button.menu-item:hover, .row-menu button.menu-item:focus { background: var(--panel); outline: none; }
+.row-menu button.menu-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.row-menu button.menu-item.danger { color: var(--bad); }
+.row-menu button.menu-item.danger:hover, .row-menu button.menu-item.danger:focus { background: var(--bad-bg); }
+.menu-sep { height: 1px; margin: var(--s1) 0; background: var(--line); }
+dialog.dialog {
+  width: min(36rem, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  padding: var(--s5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 12px 40px rgba(10, 12, 18, 0.25);
+}
+dialog.dialog::backdrop { background: rgba(10, 12, 18, 0.5); }
+.dialog h2 { margin: 0 0 var(--s4); }
+.dialog .field { margin-bottom: var(--s3); }
+.dialog ul.facts { margin-top: 0; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); }
+.dialog-actions button { margin: 0; }
+.dialog-error:empty { display: none; }
+/* The layers of a shared mission: one row each, with its box, its name and its size. */
+ul.layers { list-style: none; margin: 0 0 var(--s3); padding: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+ul.layers > li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); padding: var(--s2) var(--s3); border-top: 1px solid var(--line); }
+ul.layers > li:first-child { border-top: none; }
+ul.layers label { font-weight: 600; }
+ul.layers .layer-size { color: var(--muted); font-size: 0.85rem; }
+ul.layers > li.absent label { color: var(--muted); font-weight: 500; }
+.summary-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); margin: 0 0 var(--s3); font-size: 0.9rem; }
+.summary-line .dot { margin-right: calc(-1 * var(--s1)); }
+.summary-line .status-word { font-weight: 600; }
+
 @media (max-width: 600px) {
   main { padding: var(--s4) var(--s3) var(--s6); }
   /* The page of a mission shows its description. The list leaves it out on a small screen. */
   .mission-list th:nth-child(2), .mission-list td:nth-child(2) { display: none; }
+  table.list td.name-cell { min-width: 0; }
+  /* The headers and long names wrap, so the menu column stays inside a narrow window. */
+  table.list th { white-space: normal; }
+  table.list .name-line { white-space: normal; gap: var(--s1); }
+  table.list .name-line > * { flex: none; }
+  table.list .name-line > a, table.list .name-line > span:not(.dot):not(.shield-mark) { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
   section.card, .wizard section.card.step { padding: var(--s4); }
   .progress .label { font-size: 0.7rem; }
   .step-title { font-size: 1.3rem; }
@@ -643,6 +761,7 @@ mark { background: var(--warn-bg); color: var(--fg); outline: 1px solid var(--wa
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+  .dot-run { animation: none; }
   .spinner { animation: none; border-top-color: var(--line-strong); }
 }
 `;

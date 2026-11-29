@@ -7,7 +7,7 @@ import { MODEL_API_KEY } from '../secrets/index.js';
 import { SYS_CHAT, SYS_GENERAL, type RunRow } from '../types.js';
 import { MAX_SHARE_FILE_BYTES, MAX_SHARED_CONTENT_BYTES } from './mission-file.js';
 import { csvCell, localDay } from './settings-records.js';
-import { pagesRig, type PagesRig, type RigOptions } from './test-helpers.js';
+import { descriptorOf, pagesRig, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /** The routes of the Settings page (chapter 5), against a real harness with fakes. */
 
@@ -54,9 +54,10 @@ async function created(r: PagesRig, form: Json = FORM): Promise<Json> {
   return res.data.mission;
 }
 
-/** Posts a shared file as the body, as the page does. */
-async function sendFile(r: PagesRig, path: string, file: string): Promise<{ status: number; data: Json }> {
-  const res = await fetch(`${r.base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/json' }, body: file });
+/** Posts a shared file as the body, as the page does: a zip file as its bytes, the older form as JSON. */
+async function sendFile(r: PagesRig, path: string, file: string | Buffer): Promise<{ status: number; data: Json }> {
+  const type = typeof file === 'string' ? 'application/json' : 'application/zip';
+  const res = await fetch(`${r.base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': type }, body: typeof file === 'string' ? file : new Uint8Array(file) });
   return { status: res.status, data: await r.json<Json>(res) };
 }
 
@@ -70,7 +71,7 @@ describe('the Missions section (§5.2)', () => {
     const { data } = await get(r, '/api/settings/missions');
     const sys = Object.fromEntries((data.missions as Json[]).map((m) => [m.id, m.editable]));
     expect(sys).toEqual({ [SYS_CHAT]: false, [SYS_GENERAL]: true, 'sys-mission-admin': false });
-    expect(data.limits).toEqual({ fileBytes: 90 * 1024 * 1024, contentBytes: 64 * 1024 * 1024, files: 2000 });
+    expect(data.limits).toEqual({ fileBytes: 90 * 1024 * 1024, zipBytes: 70 * 1024 * 1024, contentBytes: 64 * 1024 * 1024, files: 2000 });
     expect(data.library.missions.length).toBeGreaterThan(0);
   });
 
@@ -191,12 +192,12 @@ describe('the Missions section (§5.2)', () => {
     // The answer is the shared file itself. The headers name it and count its files.
     const shared = await r.post(`/api/settings/missions/${m.id}/share`, { memory: true, data: true });
     expect(shared.status).toBe(200);
-    expect(shared.headers.get('content-type')).toBe('application/json; charset=utf-8');
-    expect(shared.headers.get('x-mission-file-name')).toBe('daily-brief.mission.json');
+    expect(shared.headers.get('content-type')).toBe('application/zip');
+    expect(shared.headers.get('x-mission-file-name')).toBe('daily-brief.mission.zip');
     expect(shared.headers.get('x-mission-files')).toBe('4');
-    const file = await shared.text();
-    expect(Number(shared.headers.get('content-length'))).toBe(Buffer.byteLength(file));
-    expect(JSON.parse(file)).toMatchObject({ format: 'mission-agent.mission', format_version: 2 });
+    const file = Buffer.from(await shared.arrayBuffer());
+    expect(Number(shared.headers.get('content-length'))).toBe(file.length);
+    expect(descriptorOf(file)).toMatchObject({ format: 'mission-agent.mission', format_version: 3 });
 
     // The page sends the file as the body, and the name in the address.
     const preview = await sendFile(r, '/api/settings/missions/import/preview', file);
@@ -279,10 +280,10 @@ describe('the Missions section (§5.2)', () => {
     const m = await created(r);
     const early = await post(r, `/api/settings/missions/${m.id}/transfer`, { saved: true, name: 'daily-brief' });
     expect(early.status).toBe(409);
-    // A plain share is not step 1 of a transfer.
-    expect((await post(r, `/api/settings/missions/${m.id}/share`, { memory: false, data: false })).status).toBe(200);
+    // A plain share is not step 1 of a transfer. The answer of a share is the zip file itself.
+    expect((await r.post(`/api/settings/missions/${m.id}/share`, { memory: false, data: false })).status).toBe(200);
     expect((await post(r, `/api/settings/missions/${m.id}/transfer`, { saved: true, name: 'daily-brief' })).status).toBe(409);
-    expect((await post(r, `/api/settings/missions/${m.id}/share`, { memory: false, data: false, transfer: true })).status).toBe(200);
+    expect((await r.post(`/api/settings/missions/${m.id}/share`, { memory: false, data: false, transfer: true })).status).toBe(200);
     expect((await post(r, `/api/settings/missions/${m.id}/transfer`, { saved: false, name: 'daily-brief' })).status).toBe(400);
     expect((await post(r, `/api/settings/missions/${m.id}/transfer`, { saved: true, name: 'daily-brief' })).status).toBe(200);
     expect(r.harness.registry.get(m.id)).toBeUndefined();

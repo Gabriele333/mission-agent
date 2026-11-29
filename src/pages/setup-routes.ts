@@ -28,6 +28,8 @@ export interface PageRoute {
   handler: RouteHandler;
   /** A body limit of its own. Default: the limit of the server. */
   maxBodyBytes?: number;
+  /** The route also takes the raw bytes of a body of these types, such as a shared zip file, with this limit. */
+  rawBody?: { types: readonly string[]; maxBytes: number };
 }
 
 export interface SetupOptions {

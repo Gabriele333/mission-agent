@@ -17,7 +17,7 @@ import { fingerprintOf, MAX_TOOL_BYTES, MAX_TOOL_FILES, MAX_TOOL_PATH_CHARS, rea
 import { bodyObject, errorText, fail } from './http.js';
 import { sendBuiltShare } from './share-file.js';
 import type { PageRoute } from './setup-routes.js';
-import { buildToolFile, installTool, MAX_TOOL_SHARE_FILE_BYTES, previewFolder, readToolFile, type IdCheck } from './tool-file.js';
+import { buildToolFile, installTool, MAX_TOOL_SHARE_FILE_BYTES, MAX_TOOL_SHARE_ZIP_BYTES, previewFolder, readToolFile, type IdCheck } from './tool-file.js';
 
 /**
  * The routes of the Tools section of the Settings page (chapter 5.4). The user acts in person,
@@ -34,8 +34,9 @@ export interface ToolRoutesOptions {
   restart?: (args: string[]) => void;
 }
 
-/** The body of an import is the shared tool itself. */
+/** The body of an import is the shared tool itself: JSON of the older form, or the raw bytes of a zip file. */
 export const TOOL_IMPORT_BODY_BYTES = MAX_TOOL_SHARE_FILE_BYTES;
+export const TOOL_IMPORT_RAW_BODY = { types: ['application/zip'], maxBytes: MAX_TOOL_SHARE_ZIP_BYTES } as const;
 
 export type ToolState = 'loaded' | 'broken' | 'archived' | 'restart';
 
@@ -228,7 +229,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
   function ownOf(req: RouteRequest, res: RouteResponse): OwnEntry | undefined {
     const name = req.params.name ?? '';
     if (h.builtinToolIds().includes(`tool:${name}`)) {
-      fail(res, 409, `tool:${name} comes with the harness. It cannot be removed, archived, shared or transferred.`);
+      fail(res, 409, `tool:${name} comes with the harness. It cannot be deleted, archived, shared or transferred.`);
       return undefined;
     }
     const e = isToolName(name) ? ownEntries().find((x) => x.name === name) : undefined;
@@ -313,13 +314,13 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
   };
 
   const postImportPreview: RouteHandler = (req, res) => {
-    const read = readToolFile(req.body, idCheck);
+    const read = readToolFile(req.bytes ?? req.body, idCheck);
     if (!read.ok) return fail(res, 400, read.error);
     res.json({ ok: true, preview: read.value.preview });
   };
 
   const postImport: RouteHandler = (req, res) => {
-    const read = readToolFile(req.body, idCheck);
+    const read = readToolFile(req.bytes ?? req.body, idCheck);
     if (!read.ok) return fail(res, 400, read.error);
     const { preview, files } = read.value;
     if (preview.problems.length > 0 || preview.name === null || preview.id === null || preview.fingerprint === null) {
@@ -408,7 +409,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     if (using.length > 0) {
       const r = await unlist(e.id);
       if (r.problems.length > 0) {
-        fail(res, 409, 'The tool was not removed, because a mission could not be changed.', { problems: r.problems });
+        fail(res, 409, 'The tool was not deleted, because a mission could not be changed.', { problems: r.problems });
         return undefined;
       }
       unlisted = r.done;
@@ -422,7 +423,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     const e = ownOf(req, res);
     if (e === undefined) return;
     const body = bodyObject(req.body);
-    if (body?.id !== e.id) return fail(res, 400, `Type the id of the tool, ${e.id}, to remove it.`);
+    if (body?.id !== e.id) return fail(res, 400, `Type the id of the tool, ${e.id}, to delete it.`);
     if (e.folder === null) return fail(res, 409, `The folder of ${e.id} is gone already. It stays loaded until the next start.`);
     const done = await removeTool(e, body?.alsoFromMissions === true, res);
     if (done === undefined) return;
@@ -450,10 +451,10 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     const body = bodyObject(req.body);
     const at = shared.get(e.name);
     if (at === undefined || now().getTime() - at > windowMs) {
-      return fail(res, 409, 'Do step 1 first: download the file for the transfer. A transfer removes the tool only after that download, in the last 30 minutes.');
+      return fail(res, 409, 'Do step 1 first: download the file for the transfer. A transfer deletes the tool here only after that download, in the last 30 minutes.');
     }
     if (body?.saved !== true) return fail(res, 400, 'Confirm that the shared file is saved.');
-    if (body?.id !== e.id) return fail(res, 400, `Type the id of the tool, ${e.id}, to remove it here.`);
+    if (body?.id !== e.id) return fail(res, 400, `Type the id of the tool, ${e.id}, to delete it here.`);
     if (e.folder === null) return fail(res, 409, `The folder of ${e.id} is gone already.`);
     const done = await removeTool(e, body?.alsoFromMissions === true, res);
     if (done === undefined) return;
@@ -488,8 +489,8 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     { method: 'GET', path: '/api/settings/tools', handler: getList },
     { method: 'POST', path: '/api/settings/tools/folder/preview', handler: postFolderPreview },
     { method: 'POST', path: '/api/settings/tools/folder/add', handler: postFolderAdd },
-    { method: 'POST', path: '/api/settings/tools/import/preview', handler: postImportPreview, maxBodyBytes: TOOL_IMPORT_BODY_BYTES },
-    { method: 'POST', path: '/api/settings/tools/import', handler: postImport, maxBodyBytes: TOOL_IMPORT_BODY_BYTES },
+    { method: 'POST', path: '/api/settings/tools/import/preview', handler: postImportPreview, maxBodyBytes: TOOL_IMPORT_BODY_BYTES, rawBody: TOOL_IMPORT_RAW_BODY },
+    { method: 'POST', path: '/api/settings/tools/import', handler: postImport, maxBodyBytes: TOOL_IMPORT_BODY_BYTES, rawBody: TOOL_IMPORT_RAW_BODY },
     { method: 'POST', path: '/api/settings/restart', handler: postRestart },
     { method: 'GET', path: '/api/settings/tools/:name', handler: getOne },
     { method: 'POST', path: '/api/settings/tools/:name/missions', handler: postMissions },

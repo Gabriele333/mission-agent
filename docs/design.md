@@ -1130,7 +1130,7 @@ The dashboard shows the state of the agent. It changes nothing in the agent. Its
 - A user can reach the pages from another computer through an SSH tunnel, with a forwarded port equal to the harness's port. `mission-agent dashboard --no-open` prints the address to open there. The page then survives a restart too, because the port stays the same. A harness started in the SSH session opens nothing (see above). A harness started by the service on the agent's computer opens its dashboard on that computer's screen, not through the tunnel.
 - Neither page shows the value of a credential. A value goes straight to the Keychain (§A.5).
 - The dashboard changes no file, no setting and no mission. Its two buttons for releases are page routes behind the token, like those of the Settings page. No tool of the agent can reach a page route.
-- Every route that changes something is a POST request behind the token or a page session, with a JSON body. The harness checks the Host of every request and the Origin of every request that changes something, whether it carries the token or a page session. Each page shows every text as text, never as HTML, and the content policy of the page allows no script but the page's own files.
+- Every route that changes something is a POST request behind the token or a page session, with a JSON body. The routes that read a shared zip file also take its raw bytes, with the type `application/zip` (5.2). A browser asks the server first before another site sends that type. The harness sends no header that allows another site, and it checks the Origin of the request as for any change. The harness checks the Host of every request and the Origin of every request that changes something, whether it carries the token or a page session. Each page shows every text as text, never as HTML, and the content policy of the page allows no script but the page's own files.
 - Three things never pass through a model: the check of the sender, a command and the answer to an approval (§B.1, §G). A change made in the Settings page does not pass through a model either.
 - The progress page of an update is served by the maintenance program, not by the harness, because the update stops the harness (chapter 7.5). It follows the same rules: 127.0.0.1 only, its own token, the same checks of the request, and the same strict policy for the content of the page. It has no page sessions: its cookie holds its own token, and it ends with the page.
 - The harness program has three commands that connect to the harness. `settings` and `dashboard` open their page in the browser, with the token. `setup` is another name for `settings`. `chat` opens the terminal chat (§F.1). A fourth command, `end-page-sessions`, ends every page session. It asks the harness when the harness runs, and writes the database when it does not.
@@ -1399,6 +1399,22 @@ Every change in the page is made by the user in person, behind the token or a pa
 
 A new value applies from the next run. A change to the agent name, to the core system prompt or to the paragraph about saving notes reaches every mission at its next run, in the same session (§C.3). If the configuration file is edited by hand and becomes invalid, the page shows the error and the harness keeps the last valid values (§H).
 
+**The lists.** Every list of the page has the same parts: the missions (5.2), the notes of a mission (5.3), the tools (5.4) and the MCP servers (5.4, 5.5). The dashboard is not one of them (chapter 6).
+
+- A dot before the name shows the state. Its colours are the ones of the progress page: green for a state that works, amber for a state that waits, red for a problem and grey for a state that is off. The dot has a text that names the state in words, so the colour is never the only sign. The page shows the text when the pointer is on the dot and when the dot has the focus. A screen reader reads it as the label of the dot. A dot of a run in progress has a ring, which does not move when the system asks for reduced motion. The table below gives the colour of each state. A note has no dot.
+- A shield after the name marks a part that comes with the program: a system mission or a tool of the harness. Its text says so.
+- "+ New" adds a row. Its label names the list: "New mission", "New tool", "New MCP server" or "New note". "Add a timer" and "Add a gate" in the mission form keep their names, because they add a part of a form, not a row.
+- A menu at the end of each row holds the actions of the row. Its button shows three dots and is labelled "Actions for" and the name of the row. Enter or Space opens the menu, the arrow keys move in it, and Escape closes it and gives the focus back to its button. A click outside closes it. Only one menu is open at a time. Delete is the last item, after a line, in red. A part of the program has only the items that apply to it.
+- A change that cannot be undone asks first in a dialog of the page. Its focus starts on Cancel, and Escape cancels. Delete of a mission, a tool or a server asks the user to type its name, and its button stays disabled until the typed text is the name. Delete of a note and Archive ask with a plain question. A change that can be undone in one step, such as Freeze, acts at once, and the list shows the new state.
+
+The page says Delete for a mission, a tool, a server and a note. The routes of the harness keep their names, such as `/remove`.
+
+| List | Green | Amber | Red | Grey |
+| --- | --- | --- | --- | --- |
+| Missions | active, or a run in progress (with the ring) | frozen | | archived |
+| Own tools | loaded | waits for a restart | broken | archived |
+| MCP servers | enabled and working | enabled, tools not read yet | enabled with an error, or a file that cannot be used | disabled |
+
 ### 5.1 First setup
 
 The user installs the harness program and runs its `settings` command. No agent configuration file exists yet, so the harness starts paused (§H) and the page opens. The first setup opens inside the Settings page when the agent has no name or no model login that works. The side bar is disabled while it shows. The page asks for six things, in this order:
@@ -1418,7 +1434,11 @@ The page does not test a credential. A wrong model credential shows on the first
 
 The Missions section manages the missions directly. It uses the registry functions of the mission admin (§4.2.1), so a manifest that the page writes is checked in the same way, and the harness increases its version (§A.4).
 
-**The list.** For each mission, the list shows its display name (§B.1), its description, its status and version, its last run with the outcome, its next timer run and its cost this month. Archived missions are hidden until the user turns on the filter that shows them. A system mission carries a mark.
+**The list.** The list has four columns: the name, the description, the next timer run and the cost this month. The name is the display name (§B.1), after the dot of its status and before the shield of a system mission. The text of the dot names the status, a run in progress, the version and the last run with its outcome, such as "Active. Version 1. Last run 2026-11-28 18:08, success." The system missions come first, in this order: the chat mission, the general agent, the mission admin and self-improve. The other missions follow by display name, in an order that ignores case and reads numbers as numbers, so `b2` comes before `b10`. The harness sorts the list. Archived missions are hidden until the user turns on the filter that shows them.
+
+The menu of a mission holds Edit, Share, Transfer, Freeze or Unfreeze, Archive or Restore, and Delete. The menu of a system mission holds Edit, or Open when the page cannot edit it.
+
+**One mission.** The page of a mission has a line under its name: the dot and the status in words, the version, the last run with its outcome, the next run and the cost this month. Below are the tabs Edit, Edit as text, Share and transfer, and Delete.
 
 **Add.** There are three ways to add a mission: from an empty form, from the mission library that came with the program (chapter 7.7), and from a shared file (below). A mission from the library is added as the `library add` command adds it.
 
@@ -1428,27 +1448,43 @@ The Missions section manages the missions directly. It uses the registry functio
 
 **Archive and restore.** Archive sets the status to `archived` (§A.4), and restore sets it back to `active`. An archived mission keeps its folder and its session. As for a freeze, its waiting approvals are cancelled and a run in progress is stopped.
 
-**Remove.** Remove deletes the mission as the mission admin's delete does (§4.2.1). The page first lists what is removed and what stays, and the user types the mission's name to confirm.
+**Delete.** Delete deletes the mission as the mission admin's delete does (§4.2.1). The dialog lists what is deleted and what stays, and the user types the mission's name to confirm.
 
-**System missions.** The page shows them. It edits only the one that has a manifest file, the general agent, and only within the rules of its manifest (§4.1). It never removes, archives, shares or transfers a system mission.
+**System missions.** The page shows them. It edits only the one that has a manifest file, the general agent, and only within the rules of its manifest (§4.1). It never deletes, archives, shares or transfers a system mission.
 
-**Share.** Share writes a copy of the mission to one file, which the browser downloads. The user chooses what goes in. The manifest and the skills always go in. The memory, the data and the own tools that the mission lists (chapter 7.6) go in when the user ticks them. The file never holds a secret value, the session or the logbook rows.
+**Share.** Share writes a copy of the mission to one zip file, which the browser downloads. The user chooses what goes in, by layer, in a dialog or in the tab. The manifest always goes in, with the mission's `README.md`. The skills are ticked at first. The memory, the data and the own tools that the mission lists (chapter 7.6) go in when the user ticks them. The dialog shows the number of files and the size of each layer. A file with the manifest alone is allowed. The file never holds a secret value, the session or the logbook rows.
 
-**Transfer.** Transfer moves the mission to another agent in two steps. First the browser downloads the same file as for Share. Then the page asks the user to confirm that the file is saved, and to type the mission's name. Only then is the mission removed here, as by Remove. Step 2 is open for 30 minutes after the download of step 1. A download with Share does not open it. When the file holds the mission's own tools, step 2 also removes each of those tools that no other mission lists, as Remove does in Tools (5.4). The page names the tools that stay because another mission lists them.
+**Transfer.** Transfer moves the mission to another agent in two steps, with the same choice of layers. First the browser downloads the same file as for Share. Then the page asks the user to confirm that the file is saved, and to type the mission's name. Only then is the mission deleted here, as by Delete. Step 2 is open for 30 minutes after the download of step 1. A download with Share does not open it. When the file holds the mission's own tools, step 2 also deletes each of those tools that no other mission lists, as Delete does in Tools (5.4). The page names the tools that stay because another mission lists them.
 
-**Add from a shared file.** The user chooses a file. Before anything is written, the page shows the manifest and the list of files in it. Six rules apply:
+**Add from a shared file.** The user chooses a file. An import always adds a new mission. It never replaces one. Before anything is written, the page shows the layers in the file, each with its number of files and its size, and a box for the skills, the memory, the data and the own tools. A layer that the file does not hold says "not in this file". Only the ticked layers are added. The page also shows the manifest and the list of files. These rules apply:
 
-- Every path in the file is checked. It is relative, uses `/` between its parts, has no `.` or `..` part and no empty part, and starts with `manifest.yaml`, `README.md`, `skills/`, `memory/`, `data/` or `tools/<name>/`. Two paths that differ only in case are refused, because the disk of a Mac does not tell them apart. The harness writes each file as a new regular file, and writes nothing outside the new mission's folder.
-- The files in a shared file add up to at most 64 MB, and there are at most 2,000 of them. The shared file itself is at most 90 MB, because base64 makes the content a third larger. The harness checks the sizes that the file states before it decodes anything. Each file carries its SHA-256, and a file whose content does not match is refused. Share refuses to write a file over these limits, and says to leave out the data.
+- Every path in the file is checked. It is relative, uses `/` between its parts, has no `.` or `..` part and no empty part, and starts with `manifest.yaml`, `README.md`, `skills/`, `memory/`, `data/` or `tools/<name>/`. A path must also belong to a layer that the file says it holds. Two paths that differ only in case or in their Unicode form are refused, because the disk of a Mac does not tell them apart. The harness writes each file as a new regular file, and writes nothing outside the new mission's folder.
+- The files in a shared file add up to at most 64 MB, and there are at most 2,000 of them. The zip file itself is at most 70 MB. Share refuses to write a file over these limits, and says to leave out the data. The reader rules of the shared file are below.
 - Every `gate:allow` of the manifest is removed, and the page names each one. The user decides again which actions run with no approval, as for the mission library (chapter 7.7).
-- An id that this agent already uses is not overwritten: the mission gets a new id. A name that is taken is refused, and the page asks for another name.
+- An id that this agent already uses is not overwritten: the mission gets a new id. When the name is taken, the page says so and shows a field for another name. A mission that does not load yet, such as one that waits for a restart, still holds its name. The registry checks the new name as any name.
 - The page says that the memory and the skills in the file are text that the model will read. The user reads them before adding a mission from someone else.
-- An own tool in the file is code that runs inside the harness with the harness's own access (chapter 7.6). The page names each tool, shows this warning, and asks the user to type the id of each tool that is new here. A tool whose id this agent already has is not written: the one here stays, and the page says so. A new tool is written to `tools/<name>/` with the rules of the Tools section (5.4), and loads at the next start of the harness. Until then the new mission does not load, and the Missions section says that its tool waits for a restart.
+- An own tool in the file is code that runs inside the harness with the harness's own access (chapter 7.6). When the user ticks the tools, the page names each tool, shows this warning, and asks the user to type the id of each tool that is new here. A tool whose id this agent already has is not written: the one here stays, and the page says so. A new tool is written to `tools/<name>/` with the rules of the Tools section (5.4), and loads at the next start of the harness. Until then the new mission does not load, and the Missions section says that its tool waits for a restart.
+- Without the tools layer, no tool is written. The rule of §A.4 then applies to a tool that this agent does not have: the mission is refused, and the page says so before the user adds it. The same applies to a tool that the manifest lists and that neither this agent nor the file has. A tool whose folder is in `tools/` here and waits for a restart counts as one this agent has: the mission is added, and it loads with the tool at the next start.
 - A shared file never carries a connected MCP server (§A.5), because a connection belongs to one agent and its program may not exist here. When the manifest lists a `tool:mcp_<name>` that is not connected here, the page names each such server before anything is written, and says that the mission loads once the user connects a server of that name in Integrations (5.5). The mission is added, and it does not load until then. Its gates may name the actions of the server, which exist once its tools are read.
 
 The new mission gets version 1. It is active, unless the file says that it is frozen.
 
-**The shared file.** The file is JSON, and its name ends in `.mission.json`. It has these fields: `format`, which is `mission-agent.mission`; `format_version`, which is 2; `created_at`; `program_version`; `mission`, with the id, the name and the description; `contains`, which says whether the memory, the data and the own tools are in it; `tools`, with the id of each own tool in it; and `files`. Each file has its `path` relative to the mission's folder, its `size`, its `sha256` and its `content_base64`. The harness writes and reads the file with Node.js alone, and unpacks nothing with another program. It reads format versions 1 and 2. A file of version 1, written before version 0.2.5, holds no tools. It refuses a file with another format number.
+**The shared file.** The file is a zip file, and its name ends in `.mission.zip`. Its first entry is `mission-agent.json`, the descriptor, with these fields: `format`, which is `mission-agent.mission`; `format_version`, which is 3; `created_at`; `program_version`; `mission`, with the id, the name and the description; `contains`, which says whether the manifest, the skills, the memory, the data and the own tools are in it; `tools`, with the id of each own tool in it; and `files`. Each file of the list has its `path` relative to the mission's folder, its `size` and its `sha256`. The plain files follow the descriptor: `manifest.yaml`, `README.md`, `skills/`, `memory/`, `data/` and `tools/<name>/`. Each entry is stored, or compressed with deflate when that makes it smaller. The harness writes and reads the file with Node.js alone, and unpacks nothing with another program.
+
+**The reader rules.** The harness treats every zip file as hostile. It reads the whole file before it writes anything, and keeps the staging folder of the import in `state/` until the mission is added. It refuses:
+
+- an encrypted entry, a compression method other than stored (0) or deflate (8), zip64, and a file split over more than one disk;
+- a file that is cut off, an end record that is not the last 22 bytes of the file (a zip comment, or bytes added after the central directory), and more entries than the limit;
+- an entry whose local header has no signature, or another name or method than its entry in the central directory, and two entries that share bytes. The harness reads the entries from the central directory;
+- a name that does not pass the path rules above, and a name that is in the file twice, also by case or by Unicode form;
+- a link, and any entry that is not a regular file. A folder entry is ignored;
+- a file whose first entry is not the descriptor. Every other entry must be in the list of the descriptor with the same size, and every file of the list must be an entry. An extra entry, such as `__MACOSX/` or `.DS_Store`, is refused with the message that the file was changed after it was shared.
+
+The sizes that the central directory states are added up before anything is inflated, and the file is refused when they pass 64 MB. Each entry is inflated with its stated size as the largest output, so it can never grow past it. Its length, its CRC-32 and its SHA-256 are checked after. Every `gate:allow` is removed and named, as above.
+
+**The older JSON form.** A file that starts with `{` is read as the JSON form of versions 0.2.7 and earlier: a mission of format version 1 or 2, with each file in base64 in `content_base64`. The same limits apply, with 90 MB for the JSON file. A file of version 1, written before version 0.2.5, holds no tools. The harness refuses a file with another format number, and a file that is neither a zip file nor JSON.
+
+**The routes.** The routes that preview and add a shared mission take the raw bytes of a zip file, with the type `application/zip`, or the JSON of the older form. The harness enforces the size limit of each while it reads the body: 70 MB for a zip file and 90 MB for JSON. The layers to add are a parameter of the address, and so is the name of the new mission.
 
 ### 5.3 Memory
 
@@ -1478,10 +1514,12 @@ The section has four tabs: Map, What the model sees, Search and Edit. The first 
 - Edit changes the text of the note and its index line. The index line must still link to the note's file.
 - Delete removes the file and its index line.
 - Archive moves the file to `archive/memory/<mission id>/` and removes its index line, which the harness keeps with the archived note. No run can read the `archive/` folder (§E.2.3), so the model does not see an archived note. Restore puts the file and its line back. It refuses when a note of the same name exists, or when the index would pass its limit.
-- Share gives the browser a copy of the note's file.
-- Transfer moves the note and its index line to another mission. It refuses when that mission has a note of the same name, or has a run in progress.
+- Download gives the browser a copy of the note's file.
+- Move to another mission moves the note and its index line to another mission. It refuses when that mission has a note of the same name, or has a run in progress.
 
-**Manage.** Share writes the mission's whole `memory/` folder to one file, `<name>.memory.json`. It has the form of the shared mission file (5.2), with the format `mission-agent.memory`, `format_version` 1 and the paths below `memory/`. Adding memory from such a file is not built: a shared mission carries its memory to another agent (5.2). Clear deletes every file in the mission's `memory/` folder and leaves an empty index. The user types the mission's name to confirm. The archived notes stay.
+The list of notes has "+ New" and a menu on each row with Edit, Move to another mission, Download, Archive and Delete. An archived note has Restore and Delete. Delete asks first in a dialog.
+
+**Manage.** Share writes the mission's whole `memory/` folder to one zip file, `<name>.memory.zip`. It has the form of the shared mission file (5.2), with the format `mission-agent.memory`, `format_version` 2 and the paths below `memory/`. Version 1 of this format was JSON. Adding memory from such a file is not built: a shared mission carries its memory to another agent (5.2). Clear deletes every file in the mission's `memory/` folder and leaves an empty index. The user types the mission's name to confirm. The archived notes stay.
 
 **A run in progress.** The model may be writing the same files. The page therefore refuses every change to a mission's memory while that mission has a run in progress. It says to wait until the run ends, or to stop the run in Missions.
 
@@ -1491,10 +1529,10 @@ The section has four tabs: Map, What the model sees, Search and Edit. The first 
 
 The Tools section lists every tool of the agent, and manages the user's own tools (chapter 7.6). The user adds an own tool in person, from a folder on this computer or from a shared file. The page has no code editor. No model can add or change a tool, the mission admin included (§4.2).
 
-**The list.** Each tool has one row: its kind, its id, its operations with their action ids and their marks, read or change (§A.5), its credentials with whether a value is present, the missions that list it, and its state. There are three kinds: a tool that comes with the harness, an own tool, and an MCP server that the user connects. The row of an MCP server links to its page in Integrations (5.5), where it is managed. The state of an own tool is one of four:
+**The list.** Each tool has one row: its id with the dot of its state, its operations with their action ids and their marks, read or change (§A.5), its credentials with whether a value is present, the missions that list it, and its menu. There are three kinds, each in its own list with "+ New": an own tool, an MCP server that the user connects, and a tool that comes with the harness, which has the shield. The row of an MCP server links to its page in Integrations (5.5), where it is managed, and has the dot and the menu of 5.5. The menu of an own tool holds Open, Share, Transfer, Archive or Restore, and Delete. The menu of a tool of the harness holds Open only. The state of an own tool is one of four, and the row shows the reason only for a broken tool:
 
 - Loaded: the harness loaded it at its start, and its folder has not changed since.
-- Waits for a restart: its folder was added, changed, archived or removed after the start.
+- Waits for a restart: its folder was added, changed, archived or deleted after the start.
 - Broken: the harness refused it at its start. The row gives the reason.
 - Archived: its folder is in `archive/tools/`.
 
@@ -1513,13 +1551,13 @@ The Tools section lists every tool of the agent, and manages the user's own tool
 
 **Manage.** The user chooses the missions that list the tool. The page edits their manifests through the registry, with the checks of the mission form (5.2), so a mission that may not have the tool is refused (§C.5). The page sets, replaces and deletes the values of the tool's credentials with the same code as Integrations (5.5). It never shows a value.
 
-**Archive and restore.** Archive moves the folder to `archive/tools/<name>/`, which the harness does not read. Before the user confirms, the page names the missions that list the tool: after the next restart they do not load until the tool is restored (§A.4). Restore moves the folder back. Both wait for a restart.
+**Archive and restore.** Archive moves the folder to `archive/tools/<name>/`, which the harness does not read. Before the user confirms in a dialog, the page names the missions that list the tool: after the next restart they do not load until the tool is restored (§A.4). Restore moves the folder back. Both wait for a restart.
 
-**Remove.** Remove deletes the folder. It is refused while a mission lists the tool, unless the user chooses "also remove it from these missions". The page then removes the tool from those manifests first. The user types the tool's id to confirm. The values of the tool's credentials stay in the Keychain until the user deletes them.
+**Delete.** Delete deletes the folder. It is refused while a mission lists the tool, unless the user chooses "also remove it from these missions". The page then removes the tool from those manifests first. The user types the tool's id to confirm. The values of the tool's credentials stay in the Keychain until the user deletes them.
 
-**Share and transfer.** Share writes the tool's folder to one file, `<name>.tool.json`, which the browser downloads. It has the form of the shared mission file (5.2), with these fields: `format`, which is `mission-agent.tool`; `format_version`, which is 1; `created_at`; `program_version`; `tool`, with the id, the description and the tool format; and `files`, with paths relative to the tool's folder. A shared tool has at most 500 files and 16 MB. It never holds a credential value, because a tool's folder holds none (chapter 7.6). Transfer works as for a mission: the browser downloads the file first, then the user confirms that it is saved and types the id, and the tool is removed here as by Remove.
+**Share and transfer.** Share writes the tool's folder to one zip file, `<name>.tool.zip`, which the browser downloads. It has the form of the shared mission file (5.2), and its descriptor has these fields: `format`, which is `mission-agent.tool`; `format_version`, which is 2; `created_at`; `program_version`; `tool`, with the id, the description and the tool format; and `files`, with paths relative to the tool's folder. A shared tool has at most 500 files and 16 MB of content, and the zip file at most 20 MB. It never holds a credential value, because a tool's folder holds none (chapter 7.6). The reader rules of 5.2 apply. The harness still reads the JSON form of format version 1, `<name>.tool.json`, up to 24 MB. Transfer works as for a mission: the browser downloads the file first, then the user confirms that it is saved and types the id, and the tool is deleted here as by Delete.
 
-**Tools that come with the harness.** The page lists them and assigns them to missions within their rules: a reserved tool is offered only to the missions that it is reserved for (§C.5). The page never removes, archives, shares or transfers one.
+**Tools that come with the harness.** The page lists them and assigns them to missions within their rules: a reserved tool is offered only to the missions that it is reserved for (§C.5). The page never deletes, archives, shares or transfers one.
 
 **The record of changes.** Each change writes one row (§E.2.2), with the tool's id, or the mission's id for a change of a manifest. It never holds a credential value.
 
@@ -1529,10 +1567,10 @@ The Integrations section has one card for each connection, with its state:
 
 - The model login (§A.5): the user's own Claude plan or an API key. For a plan, the card starts Anthropic's own sign-in program and shows the command for a terminal. For a key, it stores the key in the Keychain.
 - Telegram: the three stages of the first setup (5.1), the pairing of another account, and "Stop using Telegram", which forgets the account. The bot token stays in the Keychain until the user deletes it.
-- MCP servers: the servers that the user connected (§A.5), and "Connect a server". Below.
+- MCP servers: the servers that the user connected (§A.5), and "+ New", which connects one. Below.
 - The credentials: each credential that the harness requires (§A.5), with its id and whether a value is present. The user can set, replace or delete a value. A value goes to the Keychain only, and the page never shows it.
 
-**MCP servers.** The card lists each connection with its name, its kind (a command or an address), its state, its number of tools and the missions that list it. The state is one of these: ready, when the tools were read with no error since; an error, with the last error of a read or of a run; not read yet; disabled; or broken, when its file is invalid or its id is taken.
+**MCP servers.** The card lists each connection with the dot of its state and its name, its kind (a command or an address), its number of tools, the missions that list it, and its menu. The state is one of these: ready, when the tools were read with no error since, which is green; an error, with the last error of a read or of a run, which is red; not read yet, which is amber; disabled, which is grey; or broken, when its file is invalid or its id is taken, which is red. The text of the dot gives the error. The menu holds Open, Enable or Disable, and Delete. A broken file has no Enable or Disable, because the page cannot read it.
 
 **Connect a server.** A form asks for the name, then for a command with its arguments and the names of its variables, or for an address and the names of its headers. It shows three warnings before the user saves:
 
@@ -1548,9 +1586,9 @@ It also says that a server that needs a sign-in in a browser is not supported in
 - Credentials: each variable or header, with its credential id and whether a value is present. The user sets, replaces and deletes a value, with the same code as the credentials card.
 - Missions: the missions that list the tool, with the same choice of missions as in Tools (5.4).
 - Edit: the command and its arguments, or the address, and the names of the variables or headers. A change of a command asks for the typed name again. After a change, the page reads the tools again.
-- Remove: the user types the name to confirm. Remove is refused while a mission lists the tool, unless the user chooses "also remove it from these missions". The page then removes it from those manifests first. The values of the credentials stay in the Keychain until the user deletes them.
+- Delete: the user types the name to confirm. Delete is refused while a mission lists the tool, unless the user chooses "also remove it from these missions". The page then removes it from those manifests first. The values of the credentials stay in the Keychain until the user deletes them.
 
-Disable and enable are buttons at the top. A disabled server is kept with its list of tools and its marks. A mission that lists it does not start a run, and says why.
+Disable and enable are buttons at the top, and items of the menu in the list. Disable asks first in a dialog when a mission lists the server. A disabled server is kept with its list of tools and its marks. A mission that lists it does not start a run, and says why.
 
 Every change takes effect at the next run, with no restart (§A.5). Each change writes one row of the record of changes, with the connection's name and the names of the variables or headers, never a value. A description or a name that a server gave is text from outside: the page shows it as text, and the harness redacts it before a log line or a row of the record.
 

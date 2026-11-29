@@ -132,7 +132,7 @@ export async function save_count(input, context) {
 
 ## Add a tool
 
-Open the Settings page with `mission-agent settings`, then Tools, then Add a tool.
+Open the Settings page with `mission-agent settings`, then Tools, then "+ New" in Own tools.
 
 1. Type the whole path of the folder, such as `~/tools/word_count`, and choose "Show what will be copied". The folder must be outside the root folder of the agent. The page shows the declaration, each problem in it, and the files.
 2. Read the warning. Type the id of the tool, then choose "Add this tool". The page copies the files to `tools/<name>/` in the root folder.
@@ -141,7 +141,7 @@ Open the Settings page with `mission-agent settings`, then Tools, then Add a too
 
 You can also copy the folder to `tools/<name>/` by hand and restart the agent.
 
-A tool from someone else comes as a shared file, `<name>.tool.json`. Add it in the same place, from a shared file.
+A tool from someone else comes as a shared zip file, `<name>.tool.zip`. Add it in the same place, from a shared file. The page still reads a `<name>.tool.json` file from version 0.2.7 or earlier.
 
 ## When a tool is refused
 
@@ -156,8 +156,8 @@ A tool that cannot be loaded never stops the harness. The harness refuses it, wr
 
 Fix the folder, then restart the agent.
 
-## Change, archive, share and remove
+## Change, archive, share and delete
 
-The Tools section also shares a tool as a file, transfers it to another agent, archives it to `archive/tools/`, where the harness does not load it, and removes it. Each of these waits for a restart. A tool that a mission lists can be removed only together with its place in those missions. The values of its credentials stay in the Keychain until you delete them.
+The menu at the end of the row of an own tool shares it as a zip file, transfers it to another agent, archives it to `archive/tools/`, where the harness does not load it, and deletes it. Each of these waits for a restart. A tool that a mission lists can be deleted only together with its place in those missions. The dot before the name shows the state: green when loaded, amber when it waits for a restart, red when broken, grey when archived. The values of its credentials stay in the Keychain until you delete them.
 
 To change the code of a tool, change the files in `tools/<name>/` and restart the agent. The Settings page has no code editor. No model can add or change a tool, the mission admin included.

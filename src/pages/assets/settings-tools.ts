@@ -1,14 +1,17 @@
 /**
  * The browser code of the Tools section of the Settings page (§5.4). It lists every tool of the
  * agent, adds an own tool from a folder or a shared file, assigns a tool to missions, sets its
- * credentials, and archives, restores, shares, transfers and removes an own tool. It restarts the
- * service when the user asks. Every change is a POST to the harness. No model takes part.
+ * credentials, and archives, restores, shares, transfers and deletes an own tool. It restarts the
+ * service when the user asks. Each row has a dot for the state and a menu of actions, built with
+ * the parts of the shell (MAS.ui). Every change is a POST to the harness. No model takes part.
  * Every text from the harness is set with `textContent` through `MA.el`.
  * The text below is JavaScript, not TypeScript, and has no backtick.
  */
 export const SETTINGS_TOOLS_JS = `'use strict';
 (function () {
   const el = MA.el;
+  const ui = window.MAS.ui;
+  const td = ui.td;
   let shell = null;
   let message = null;
 
@@ -56,13 +59,19 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     return badge(s[0], s[1]);
   }
 
-  function table(headers, rows) {
-    const head = el('tr', null, headers.map(function (h) { return el('th', { className: h.num ? 'num' : '', text: h.text }); }));
-    return el('div', { className: 'table-wrap' }, el('table', null, [el('thead', null, head), el('tbody', null, rows)]));
-  }
+  const table = ui.listTable;
 
-  function td(content, className) {
-    return el('td', { className: className || '' }, typeof content === 'string' || typeof content === 'number' ? String(content) : content);
+  // The dot of a tool: green loaded, amber waits for a restart, red broken, grey archived.
+  const DOTS = {
+    loaded: ['ok', 'Loaded.'],
+    restart: ['warn', 'Waits for a restart of the agent.'],
+    broken: ['bad', 'Broken.'],
+    archived: ['off', 'Archived. The agent does not load it.'],
+  };
+
+  function toolDot(t) {
+    const d = DOTS[t.state] || ['off', t.state + '.'];
+    return ui.statusDot(d[0], d[1] + (t.reason ? ' ' + t.reason : ''));
   }
 
   function loading(node) {
@@ -128,6 +137,22 @@ export const SETTINGS_TOOLS_JS = `'use strict';
 
   // ------------------------------------------------------------ the list
 
+  /** The menu of an own tool: Open, Share, Transfer, Archive or Restore, Delete. A tool of the program offers Open only. */
+  function toolMenu(t, after) {
+    const items = [{ text: 'Open', run: function () { shell.go('/settings/tools/' + t.name); } }];
+    if (t.kind === 'own') {
+      if (t.state !== 'archived') {
+        items.push({ text: 'Share', run: function () { openShare(t, false, after); } });
+        items.push({ text: 'Transfer', run: function () { openShare(t, true, after); } });
+        items.push({ text: 'Archive', run: function () { archive(t, after); } });
+      } else {
+        items.push({ text: 'Restore', run: function () { restore(t, after); } });
+      }
+      items.push({ text: 'Delete', danger: true, run: function () { openDelete(t, after); } });
+    }
+    return ui.rowMenu(t.id, items);
+  }
+
   async function drawList(node) {
     loading(node);
     const r = await MA.api('GET', '/api/settings/tools');
@@ -139,57 +164,216 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     const own = d.tools.filter(function (t) { return t.kind === 'own'; });
     const builtin = d.tools.filter(function (t) { return t.kind === 'builtin'; });
     const waiting = own.filter(function (t) { return t.state === 'restart'; }).length;
+    const redraw = function () { drawList(node); };
     function rowsOf(list) {
       return list.map(function (t) {
+        const builtIn = t.kind === 'builtin';
         return el('tr', { className: t.state === 'archived' ? 'archived' : '' }, [
-          td(el('div', null, [shell.link('/settings/tools/' + t.name, t.id, 'strong-link'), t.description ? el('div', { className: 'muted small', text: t.description }) : null])),
-          td(el('div', null, [stateBadge(t.state), t.reason ? el('div', { className: 'cell-text small', text: t.reason }) : null])),
+          el('td', { className: 'name-cell' }, [
+            el('div', { className: 'name-line' }, [toolDot(t), shell.link('/settings/tools/' + t.name, t.id, 'strong-link'), builtIn ? ui.shieldMark('Comes with the program') : null]),
+            t.description ? el('div', { className: 'muted small', text: t.description }) : null,
+            t.state === 'broken' && t.reason ? el('div', { className: 'cell-text small error', text: t.reason }) : null,
+          ]),
           td(operationsNode(t.operations)),
           td(credentialsNode(t.credentials)),
           td(missionsNode(t.missions)),
+          ui.menuCell(toolMenu(t, redraw)),
         ]);
       });
     }
-    const headers = [{ text: 'Tool' }, { text: 'State' }, { text: 'Operations' }, { text: 'Credentials' }, { text: 'Missions' }];
+    const headers = [{ text: 'Tool' }, { text: 'Operations' }, { text: 'Credentials' }, { text: 'Missions' }, { menu: true }];
     const out = [messageNode()];
-    out.push(el('section', { className: 'card' }, [
+    out.push(el('section', { className: 'card', id: 'tools-own' }, [
       el('div', { className: 'card-head' }, [
         el('h2', { text: 'Own tools' }),
-        shell.link('/settings/tools/new', 'Add a tool', 'button'),
+        ui.newButton('tool', '/settings/tools/new'),
       ]),
       el('p', { className: 'help', text: 'Tools that you added. Each one is a folder in tools/ of the root folder. ' + CODE_WARNING }),
       own.length === 0 ? el('p', { className: 'muted', text: 'No own tool yet. docs/tools.md says how to write one.' }) : table(headers, rowsOf(own)),
     ]));
     const mcp = d.tools.filter(function (t) { return t.kind === 'mcp'; });
-    const MCP_STATES = { ready: ['ready', 'ok'], error: ['error', 'bad'], not_read: ['tools not read', 'warn'], disabled: ['disabled', ''], broken: ['broken', 'bad'] };
+    const mcpUi = window.MAS.mcp;
     out.push(el('section', { className: 'card', id: 'tools-mcp' }, [
       el('div', { className: 'card-head' }, [
         el('h2', { text: 'MCP servers' }),
-        shell.link('/settings/integrations/mcp', 'Connect a server', 'button'),
+        ui.newButton('MCP server', '/settings/integrations/mcp'),
       ]),
       el('p', { className: 'help', text: 'Servers that you connected in Integrations. Each server is one tool. Its page in Integrations holds its tools, their marks, its credentials and its missions.' }),
       mcp.length === 0 ? el('p', { className: 'muted', text: 'No server is connected.' }) : table(headers, mcp.map(function (t) {
-        const st = MCP_STATES[t.state] || [t.state, ''];
+        const x = { name: t.name, state: t.state, reason: t.reason, missions: t.missions };
         return el('tr', null, [
-          td(el('div', null, [
-            shell.link('/settings/integrations/mcp/' + t.name, t.id, 'strong-link'),
+          el('td', { className: 'name-cell' }, [
+            el('div', { className: 'name-line' }, [mcpUi.serverDot(x), shell.link('/settings/integrations/mcp/' + t.name, t.id, 'strong-link')]),
             el('div', { className: 'muted small', text: t.transport === 'command' ? 'MCP server, by command' : t.transport === 'address' ? 'MCP server, by address' : 'MCP server' }),
-          ])),
-          td(el('div', null, [badge(st[0], st[1]), t.reason ? el('div', { className: 'cell-text small', text: t.reason }) : null])),
+          ]),
           td(operationsNode(t.operations)),
           td(credentialsNode(t.credentials)),
           td(missionsNode(t.missions)),
+          ui.menuCell(mcpUi.serverMenu(x, shell, function (problem) {
+            if (problem) say('bad', problem);
+            redraw();
+          }, function (text) {
+            say('ok', text);
+            redraw();
+          })),
         ]);
       })),
     ]));
     out.push(restartCard(d.restart, waiting));
-    out.push(el('section', { className: 'card' }, [
+    out.push(el('section', { className: 'card', id: 'tools-builtin' }, [
       el('h2', { text: 'Tools that come with the agent' }),
-      el('p', { className: 'help', text: 'Part of the program. You can give them to missions, but not remove, archive, share or transfer them. A change marked change asks you first, unless a gate of the mission says otherwise.' }),
+      el('p', { className: 'help', text: 'Part of the program. You can give them to missions, but not delete, archive, share or transfer them. A change marked change asks you first, unless a gate of the mission says otherwise.' }),
       table(headers, rowsOf(builtin)),
     ]));
     MA.replace(node, out);
     message = null;
+  }
+
+  // ------------------------------------------------------------ the actions of an own tool
+
+  async function details(t) {
+    const r = await MA.api('GET', '/api/settings/tools/' + encodeURIComponent(t.name));
+    if (!r.ok) {
+      say('bad', MA.errorText(r), problemsOf(r));
+      return null;
+    }
+    return r.data.tool;
+  }
+
+  async function archive(t, after) {
+    const names = (t.missions || []).map(function (m) { return m.name; });
+    const text = names.length > 0
+      ? 'After the next restart these missions do not load until you restore it: ' + names.join(', ') + '. The files are kept in archive/tools/.'
+      : 'No mission lists it. The files are kept in archive/tools/.';
+    if (!(await ui.confirmDialog('Archive ' + t.id + '?', text, 'Archive', false))) return;
+    const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/archive', { confirm: true });
+    if (!r.ok) say('bad', MA.errorText(r), problemsOf(r));
+    else say('ok', 'The tool ' + t.id + ' is archived. The change waits for a restart of the agent.');
+    after();
+  }
+
+  async function restore(t, after) {
+    const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/restore', {});
+    if (!r.ok) say('bad', MA.errorText(r), problemsOf(r));
+    else say('ok', 'The tool ' + t.id + ' is back in tools/. It loads at the next start of the agent.');
+    after();
+  }
+
+  /** The dialog that deletes an own tool after the user types its id. */
+  function openDelete(t, gone) {
+    const also = el('input', { id: 'dialog-tool-also', type: 'checkbox' });
+    const missions = t.missions || [];
+    ui.typedNameDialog({
+      title: 'Delete ' + t.id,
+      body: [
+        el('p', { text: 'Deleting the tool deletes its folder. The values of its credentials stay in the Keychain until you delete them. To keep the files without loading the tool, archive it instead.' }),
+        missions.length > 0
+          ? el('div', null, [
+            el('p', { text: 'These missions list the tool: ' + missions.map(function (m) { return m.name; }).join(', ') + '. The deletion is refused while they list it.' }),
+            el('p', { className: 'check-box' }, [el('label', { htmlFor: 'dialog-tool-also' }, [also, ' Also remove it from these missions'])]),
+          ])
+          : null,
+      ],
+      name: t.id,
+      label: 'Type the id of the tool, ' + t.id + ', to delete it',
+      confirmText: 'Delete the tool',
+      run: async function (typed) {
+        const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/remove', { id: typed, alsoFromMissions: !!also.checked });
+        if (!r.ok) return MA.errorText(r);
+        say('ok', 'The tool ' + t.id + ' is deleted.' + (r.data.unlisted.length > 0 ? ' It was removed from ' + r.data.unlisted.join(', ') + ' first.' : '') + ' It stays loaded until the agent restarts.');
+        gone();
+        return null;
+      },
+    });
+  }
+
+  /** Asks the harness for the shared file of a tool and gives it to the browser. Returns the line to show. */
+  async function downloadShare(t, transfer) {
+    const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/share', { transfer: !!transfer }, { file: true });
+    if (!r.ok) return { ok: false, text: MA.errorText(r) };
+    let fileName = t.name + '.tool.zip';
+    try {
+      fileName = decodeURIComponent(r.headers.get('X-Tool-File-Name') || '') || fileName;
+    } catch (err) {
+      fileName = t.name + '.tool.zip';
+    }
+    MA.download(fileName, r.file, 'application/zip');
+    return { ok: true, text: 'The browser saves ' + fileName + ', ' + MA.bytes(r.file.size) + ', with ' + (r.headers.get('X-Tool-Files') || '?') + ' file(s).' };
+  }
+
+  function resultLine(box, r) {
+    MA.replace(box, el('p', { className: r.ok ? 'good' : 'error', attrs: { role: r.ok ? 'status' : 'alert' }, text: r.text }));
+  }
+
+  /** Step 2 of a transfer: the user confirms that the file is saved and types the id. Then the tool is deleted here. */
+  function transferStep2(t, prefix, onDone) {
+    const saved = el('input', { id: prefix + 'saved', type: 'checkbox' });
+    const typed = el('input', { id: prefix + 'id', type: 'text', autocomplete: 'off', spellcheck: false });
+    const also = el('input', { id: prefix + 'also', type: 'checkbox' });
+    const result = el('div');
+    const missions = t.missions || [];
+    const button = el('button', { type: 'button', className: 'danger', text: 'Delete the tool here', disabled: true });
+    const update = function () { button.disabled = !(saved.checked && typed.value.trim() === t.id); };
+    saved.addEventListener('change', update);
+    typed.addEventListener('input', update);
+    button.addEventListener('click', async function () {
+      button.disabled = true;
+      const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/transfer', { saved: !!saved.checked, id: typed.value.trim(), alsoFromMissions: !!also.checked });
+      if (!r.ok) {
+        update();
+        MA.replace(result, errorNode(r));
+        return;
+      }
+      say('ok', 'The tool ' + t.id + ' is transferred and deleted here. It stays loaded until the agent restarts.');
+      onDone();
+    });
+    return el('div', { className: 'transfer-step' }, [
+      el('p', { className: 'check-box' }, [el('label', { htmlFor: prefix + 'saved' }, [saved, ' The shared file is saved where I can find it'])]),
+      missions.length > 0 ? el('p', { className: 'check-box' }, [el('label', { htmlFor: prefix + 'also' }, [also, ' Also remove it from these missions: ' + missions.map(function (m) { return m.name; }).join(', ')])]) : null,
+      el('div', { className: 'field' }, [el('label', { htmlFor: prefix + 'id', text: 'Type the id of the tool, ' + t.id + ', to delete it here' }), typed]),
+      button,
+      result,
+    ]);
+  }
+
+  const SHARE_HELP = 'One zip file with the folder of the tool, which another agent can add in Tools. It never holds a credential value. ';
+  const TRANSFER_HELP = 'Moves the tool to another agent in two steps. First download the shared file. Then confirm that it is saved, and the tool is deleted here.';
+
+  /** The dialog of Share or Transfer, opened from a menu. */
+  async function openShare(row, transfer, after) {
+    const t = await details(row);
+    if (!t) return after();
+    const result = el('div', { attrs: { 'aria-live': 'polite' } });
+    if (!transfer) {
+      ui.dialog({
+        title: 'Share ' + t.id,
+        body: [el('p', { className: 'help', text: SHARE_HELP + CODE_WARNING }), result],
+        buttons: [{ text: 'Download', run: async function (h) {
+          const r = await downloadShare(t, false);
+          if (!r.ok) return h.error(r.text);
+          resultLine(result, r);
+          h.cancel.textContent = 'Close';
+        } }],
+      });
+      return;
+    }
+    const step2 = el('div');
+    let shown = false;
+    let handle = null;
+    const step1 = el('button', { type: 'button', className: 'secondary', text: 'Step 1: download the file for the transfer', on: { click: async function () {
+      step1.disabled = true;
+      const r = await downloadShare(t, true);
+      step1.disabled = false;
+      resultLine(result, r);
+      if (r.ok && !shown) {
+        shown = true;
+        MA.replace(step2, transferStep2(t, 'dialog-tool-transfer-', function () {
+          if (handle) handle.close(true);
+          after();
+        }));
+      }
+    } } });
+    handle = ui.dialog({ title: 'Transfer ' + t.id, body: [el('p', { className: 'help', text: TRANSFER_HELP }), step1, result, step2], buttons: [] });
   }
 
   // ------------------------------------------------------------ add
@@ -259,18 +443,18 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       const f = input.files && input.files[0];
       if (!f) return;
       MA.replace(fileResult, el('p', { className: 'muted', attrs: { role: 'status' }, text: 'Reading the file.' }));
-      const r = await MA.api('POST', '/api/settings/tools/import/preview', f, { sendAsIs: true });
+      const r = await MA.sendFile('/api/settings/tools/import/preview', f);
       if (!r.ok) {
         MA.replace(fileResult, errorNode(r));
         return;
       }
       MA.replace(fileResult, previewNode(r.data.preview, 'Type the id of the tool', function (id) {
-        return MA.api('POST', '/api/settings/tools/import?id=' + encodeURIComponent(id), f, { sendAsIs: true });
+        return MA.sendFile('/api/settings/tools/import?id=' + encodeURIComponent(id), f);
       }));
     });
     out.push(el('section', { className: 'card', id: 'add-tool-file' }, [
       el('h2', { text: 'From a shared file' }),
-      el('p', { className: 'help', text: 'A file that another agent wrote with Share or Transfer in Tools. Its name ends in .tool.json.' }),
+      el('p', { className: 'help', text: 'A file that another agent wrote with Share or Transfer in Tools. Its name ends in .tool.zip, or in .tool.json for a file of version 0.2.7 or earlier.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: 'tool-file', text: 'Shared file' }), input]),
       fileResult,
     ]));
@@ -279,7 +463,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
 
   // ------------------------------------------------------------ one tool
 
-  const TABS = [['missions', 'Missions'], ['credentials', 'Credentials'], ['share', 'Share and transfer'], ['archive', 'Archive'], ['remove', 'Remove']];
+  const TABS = [['missions', 'Missions'], ['credentials', 'Credentials'], ['share', 'Share and transfer'], ['archive', 'Archive'], ['delete', 'Delete']];
 
   async function drawTool(node, name, tab) {
     loading(node);
@@ -296,13 +480,16 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       if (x[0] === 'credentials') return t.credentials.length > 0;
       return own;
     });
-    const current = tabs.some(function (x) { return x[0] === tab; }) ? tab : (tabs[0] ? tabs[0][0] : null);
+    // The address of the tab of 0.2.7 and earlier still opens it.
+    const asked = tab === 'remove' ? 'delete' : tab;
+    const current = tabs.some(function (x) { return x[0] === asked; }) ? asked : (tabs[0] ? tabs[0][0] : null);
     const body = el('div');
     const redraw = function () { drawTool(node, name, current); };
     const out = [
       el('p', null, shell.link('/settings/tools', 'Back to the tools', 'quiet-link')),
       messageNode(),
       shell.card('tool-facts', t.id, [
+        el('p', { className: 'summary-line' }, [toolDot(t), el('span', { className: 'status-word', text: (STATES[t.state] ? STATES[t.state][0] : t.state) + '.' })]),
         t.description ? el('p', { text: t.description }) : null,
         el('p', null, [own ? 'An own tool, in ' : 'A tool that comes with the agent.', own ? el('code', { text: (t.state === 'archived' ? 'archive/tools/' : 'tools/') + t.name }) : null]),
         t.reason ? el('p', { className: t.state === 'broken' ? 'error' : 'help', text: t.reason }) : null,
@@ -326,7 +513,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     if (current === 'credentials') drawCredentials(body, d, redraw);
     if (current === 'share') drawShare(body, d);
     if (current === 'archive') drawArchive(body, d, redraw);
-    if (current === 'remove') drawRemove(body, d);
+    if (current === 'delete') drawDelete(body, d);
   }
 
   function drawMissions(body, d, redraw) {
@@ -401,58 +588,29 @@ export const SETTINGS_TOOLS_JS = `'use strict';
   function drawShare(body, d) {
     const t = d.tool;
     const result = el('div');
-    async function download(transfer) {
-      MA.replace(result, el('p', { className: 'muted', attrs: { role: 'status' }, text: 'Writing the shared file.' }));
-      const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/share', { transfer: !!transfer }, { file: true });
-      if (!r.ok) {
-        MA.replace(result, errorNode(r));
-        return false;
-      }
-      let fileName = t.name + '.tool.json';
-      try {
-        fileName = decodeURIComponent(r.headers.get('X-Tool-File-Name') || '') || fileName;
-      } catch (err) {
-        fileName = t.name + '.tool.json';
-      }
-      MA.download(fileName, r.file, 'application/json');
-      MA.replace(result, el('p', { className: 'good', attrs: { role: 'status' }, text: 'The browser saves ' + fileName + ', ' + MA.bytes(r.file.size) + ', with ' + (r.headers.get('X-Tool-Files') || '?') + ' file(s).' }));
-      return true;
-    }
-    const saved = el('input', { id: 'tool-transfer-saved', type: 'checkbox' });
-    const typed = el('input', { id: 'tool-transfer-id', type: 'text', autocomplete: 'off', spellcheck: false });
-    const also = el('input', { id: 'tool-transfer-also', type: 'checkbox' });
-    const transferBox = el('div');
-    const step2 = el('div', { className: 'transfer-step' }, [
-      el('p', { className: 'check-box' }, [el('label', { htmlFor: 'tool-transfer-saved' }, [saved, ' The shared file is saved where I can find it'])]),
-      t.missions.length > 0 ? el('p', { className: 'check-box' }, [el('label', { htmlFor: 'tool-transfer-also' }, [also, ' Also remove it from these missions: ' + t.missions.map(function (m) { return m.name; }).join(', ')])]) : null,
-      el('div', { className: 'field' }, [el('label', { htmlFor: 'tool-transfer-id', text: 'Type the id of the tool, ' + t.id + ', to remove it here' }), typed]),
-      el('button', { type: 'button', className: 'danger', text: 'Remove the tool here', on: { click: async function () {
-        const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/transfer', { saved: !!saved.checked, id: typed.value.trim(), alsoFromMissions: !!also.checked });
-        if (!r.ok) {
-          MA.replace(transferBox, errorNode(r));
-          return;
-        }
-        say('ok', 'The tool ' + t.id + ' is transferred and removed here. It stays loaded until the agent restarts.');
-        shell.go('/settings/tools');
-      } } }),
-      transferBox,
-    ]);
+    const transferResult = el('div');
     const step2Holder = el('div');
     let shown = false;
     MA.replace(body, [
       shell.card('tool-share', 'Share', [
-        el('p', { className: 'help', text: 'One file with the folder of the tool, which another agent can add in Tools. It never holds a credential value. ' + CODE_WARNING }),
-        el('button', { type: 'button', text: 'Download the shared file', on: { click: function () { download(false); } } }),
+        el('p', { className: 'help', text: SHARE_HELP + CODE_WARNING }),
+        el('button', { type: 'button', text: 'Download the shared file', on: { click: async function () {
+          resultLine(result, { ok: true, text: 'Writing the shared file.' });
+          resultLine(result, await downloadShare(t, false));
+        } } }),
         result,
       ]),
       shell.card('tool-transfer', 'Transfer', [
-        el('p', { className: 'help', text: 'Moves the tool to another agent in two steps. First download the shared file. Then confirm that it is saved, and the tool is removed here.' }),
+        el('p', { className: 'help', text: TRANSFER_HELP }),
         el('button', { type: 'button', className: 'secondary', text: 'Step 1: download the file for the transfer', on: { click: async function () {
-          if (await download(true) && !shown) {
+          const r = await downloadShare(t, true);
+          resultLine(transferResult, r);
+          if (r.ok && !shown) {
             shown = true;
-            MA.replace(step2Holder, step2);
+            MA.replace(step2Holder, transferStep2(t, 'tool-transfer-', function () { shell.go('/settings/tools'); }));
           }
         } } }),
+        transferResult,
         step2Holder,
       ]),
     ]);
@@ -460,72 +618,30 @@ export const SETTINGS_TOOLS_JS = `'use strict';
 
   function drawArchive(body, d, redraw) {
     const t = d.tool;
-    const result = el('div');
     if (t.state === 'archived' || (t.reason && t.reason.indexOf('archived') !== -1)) {
-      const restore = el('button', { type: 'button', text: 'Restore the tool', on: { click: async function () {
-        const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/restore', {});
-        if (!r.ok) {
-          MA.replace(result, errorNode(r));
-          return;
-        }
-        say('ok', 'The tool ' + t.id + ' is back in tools/. It loads at the next start of the agent.');
-        redraw();
-      } } });
       MA.replace(body, shell.card('tool-archive', 'Restore', [
         el('p', { className: 'help', text: 'Restore moves the folder back to tools/. The tool loads at the next start of the agent.' }),
-        result,
-        el('div', { className: 'actions' }, restore),
+        el('div', { className: 'actions' }, el('button', { type: 'button', text: 'Restore the tool', on: { click: function () { restore(t, redraw); } } })),
       ]));
       return;
     }
-    const archive = el('button', { type: 'button', className: 'secondary', text: 'Archive the tool', on: { click: async function () {
-      const names = t.missions.map(function (m) { return m.name; });
-      const text = names.length > 0
-        ? 'Archive ' + t.id + '? After the next restart these missions do not load until you restore it: ' + names.join(', ') + '.'
-        : 'Archive ' + t.id + '? No mission lists it.';
-      if (!window.confirm(text)) return;
-      const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/archive', { confirm: true });
-      if (!r.ok) {
-        MA.replace(result, errorNode(r));
-        return;
-      }
-      say('ok', 'The tool ' + t.id + ' is archived. The change waits for a restart of the agent.');
-      redraw();
-    } } });
     MA.replace(body, shell.card('tool-archive', 'Archive', [
       el('p', { className: 'help', text: 'Archive moves the folder to archive/tools/, which the agent does not load. It keeps the files, so you can restore the tool later.' }),
       t.missions.length > 0
         ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, 'After the next restart, these missions do not load until the tool is restored: ' + t.missions.map(function (m) { return m.name; }).join(', ') + '.')
         : el('p', { className: 'muted', text: 'No mission lists the tool.' }),
-      result,
-      el('div', { className: 'actions' }, archive),
+      el('div', { className: 'actions' }, el('button', { type: 'button', className: 'secondary', text: 'Archive the tool', on: { click: function () { archive(t, redraw); } } })),
     ]));
   }
 
-  function drawRemove(body, d) {
+  function drawDelete(body, d) {
     const t = d.tool;
-    const typed = el('input', { id: 'tool-remove-id', type: 'text', autocomplete: 'off', spellcheck: false });
-    const also = el('input', { id: 'tool-remove-also', type: 'checkbox' });
-    const result = el('div');
-    MA.replace(body, shell.card('tool-remove', 'Remove', [
-      el('p', { text: 'Removing the tool deletes its folder. The values of its credentials stay in the Keychain until you delete them.' }),
-      t.missions.length > 0
-        ? el('div', null, [
-          el('p', { text: 'These missions list the tool: ' + t.missions.map(function (m) { return m.name; }).join(', ') + '. The removal is refused while they list it.' }),
-          el('p', { className: 'check-box' }, [el('label', { htmlFor: 'tool-remove-also' }, [also, ' Also remove it from these missions'])]),
-        ])
-        : null,
+    MA.replace(body, shell.card('tool-delete', 'Delete', [
+      el('p', { text: 'Deleting the tool deletes its folder. The values of its credentials stay in the Keychain until you delete them.' }),
+      t.missions.length > 0 ? el('p', { text: 'These missions list the tool: ' + t.missions.map(function (m) { return m.name; }).join(', ') + '.' }) : null,
       el('p', { className: 'help', text: 'To keep the files without loading the tool, archive it instead.' }),
-      el('div', { className: 'field' }, [el('label', { htmlFor: 'tool-remove-id', text: 'Type the id of the tool, ' + t.id + ', to remove it' }), typed]),
-      result,
-      el('button', { type: 'button', className: 'danger', text: 'Remove the tool', on: { click: async function () {
-        const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/remove', { id: typed.value.trim(), alsoFromMissions: !!also.checked });
-        if (!r.ok) {
-          MA.replace(result, errorNode(r));
-          return;
-        }
-        say('ok', 'The tool ' + t.id + ' is removed.' + (r.data.unlisted.length > 0 ? ' It was removed from ' + r.data.unlisted.join(', ') + ' first.' : '') + ' It stays loaded until the agent restarts.');
-        shell.go('/settings/tools');
+      el('button', { type: 'button', className: 'danger', text: 'Delete the tool', on: { click: function () {
+        openDelete(t, function () { shell.go('/settings/tools'); });
       } } }),
     ]));
   }

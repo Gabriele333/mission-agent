@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pathsFor } from '../paths.js';
 import { startHttpFixture, STDIO_SERVER } from '../tools/mcp/test-helpers.js';
-import { pagesRig, type PagesRig, type RigOptions } from './test-helpers.js';
+import { pagesRig, zipContents, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /** The routes of the MCP servers in Integrations (chapter 5.5), against a real harness and the fake servers. */
 
@@ -284,13 +284,14 @@ describe('managing a server', () => {
       gates: [{ for: 'action:mcp_notes.write_note', use: 'gate:require_approval', note: 'Show me the note first.' }],
     });
     const shared = await a.post(`/api/settings/missions/${m.id}/share`, { memory: false, data: false });
-    const file = await shared.text();
+    const file = Buffer.from(await shared.arrayBuffer());
     // The shared file holds the tool id, never the connection.
-    expect(file).not.toContain(STDIO_SERVER);
+    expect([...zipContents(file).values()].some((b) => b.toString('utf8').includes(STDIO_SERVER))).toBe(false);
+    expect([...zipContents(file).keys()]).toEqual(['mission-agent.json', 'manifest.yaml']);
 
     const b = await rig();
     const send = async (path: string) => {
-      const res = await fetch(`${b.base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${b.token}`, 'content-type': 'application/json' }, body: file });
+      const res = await fetch(`${b.base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${b.token}`, 'content-type': 'application/zip' }, body: file });
       return { status: res.status, data: (await res.json()) as Json };
     };
     expect((await send('/api/settings/missions/import/preview')).data.preview.missingServers).toEqual([{ id: 'tool:mcp_notes', name: 'notes' }]);

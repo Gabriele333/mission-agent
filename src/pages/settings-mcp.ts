@@ -403,7 +403,7 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
     const name = req.params.name ?? '';
     if (!isConnectionName(name) || !existsSync(paths.mcpServerFile(name))) return fail(res, 404, `There is no MCP server named ${name}.`);
     const body = bodyObject(req.body);
-    if (body?.name !== name) return fail(res, 400, `Type the name of the server, ${name}, to remove it.`);
+    if (body?.name !== name) return fail(res, 400, `Type the name of the server, ${name}, to delete it.`);
     if (reading.has(name)) return fail(res, 409, `The tools of ${name} are being read now. Wait until it ends.`);
     const id = mcpToolId(name);
     const using = missionsListing(h, id);
@@ -413,7 +413,7 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
     let unlisted: string[] = [];
     if (using.length > 0) {
       const r = await unlistTool(h, id, 'integrations');
-      if (r.problems.length > 0) return fail(res, 409, 'The server was not removed, because a mission could not be changed.', { problems: r.problems });
+      if (r.problems.length > 0) return fail(res, 409, 'The server was not deleted, because a mission could not be changed.', { problems: r.problems });
       unlisted = r.done;
     }
     removeConnection(paths, name);

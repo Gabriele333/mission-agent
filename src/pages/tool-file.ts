@@ -4,9 +4,9 @@ import type { Paths } from '../paths.js';
 import { checkDeclaration, DECLARATION_FILE, isToolName, parseDeclaration, toolName, type ToolDeclaration } from '../tools/own/format.js';
 import { fingerprintOf, fingerprintOfContents, MAX_TOOL_BYTES, MAX_TOOL_FILES, MAX_TOOL_PATH_CHARS, readToolFolder } from '../tools/own/folder.js';
 import {
-  buildBundle,
+  buildZipBundle,
   plainPathParts,
-  readBundle,
+  readShared,
   writeSharedFiles,
   type BuiltShare,
   type DecodedFile,
@@ -21,17 +21,21 @@ import {
  */
 
 export const TOOL_SHARE_FORMAT = 'mission-agent.tool';
-export const TOOL_SHARE_FORMAT_VERSION = 1;
-/** Base64 makes the content a third larger: 16 MB of files take about 21.4 MB. The rest is room for the paths. */
+/** Version 2 is a zip file (0.2.8). Version 1 is JSON, and is still read. */
+export const TOOL_SHARE_FORMAT_VERSION = 2;
+/** The largest file of the older JSON form. Base64 makes the content a third larger: 16 MB of files take about 21.4 MB. The rest is room for the paths. */
 export const MAX_TOOL_SHARE_FILE_BYTES = 24 * 1024 * 1024;
+/** The largest shared tool as a zip file: 20 MB. 16 MB of files that do not compress fit, with their headers. */
+export const MAX_TOOL_SHARE_ZIP_BYTES = 20 * 1024 * 1024;
 
 const TOOL_KIND: ShareKind = {
   format: TOOL_SHARE_FORMAT,
-  writeVersion: TOOL_SHARE_FORMAT_VERSION,
-  readVersions: [TOOL_SHARE_FORMAT_VERSION],
+  zipVersion: TOOL_SHARE_FORMAT_VERSION,
+  jsonVersions: [1],
   label: 'a shared tool',
   maxContentBytes: MAX_TOOL_BYTES,
   maxFileBytes: MAX_TOOL_SHARE_FILE_BYTES,
+  maxZipBytes: MAX_TOOL_SHARE_ZIP_BYTES,
   maxFiles: MAX_TOOL_FILES,
   pathProblem(path) {
     const plain = plainPathParts(path, "the tool's folder");
@@ -92,9 +96,9 @@ export function previewFolder(dir: string, check: IdCheck): ToolPreview {
   return { ...d, declarationText: text, files: read.files, bytes: read.bytes, leftOut: read.leftOut, problems, fingerprint: fingerprintOf(dir, read.files) };
 }
 
-/** Reads a shared tool. Nothing is written. */
+/** Reads a shared tool: the bytes of a zip file, or the text or the parsed value of the older JSON form. Nothing is written. */
 export function readToolFile(raw: unknown, check: IdCheck): Result<{ preview: ToolPreview; files: DecodedFile[] }> {
-  const r = readBundle(TOOL_KIND, raw);
+  const r = readShared(TOOL_KIND, raw);
   if (!r.ok) return r;
   const { files, head } = r.value;
   const decl = files.find((f) => f.path === DECLARATION_FILE);
@@ -122,7 +126,7 @@ export function readToolFile(raw: unknown, check: IdCheck): Result<{ preview: To
   };
 }
 
-/** Builds the shared file of an own tool in `tools/<name>`. */
+/** Builds the shared zip file of an own tool in `tools/<name>`. */
 export function buildToolFile(dir: string, declaration: ToolDeclaration, programVersion: string, now: Date = new Date()): Result<BuiltShare> {
   const read = readToolFolder(dir);
   if (!read.ok) return { ok: false, error: read.problem };
@@ -132,7 +136,7 @@ export function buildToolFile(dir: string, declaration: ToolDeclaration, program
     tool: { id: declaration.id, description: declaration.description ?? '', tool_format: declaration.tool_format },
   };
   const files = read.files.map((f) => ({ path: f.path, size: f.size, source: join(dir, ...f.path.split('/')) }));
-  return buildBundle(TOOL_KIND, head, files, `${toolName(declaration.id) as string}.tool.json`, 'Remove large files from the tool.', read.leftOut);
+  return buildZipBundle(TOOL_KIND, head, files, `${toolName(declaration.id) as string}.tool.zip`, 'Remove large files from the tool.', read.leftOut, now);
 }
 
 /**

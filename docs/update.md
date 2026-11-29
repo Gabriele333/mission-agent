@@ -123,6 +123,14 @@ The database gains only rows in its `state` table: the port, the page sessions a
 
 To go back to version 0.2.6, use the copy of the root folder that the update made, or keep the root folder as it is. When you saved a setting in Admin after the update, `agent.yaml` holds the key `open_dashboard_at_start`, which version 0.2.6 refuses. Remove that line from `agent.yaml`. Version 0.2.6 ignores the new rows in the `state` table.
 
+## From version 0.2.7
+
+Version 0.2.8 changes the lists of the Settings page. Each row has a dot for its state, and a menu of actions at its end. "+ New" adds a row. The page says Delete instead of Remove. See [Missions](configure.md#missions).
+
+A shared mission is now a zip file, `<name>.mission.zip`, of format version 3. You choose which parts go in: the manifest always, and the skills, the memory, the data and the own tools when you tick them. When you add a mission from a file, you choose which of its parts to add. A shared tool is `<name>.tool.zip`, and the memory of a mission is `<name>.memory.zip`. Version 0.2.8 still reads the `.mission.json` and `.tool.json` files of earlier versions. The database does not change. You do not need to do anything.
+
+To go back to version 0.2.7, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.7 does not read a zip file that version 0.2.8 wrote. Share the mission again from version 0.2.7 if you need it there.
+
 ## Repair
 
 ```

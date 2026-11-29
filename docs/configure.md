@@ -130,7 +130,7 @@ The Telegram part has only been tested with a fake Telegram service so far.
 
 An MCP server is a program that offers tools in the format of the Model Context Protocol. You can connect one in Integrations, in the Settings page, under "MCP servers". Only you can do this, in person. No model can connect, change or remove a server, the mission admin included.
 
-Press "Connect a server" and choose how the agent reaches it:
+Press "+ New" and choose how the agent reaches it:
 
 - By a command. The agent starts a program on this computer, which speaks MCP on its standard input and output. You give the program, its arguments one on each line, and the names of the variables it needs. The page asks you to type the name of the connection again before it saves a command.
 - By an address. The server runs somewhere else, and the agent reaches it over HTTP. The address must use `https`. Plain `http` works only for `127.0.0.1` and `localhost`. You give the names of the headers it needs, such as `Authorization`.
@@ -151,9 +151,9 @@ When no credential is missing, the agent starts the server once and reads its to
 - Credentials: whether each value is present. Set, replace or delete it.
 - Missions: the missions that may use the server, chosen as in the Tools section.
 - Edit: change the command, its arguments and its variables, or the address and its headers. A change of the command, its arguments or the address sets every mark back to `change`.
-- Remove: type the name of the server. The page refuses while a mission lists it, unless you choose to remove it from those missions too.
+- Delete: type the name of the server. The page refuses while a mission lists it, unless you choose to remove it from those missions too.
 
-You can also disable a server and enable it again. A mission that lists a disabled server does not start a run.
+You can also disable a server and enable it again, on its page or from the menu of its row. A mission that lists a disabled server does not start a run.
 
 A change applies at once, with no restart. The next run uses it, and a run in progress uses the new list and marks from its next call. A server that cannot start in a run leaves the run without its tools, and the page of the server shows the error.
 
@@ -168,9 +168,13 @@ A new agent has three missions: the chat mission, the general agent and the miss
 - Add one in the Missions section of the Settings page: from an empty form, from the mission library, or from a file that another agent shared.
 - Edit a `missions/<id>/manifest.yaml` file by hand. The harness reads the change and reports an error in the file.
 
-In the Missions section you also edit a mission, by form or as text, and freeze, archive, restore or remove it. An archived mission does nothing, and keeps its folder, memory and data until you restore it.
+The list shows the system missions first, then your missions by name. A dot before each name shows its status: green for active, amber for frozen, grey for archived. Point at the dot, or move to it with the Tab key, to read the status, the version and the last run. A shield marks a system mission. "+ New" adds a mission.
 
-Share writes a mission to one file, `<name>.mission.json`, that another agent can add. You choose whether its memory, its data and the own tools it uses go in. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then removes the mission here once you confirm that the file is saved. When you add a mission from a file, the page removes every `gate:allow` and says so. Read the memory and skills of a file from someone else first: the model will read them. An own tool in the file is code. The page names it and asks you to type its id before it adds the code. A tool whose id your agent already has is kept as it is.
+Each row ends with a menu of three dots. It holds Edit, Share, Transfer, Freeze or Unfreeze, Archive or Restore, and Delete. An archived mission does nothing, and keeps its folder, memory and data until you restore it. Delete asks you to type the name of the mission. The page of a mission shows the same facts in one line under its name, and has the tabs Edit, Edit as text, Share and transfer, and Delete.
+
+Share writes a mission to one zip file, `<name>.mission.zip`, that another agent can add. The manifest always goes in. You tick the other parts: the skills, the memory, the data and the own tools it uses. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder, and the zip file may have 70 MB. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then deletes the mission here once you confirm that the file is saved.
+
+When you add a mission from a file, the page shows each part of the file with a box, and adds only the parts you tick. An import always adds a new mission. When the name is taken, the page asks for another one. The page removes every `gate:allow` and says so. Read the memory and skills of a file from someone else first: the model will read them. An own tool in the file is code. The page names it and asks you to type its id before it adds the code. A tool whose id your agent already has is kept as it is. Without the tools, a mission that needs a tool your agent does not have cannot be added, and the page says so. The page still reads a `.mission.json` file from version 0.2.7 or earlier.
 
 ## Memory
 
@@ -185,7 +189,7 @@ The Memory section has four tabs:
 
 The Map, What the model sees and Search tabs only read. They write nothing to the record of changes.
 
-In the Edit tab you read and change both. A note keeps its index line: when you add, archive, move or delete a note, the page changes its line too. An archived note goes to `archive/memory/<id>/`, where no run can read it. The page refuses a change to the memory of a mission while that mission has a run in progress, because the model may be writing the same files.
+In the Edit tab you read and change both. "+ New" adds a note, and the menu of a note holds Edit, Move to another mission, Download, Archive and Delete. A note keeps its index line: when you add, archive, move or delete a note, the page changes its line too. An archived note goes to `archive/memory/<id>/`, where no run can read it. The page refuses a change to the memory of a mission while that mission has a run in progress, because the model may be writing the same files.
 
 ## Check it
 

@@ -11,6 +11,7 @@
 export const SETTINGS_MEMORY_JS = `'use strict';
 (function () {
   const el = MA.el;
+  const ui = window.MAS.ui;
   let shell = null;
   let message = null;
 
@@ -467,58 +468,72 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     }
   }
 
+  /** The dialog that moves a note to another mission, with its index line. */
+  function openMove(d, n, act) {
+    const to = el('select', { id: 'dialog-move-to' }, d.others.map(function (o) { return el('option', { value: o.id, text: o.name }); }));
+    ui.dialog({
+      title: 'Move ' + n.file,
+      body: [
+        el('p', { className: 'help', text: 'The note moves to the memory of the other mission, with its index line. It leaves this memory.' }),
+        el('div', { className: 'field' }, [el('label', { htmlFor: 'dialog-move-to', text: 'Move to the mission' }), to]),
+      ],
+      buttons: [{ text: 'Move', run: async function (h) {
+        const problem = await act('transfer', { file: n.file, to: to.value }, 'The note ' + n.file + ' is moved with its index line.');
+        if (problem) h.error(problem);
+        else h.close(true);
+      } }],
+    });
+  }
+
   function notesCard(d, editor, redraw) {
     const m = d.mission;
     const base = '/api/settings/memory/' + m.id + '/notes/';
     const result = el('div');
+    /** Sends a change. Returns the problem as text, or nothing when it worked and the page is drawn again. */
     async function act(path, body, done) {
       const r = await MA.api('POST', base + path, body);
       if (!r.ok) {
         MA.replace(result, errorNode(r));
-        return;
+        return MA.errorText(r);
       }
       say('ok', done);
       redraw();
+      return null;
     }
     const rows = d.memory.notes.map(function (n) {
-      const buttons = [
-        el('button', { type: 'button', className: 'quiet', text: 'Read and edit', on: { click: function () { drawEditor(editor, d, n, redraw); } } }),
-        el('button', { type: 'button', className: 'quiet', text: 'Download', on: { click: async function () {
+      const items = [
+        { text: 'Edit', run: function () { drawEditor(editor, d, n, redraw); } },
+        d.others.length > 0 ? { text: 'Move to another mission', run: function () { openMove(d, n, act); } } : null,
+        { text: 'Download', run: async function () {
           const r = await MA.api('POST', base + 'share', { file: n.file }, { file: true });
           if (!r.ok) {
             MA.replace(result, errorNode(r));
             return;
           }
           MA.download(n.file, r.file, 'text/markdown');
-        } } }),
-        el('button', { type: 'button', className: 'quiet', text: 'Archive', on: { click: function () {
+        } },
+        { text: 'Archive', run: function () {
           act('archive', { file: n.file }, 'The note ' + n.file + ' is archived. It left the index, and the model does not see it.');
-        } } }),
-        el('button', { type: 'button', className: 'quiet', text: 'Delete', on: { click: function () {
-          if (!window.confirm('Delete the note ' + n.file + ' and its index line?')) return;
+        } },
+        { text: 'Delete', danger: true, run: async function () {
+          if (!(await ui.confirmDialog('Delete ' + n.file + '?', 'The note and its index line are deleted. To keep the note without the model reading it, archive it instead.', 'Delete', true))) return;
           act('delete', { file: n.file }, 'The note ' + n.file + ' is deleted, with its index line.');
-        } } }),
+        } },
       ];
-      if (d.others.length > 0) {
-        const to = el('select', { id: 'move-' + n.file, title: 'Move to' }, d.others.map(function (o) { return el('option', { value: o.id, text: o.name }); }));
-        buttons.push(el('span', { className: 'row' }, [to, el('button', { type: 'button', className: 'quiet', text: 'Move', on: { click: function () {
-          act('transfer', { file: n.file, to: to.value }, 'The note ' + n.file + ' is moved with its index line.');
-        } } })]));
-      }
       return el('tr', null, [
         td(el('div', null, [el('code', { text: n.file }), n.header && n.header.name ? el('div', { className: 'small', text: n.header.name }) : null])),
         td(n.indexLine === null ? el('span', { className: 'muted', text: 'no index line' }) : el('div', { className: 'cell-text small', text: n.indexLine })),
         td(MA.bytes(n.size), 'num'),
-        td(el('div', { className: 'row' }, buttons)),
+        ui.menuCell(ui.rowMenu(n.file, items)),
       ]);
     });
     return el('section', { className: 'card', id: 'memory-notes' }, [
       el('div', { className: 'card-head' }, [
         el('h2', { text: 'Notes' }),
-        el('button', { type: 'button', className: 'secondary', text: 'Add a note', on: { click: function () { drawEditor(editor, d, null, redraw); } } }),
+        ui.newButton('note', function () { drawEditor(editor, d, null, redraw); }),
       ]),
       el('p', { className: 'help', text: 'A note can hold text that came from outside, such as a web page that a run read. The page shows it as text only.' }),
-      rows.length === 0 ? el('p', { className: 'muted', text: 'No note yet.' }) : table([{ text: 'Note' }, { text: 'Index line' }, { text: 'Size', num: true }, { text: '' }], rows),
+      rows.length === 0 ? el('p', { className: 'muted', text: 'No note yet.' }) : ui.listTable([{ text: 'Note' }, { text: 'Index line' }, { text: 'Size', num: true }, { menu: true }], rows),
       result,
     ]);
   }
@@ -583,38 +598,33 @@ export const SETTINGS_MEMORY_JS = `'use strict';
   function archivedCard(d, redraw) {
     const m = d.mission;
     const result = el('div');
+    async function act(path, body, done) {
+      const r = await MA.api('POST', '/api/settings/memory/' + m.id + '/notes/' + path, body);
+      if (!r.ok) {
+        MA.replace(result, errorNode(r));
+        return;
+      }
+      say('ok', done);
+      redraw();
+    }
     const rows = d.memory.archived.map(function (a) {
       return el('tr', null, [
         td(el('code', { text: a.file })),
         td(a.indexLine === null ? el('span', { className: 'muted', text: 'no index line' }) : el('div', { className: 'cell-text small', text: a.indexLine })),
         td(MA.time(a.archivedAt)),
-        td(el('div', { className: 'row' }, [
-          el('button', { type: 'button', className: 'quiet', text: 'Restore', on: { click: async function () {
-            const r = await MA.api('POST', '/api/settings/memory/' + m.id + '/notes/restore', { file: a.file });
-            if (!r.ok) {
-              MA.replace(result, errorNode(r));
-              return;
-            }
-            say('ok', 'The note ' + a.file + ' is restored, with its index line.');
-            redraw();
-          } } }),
-          el('button', { type: 'button', className: 'quiet', text: 'Delete', on: { click: async function () {
-            if (!window.confirm('Delete the archived note ' + a.file + '?')) return;
-            const r = await MA.api('POST', '/api/settings/memory/' + m.id + '/notes/archived/delete', { file: a.file });
-            if (!r.ok) {
-              MA.replace(result, errorNode(r));
-              return;
-            }
-            say('ok', 'The archived note ' + a.file + ' is deleted.');
-            redraw();
-          } } }),
+        ui.menuCell(ui.rowMenu(a.file, [
+          { text: 'Restore', run: function () { act('restore', { file: a.file }, 'The note ' + a.file + ' is restored, with its index line.'); } },
+          { text: 'Delete', danger: true, run: async function () {
+            if (!(await ui.confirmDialog('Delete the archived note ' + a.file + '?', 'The archived note is deleted. It cannot be restored after that.', 'Delete', true))) return;
+            act('archived/delete', { file: a.file }, 'The archived note ' + a.file + ' is deleted.');
+          } },
         ])),
       ]);
     });
     return el('section', { className: 'card', id: 'memory-archived' }, [
       el('h2', { text: 'Archived notes' }),
       el('p', { className: 'help', text: 'These notes are in archive/ of the root folder. No run can read them. Restore one to put it and its index line back.' }),
-      table([{ text: 'Note' }, { text: 'Index line' }, { text: 'Archived' }, { text: '' }], rows),
+      ui.listTable([{ text: 'Note' }, { text: 'Index line' }, { text: 'Archived' }, { menu: true }], rows),
       result,
     ]);
   }
@@ -625,20 +635,20 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     const typed = el('input', { id: 'clear-name', type: 'text', autocomplete: 'off', spellcheck: false });
     return el('section', { className: 'card', id: 'memory-manage' }, [
       el('h2', { text: 'Manage' }),
-      el('p', { className: 'help', text: 'Share writes every file of the memory folder to one file, which the browser downloads. The memory also goes with the mission when you share the mission in Missions.' }),
+      el('p', { className: 'help', text: 'Share writes every file of the memory folder to one zip file, which the browser downloads. The memory also goes with the mission when you share the mission in Missions.' }),
       el('button', { type: 'button', className: 'secondary', text: 'Download the whole memory', on: { click: async function () {
         const r = await MA.api('POST', '/api/settings/memory/' + m.id + '/share', {}, { file: true });
         if (!r.ok) {
           MA.replace(result, errorNode(r));
           return;
         }
-        let name = 'memory.json';
+        let name = m.name + '.memory.zip';
         try {
           name = decodeURIComponent(r.headers.get('X-Memory-File-Name') || '') || name;
         } catch (err) {
-          name = 'memory.json';
+          name = m.name + '.memory.zip';
         }
-        MA.download(name, r.file, 'application/json');
+        MA.download(name, r.file, 'application/zip');
         MA.replace(result, el('p', { className: 'good', attrs: { role: 'status' }, text: 'The browser saves ' + name + '.' }));
       } } }),
       el('h3', { text: 'Clear the memory' }),

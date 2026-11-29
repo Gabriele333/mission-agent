@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { EFFORTS } from '../config/index.js';
 import type { Harness } from '../harness/index.js';
@@ -12,6 +12,7 @@ import {
   ManifestValidationError,
   MissionNotFoundError,
   parseManifest,
+  SYSTEM_MISSION_IDS,
   SystemMissionError,
 } from '../manifest/index.js';
 import { programVersion } from '../program.js';
@@ -22,7 +23,10 @@ import { nextTimerRun } from './dashboard-data.js';
 import { bodyObject, errorText, fail } from './http.js';
 import {
   buildShareFile,
+  LAYERS,
+  layerOf,
   MAX_SHARE_FILE_BYTES,
+  MAX_SHARE_ZIP_BYTES,
   MAX_SHARED_CONTENT_BYTES,
   MAX_SHARED_FILES,
   ownToolsOf,
@@ -30,6 +34,7 @@ import {
   setManifestKeys,
   shareList,
   writeSharedFiles,
+  type Layer,
   type ReadShare,
   type SharedTool,
 } from './mission-file.js';
@@ -37,7 +42,7 @@ import { manifestsOnDisk } from './tool-missions.js';
 import YAML from 'yaml';
 import { connectionNameOf } from '../tools/mcp/index.js';
 import { installTool } from './tool-file.js';
-import { checkDeclaration } from '../tools/own/format.js';
+import { checkDeclaration, toolName } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
 import type { PageRoute } from './setup-routes.js';
 import { sendBuiltShare } from './share-file.js';
@@ -58,12 +63,27 @@ export interface MissionRoutesOptions {
 }
 
 /**
- * The body of an import is the shared file itself, which is JSON. The page sends the file the user
- * chose as it is, and the name of the new mission in the address.
+ * The body of an import is the shared file itself: a zip file, or JSON in the older form. The page
+ * sends the file the user chose as it is, and the name of the new mission and the layers in the address.
  */
 export const IMPORT_BODY_BYTES = MAX_SHARE_FILE_BYTES;
+/** A zip body is raw bytes, with the limit of the largest shared zip file. */
+export const IMPORT_RAW_BODY = { types: ['application/zip'], maxBytes: MAX_SHARE_ZIP_BYTES } as const;
 
 const STATUSES: MissionStatus[] = ['active', 'frozen', 'archived'];
+
+/**
+ * The order of the list (§5.2): the system missions first, in a fixed order, then the others by
+ * their display name. Case does not count, and a number in a name is read as a number.
+ */
+export function sortMissions<T extends Pick<Manifest, 'id' | 'name'>>(list: readonly T[]): T[] {
+  const byName = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+  const rank = (m: T) => {
+    const i = SYSTEM_MISSION_IDS.indexOf(m.id);
+    return i === -1 ? SYSTEM_MISSION_IDS.length : i;
+  };
+  return [...list].sort((a, b) => rank(a) - rank(b) || byName.compare(displayName(a), displayName(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
 
 function startOfMonth(now: Date): Date {
   return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -116,6 +136,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   }
 
   function refuseSystem(m: Manifest, res: RouteResponse, what: string): boolean {
+    // "deleted" is the word of the page. The routes keep their names.
     if (!isSystemMissionId(m.id)) return false;
     fail(res, 409, `${displayName(m)} is a system mission. It cannot be ${what}.`);
     return true;
@@ -212,11 +233,11 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
 
   const getList: RouteHandler = (_req, res) => {
     res.json({
-      missions: h.registry.list().map(summaryOf),
+      missions: sortMissions(h.registry.list()).map(summaryOf),
       errors: h.registry.errors(),
       catalog: catalog(),
       library: library(),
-      limits: { fileBytes: MAX_SHARE_FILE_BYTES, contentBytes: MAX_SHARED_CONTENT_BYTES, files: MAX_SHARED_FILES },
+      limits: { fileBytes: MAX_SHARE_FILE_BYTES, zipBytes: MAX_SHARE_ZIP_BYTES, contentBytes: MAX_SHARED_CONTENT_BYTES, files: MAX_SHARED_FILES },
     });
   };
 
@@ -388,8 +409,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   const postRemove: RouteHandler = async (req, res) => {
     const m = missionOf(req, res);
     if (m === undefined) return;
-    if (refuseSystem(m, res, 'removed')) return;
-    if (bodyObject(req.body)?.name !== m.name) return fail(res, 400, `Type the name of the mission, ${m.name}, to remove it.`);
+    if (refuseSystem(m, res, 'deleted')) return;
+    if (bodyObject(req.body)?.name !== m.name) return fail(res, 400, `Type the name of the mission, ${m.name}, to delete it.`);
     let notice: string | undefined;
     try {
       notice = await removeMission(m);
@@ -408,7 +429,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (m === undefined) return;
     if (refuseSystem(m, res, 'shared or transferred')) return;
     const body = bodyObject(req.body);
-    const choice = { memory: body?.memory === true, data: body?.data === true, tools: body?.tools === true };
+    // The manifest always goes in. The skills go in unless the page leaves them out.
+    const choice = { skills: body?.skills !== false, memory: body?.memory === true, data: body?.data === true, tools: body?.tools === true };
     const built = buildShareFile(h.paths, m, choice, programVersion() ?? 'unknown', now());
     if (!built.ok) return fail(res, 400, built.error);
     // Only the download of step 1 of a transfer opens step 2. A plain share removes nothing.
@@ -416,7 +438,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (body?.transfer === true) shared.set(m.id, { at: now().getTime(), tools });
     const parts = [
       'the manifest',
-      'the skills',
+      ...(choice.skills ? ['the skills'] : []),
       ...(choice.memory ? ['the memory'] : []),
       ...(choice.data ? ['the data'] : []),
       ...(tools.length > 0 ? [`the own tools ${tools.map((t) => t.id).join(', ')}`] : []),
@@ -432,10 +454,10 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const body = bodyObject(req.body);
     const step1 = shared.get(m.id);
     if (step1 === undefined || now().getTime() - step1.at > windowMs) {
-      return fail(res, 409, 'Do step 1 first: download the file for the transfer. A transfer removes the mission only after that download, in the last 30 minutes.');
+      return fail(res, 409, 'Do step 1 first: download the file for the transfer. A transfer deletes the mission here only after that download, in the last 30 minutes.');
     }
     if (body?.saved !== true) return fail(res, 400, 'Confirm that the shared file is saved.');
-    if (body?.name !== m.name) return fail(res, 400, `Type the name of the mission, ${m.name}, to remove it here.`);
+    if (body?.name !== m.name) return fail(res, 400, `Type the name of the mission, ${m.name}, to delete it here.`);
     let notice: string | undefined;
     try {
       notice = await removeMission(m);
@@ -523,12 +545,79 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     });
   }
 
+  /** The tool ids that the manifest of a shared file lists. */
+  function listedToolsOf(read: ReadShare): string[] {
+    let plain: unknown;
+    try {
+      plain = YAML.parse(read.manifestText);
+    } catch {
+      return [];
+    }
+    const obj = plain !== null && typeof plain === 'object' ? (plain as Record<string, unknown>) : {};
+    const listed = Array.isArray(obj.tools) ? obj.tools.filter((t): t is string => typeof t === 'string') : [];
+    return [...new Set(listed)];
+  }
+
+  /**
+   * The own tools that the manifest lists, that the file does not hold, and whose folder is in
+   * tools/ here but is not loaded yet. The mission waits for the restart that loads them (§A.4).
+   */
+  function waitingToolsOf(read: ReadShare): { id: string; actions: string[] }[] {
+    const inFile = new Set(read.tools.map((t) => t.id));
+    return listedToolsOf(read).flatMap((id) => {
+      const name = toolName(id);
+      if (name === undefined || inFile.has(id) || h.catalogs.tools.get(id) !== undefined || h.builtinToolIds().includes(id)) return [];
+      if (!existsSync(join(h.paths.toolDir(name), 'tool.json'))) return [];
+      let actions: string[] = [];
+      try {
+        const parsed = checkDeclaration(JSON.parse(readFileSync(join(h.paths.toolDir(name), 'tool.json'), 'utf8')));
+        if (parsed.ok) actions = parsed.declaration.operations.map((o) => o.action);
+      } catch {
+        actions = [];
+      }
+      return [{ id, actions }];
+    });
+  }
+
+  /** The tools that the manifest lists, that this agent does not have and that the file does not hold. */
+  function lackingToolsOf(read: ReadShare): string[] {
+    const inFile = new Set(read.tools.map((t) => t.id));
+    const waiting = new Set(waitingToolsOf(read).map((t) => t.id));
+    return listedToolsOf(read).filter(
+      (id) => h.catalogs.tools.get(id) === undefined && !h.builtinToolIds().includes(id) && connectionNameOf(id) === undefined && !inFile.has(id) && !waiting.has(id),
+    );
+  }
+
+  /** Each layer of the file, with its number of files and its size. A layer that the file lacks is marked. */
+  function layersOf(read: ReadShare) {
+    const count = (files: { path: string; size: number }[]) => ({ files: files.length, bytes: files.reduce((n, f) => n + f.size, 0) });
+    const of = (layer: Layer) => read.files.filter((f) => layerOf(f.path) === layer);
+    const toolFiles = read.tools.flatMap((t) => t.files);
+    return {
+      manifest: count([{ path: 'manifest.yaml', size: Buffer.byteLength(read.manifestText) }, ...read.files.filter((f) => layerOf(f.path) === 'manifest')]),
+      skills: { inFile: read.contains.skills, ...count(of('skills')) },
+      memory: { inFile: read.contains.memory, ...count(of('memory')) },
+      data: { inFile: read.contains.data, ...count(of('data')) },
+      tools: { inFile: read.tools.length > 0, ...count(toolFiles) },
+    };
+  }
+
+  /**
+   * Whether a mission here has the name: a loaded one, or one whose manifest is on disk and does not
+   * load yet, such as a mission that waits for a restart that loads its tool.
+   */
+  function nameTaken(name: string): boolean {
+    return h.registry.getByName(name) !== undefined || manifestsOnDisk(h.paths).some((m) => m.name === name);
+  }
+
   function previewOf(read: ReadShare) {
     const takenId = h.registry.get(read.mission.id) !== undefined || existsSync(h.paths.missionDir(read.mission.id));
     const nameInManifest = /^name:\s*(.+)$/m.exec(read.manifestText)?.[1]?.trim().replace(/^["']|["']$/g, '') ?? read.mission.name;
+    const tools = toolsOf(read);
     return {
       mission: read.mission,
       contains: read.contains,
+      layers: layersOf(read),
       programVersion: read.programVersion,
       createdAt: read.createdAt,
       manifestText: read.manifestText,
@@ -538,29 +627,54 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
         ...read.files.map((f) => ({ path: f.path, size: f.size })),
         ...read.tools.flatMap((t) => t.files.map((f) => ({ path: `tools/${t.name}/${f.path}`, size: f.size }))),
       ],
-      tools: toolsOf(read),
+      tools,
+      // Without the tools layer, these tools are not written, and the mission cannot be added (§A.4).
+      withoutTools: tools.filter((t) => !t.exists).map((t) => t.id),
+      // The manifest lists these tools, and neither this agent nor the file has them.
+      lackingTools: lackingToolsOf(read),
       missingServers: missingServersOf(read).map((x) => ({ id: x.id, name: x.name })),
       formatVersion: read.formatVersion,
       idTaken: takenId || !isValidMissionId(read.mission.id),
       name: nameInManifest,
-      nameTaken: h.registry.getByName(nameInManifest) !== undefined,
+      nameTaken: nameTaken(nameInManifest),
     };
   }
 
+  /** The shared file of an import: the raw bytes of a zip file, or the JSON of the older form. */
+  const fileOf = (req: RouteRequest): unknown => req.bytes ?? req.body;
+
+  /** The layers to take, from the address. Without the parameter, every layer that the file holds. */
+  function layersAsked(req: RouteRequest, read: ReadShare): Record<Layer, boolean> | { error: string } {
+    const raw = req.query.get('layers');
+    const asked = raw === null ? null : raw.split(',').map((x) => x.trim()).filter((x) => x !== '' && x !== 'manifest');
+    const unknown = (asked ?? []).filter((x) => !(LAYERS as readonly string[]).includes(x));
+    if (unknown.length > 0) return { error: `The layers are skills, memory, data and tools. ${unknown.join(', ')} is not one of them.` };
+    const inFile: Record<Layer, boolean> = { skills: read.contains.skills, memory: read.contains.memory, data: read.contains.data, tools: read.tools.length > 0 };
+    const out = {} as Record<Layer, boolean>;
+    for (const l of LAYERS) out[l] = inFile[l] && (asked === null || asked.includes(l));
+    return out;
+  }
+
   const postImportPreview: RouteHandler = (req, res) => {
-    const read = readShareFile(req.body);
+    const read = readShareFile(fileOf(req));
     if (!read.ok) return fail(res, 400, read.error);
     res.json({ ok: true, preview: previewOf(read.value) });
   };
 
   const postImport: RouteHandler = async (req, res) => {
-    const read = readShareFile(req.body);
+    const read = readShareFile(fileOf(req));
     if (!read.ok) return fail(res, 400, read.error);
     const preview = previewOf(read.value);
+    const layers = layersAsked(req, read.value);
+    if ('error' in layers) return fail(res, 400, layers.error);
     const asked = req.query.get('name')?.trim() ?? '';
     const name = asked !== '' ? asked : preview.name;
-    if (h.registry.getByName(name) !== undefined) {
+    // An import always makes a new mission. It never replaces one.
+    if (nameTaken(name)) {
       return fail(res, 409, `The name ${name} is taken by another mission here. Choose another name.`, { nameTaken: true });
+    }
+    if (preview.lackingTools.length > 0) {
+      return fail(res, 400, `The mission lists ${preview.lackingTools.join(', ')}, which this agent does not have and the file does not hold. Add the tool in Tools first.`, { lackingTools: preview.lackingTools });
     }
     // A taken id is never overwritten: the mission gets a new one.
     let id = read.value.mission.id;
@@ -569,8 +683,12 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       while (h.registry.get(id) !== undefined || existsSync(h.paths.missionDir(id)));
     }
     // Each own tool that is new here is code. The user types the ids of these tools to confirm (§5.2).
+    // Without the tools layer, no tool is written, and a mission that needs a new one is refused.
     const tools = preview.tools;
-    const fresh = tools.filter((t) => !t.exists);
+    const fresh = layers.tools ? tools.filter((t) => !t.exists) : [];
+    if (!layers.tools && preview.withoutTools.length > 0) {
+      return fail(res, 400, `The mission lists ${preview.withoutTools.join(', ')}, which this agent does not have. Tick the tools to add them with the mission, or add them in Tools first.`, { withoutTools: preview.withoutTools });
+    }
     const broken = fresh.filter((t) => t.problems.length > 0);
     if (broken.length > 0) return fail(res, 400, `The tool ${broken[0]?.id} in the file cannot be added: ${broken[0]?.problems.join(' ')}`);
     const typed = (req.query.get('confirmTools') ?? '').split(',').map((x) => x.trim()).filter((x) => x !== '');
@@ -580,29 +698,36 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     }
     const statusInFile = /^status:\s*(\w+)/m.exec(read.value.manifestText)?.[1];
     const text = setManifestKeys(read.value.manifestText, { id, name, version: 1, status: statusInFile === 'frozen' ? 'frozen' : 'active' });
+    const taken = (f: { path: string }) => {
+      const layer = layerOf(f.path);
+      return layer === 'manifest' || (layer !== 'tools' && layers[layer]);
+    };
+    const files = read.value.files.filter(taken);
     const written: string[] = [];
     for (const t of fresh) {
-      const files = read.value.tools.find((x) => x.id === t.id)?.files ?? [];
-      const done = installTool(h.paths, t.name, { files }, fingerprintOfContents(files));
+      const toolFiles = read.value.tools.find((x) => x.id === t.id)?.files ?? [];
+      const done = installTool(h.paths, t.name, { files: toolFiles }, fingerprintOfContents(toolFiles));
       if (!done.ok) {
-        for (const name of written) rmSync(h.paths.toolDir(name), { recursive: true, force: true });
+        for (const n of written) rmSync(h.paths.toolDir(n), { recursive: true, force: true });
         return fail(res, 400, `The tool ${t.id} could not be written, so the mission was not added: ${done.error}`);
       }
       written.push(t.name);
     }
     // A tool that is not loaded yet loads at the next start. The mission waits for it (§A.4).
     const pendingTools = [
-      ...tools.filter((t) => h.catalogs.tools.get(t.id) === undefined).map((t) => ({ id: t.id, actions: t.actions })),
+      ...tools.filter((t) => (t.exists || layers.tools) && h.catalogs.tools.get(t.id) === undefined).map((t) => ({ id: t.id, actions: t.actions })),
+      // An own tool whose folder is here and waits for a restart, which the file does not hold.
+      ...waitingToolsOf(read.value),
       // An MCP server that is not connected here: the mission loads once the user connects it (§5.2).
       ...missingServersOf(read.value).map((x) => ({ id: x.id, actions: x.actions })),
     ];
     const undoTools = () => {
-      for (const name of written) rmSync(h.paths.toolDir(name), { recursive: true, force: true });
+      for (const n of written) rmSync(h.paths.toolDir(n), { recursive: true, force: true });
     };
     const stage = mkdtempSync(join(h.paths.stateDir, 'import-'));
     let added: Manifest;
     try {
-      const head = read.value.files.filter((f) => f.path === 'README.md' || f.path.startsWith('skills/'));
+      const head = files.filter((f) => f.path === 'README.md' || f.path.startsWith('skills/'));
       writeSharedFiles(stage, [{ path: 'manifest.yaml', content: Buffer.from(text) }, ...head]);
       try {
         added = h.registry.install(stage, { pendingTools });
@@ -610,7 +735,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
         undoTools();
         return registryFail(res, err, 'The mission');
       }
-      const rest = read.value.files.filter((f) => f.path.startsWith('memory/') || f.path.startsWith('data/'));
+      const rest = files.filter((f) => f.path.startsWith('memory/') || f.path.startsWith('data/'));
       try {
         // The install wrote an empty memory index, which the shared index replaces.
         writeSharedFiles(h.paths.missionDir(added.id), rest, new Set(['memory/MEMORY.md']));
@@ -623,10 +748,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       rmSync(stage, { recursive: true, force: true });
     }
     const allows = read.value.removedAllows;
+    const took = ['the manifest', ...LAYERS.filter((l) => layers[l]).map((l) => `the ${l}`)];
+    const left = LAYERS.filter((l) => preview.layers[l].inFile && !layers[l]);
     record(
       'add-from-file',
       added.id,
-      `Added the mission ${added.name} from a shared file, with ${read.value.files.length + 1} file(s).` +
+      `Added the mission ${added.name} from a shared file, with ${took.join(', ')}: ${files.length + 1} file(s).` +
+        (left.length > 0 ? ` Left out ${left.map((l) => `the ${l}`).join(', ')}.` : '') +
         (id !== read.value.mission.id ? ` It got the new id ${id}.` : '') +
         (allows.length > 0 ? ` Removed gate:allow for ${allows.join(', ')}.` : '') +
         (written.length > 0 ? ` Added the own tools ${fresh.map((t) => t.id).join(', ')}, which load at the next start.` : '') +
@@ -640,6 +768,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     res.json({
       ok: true,
       mission: summaryOf(added),
+      layers,
       removedAllows: allows,
       newId: id !== read.value.mission.id,
       notice: notice ?? null,
@@ -656,8 +785,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     { method: 'GET', path: '/api/settings/missions', handler: getList },
     { method: 'POST', path: '/api/settings/missions', handler: postCreate },
     { method: 'POST', path: '/api/settings/missions/library/add', handler: postLibraryAdd },
-    { method: 'POST', path: '/api/settings/missions/import/preview', handler: postImportPreview, maxBodyBytes: IMPORT_BODY_BYTES },
-    { method: 'POST', path: '/api/settings/missions/import', handler: postImport, maxBodyBytes: IMPORT_BODY_BYTES },
+    { method: 'POST', path: '/api/settings/missions/import/preview', handler: postImportPreview, maxBodyBytes: IMPORT_BODY_BYTES, rawBody: IMPORT_RAW_BODY },
+    { method: 'POST', path: '/api/settings/missions/import', handler: postImport, maxBodyBytes: IMPORT_BODY_BYTES, rawBody: IMPORT_RAW_BODY },
     { method: 'GET', path: '/api/settings/missions/:id', handler: getOne },
     { method: 'POST', path: '/api/settings/missions/:id/edit', handler: postEdit },
     { method: 'POST', path: '/api/settings/missions/:id/text', handler: postText },

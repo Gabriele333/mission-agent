@@ -6,10 +6,10 @@ import { isToolName, toolName } from '../tools/own/format.js';
 import { readToolFolder } from '../tools/own/folder.js';
 import type { Manifest } from '../types.js';
 import {
-  buildBundle,
+  buildZipBundle,
   plainPathParts,
-  readBundle,
-  shareText,
+  readShared,
+  shareBytes,
   writeSharedFiles,
   type BuiltShare,
   type DecodedFile,
@@ -19,28 +19,36 @@ import {
   type SharedFileEntry,
 } from './share-file.js';
 
-export { shareText, writeSharedFiles, type BuiltShare, type Result, type SharedFileEntry };
+export { shareBytes, writeSharedFiles, type BuiltShare, type Result, type SharedFileEntry };
 
 /**
- * The shared file of one mission (§5.2): one JSON file that holds the manifest, the skills and,
- * when the user ticks them, the memory, the data and the own tools that the mission lists. It never
+ * The shared file of one mission (§5.2): one zip file that holds the manifest and, when the user
+ * ticks them, the skills, the memory, the data and the own tools that the mission lists. It never
  * holds a secret value, the session or the logbook. It has the form of every shared file of the
- * Settings page (share-file.ts).
+ * Settings page (share-file.ts). The older JSON form, versions 1 and 2, is still read.
  */
 
 export const SHARE_FORMAT = 'mission-agent.mission';
-/** Version 2 can hold own tools (0.2.5). Version 1 holds none, and is still read. */
-export const SHARE_FORMAT_VERSION = 2;
+/** Version 3 is a zip file (0.2.8). Version 2 can hold own tools (0.2.5). Version 1 holds none. Both are JSON, and are still read. */
+export const SHARE_FORMAT_VERSION = 3;
 /** The most bytes that the files in a shared file add up to: 64 MB. */
 export const MAX_SHARED_CONTENT_BYTES = 64 * 1024 * 1024;
 /**
- * The largest shared file, in bytes: 90 MB. Base64 makes the content a third larger, so 64 MB of
- * files take about 85.4 MB. The rest is room for the paths and the checksums.
+ * The largest shared file of the older JSON form, in bytes: 90 MB. Base64 makes the content a
+ * third larger, so 64 MB of files take about 85.4 MB. The rest is room for the paths and the checksums.
  */
 export const MAX_SHARE_FILE_BYTES = 90 * 1024 * 1024;
+/** The largest shared zip file: 70 MB. 64 MB of files that do not compress fit, with their headers and the descriptor. */
+export const MAX_SHARE_ZIP_BYTES = 70 * 1024 * 1024;
 export const MAX_SHARED_FILES = 2000;
 
+/** The parts of a mission that a shared file can hold. The manifest always goes in. */
+export const LAYERS = ['skills', 'memory', 'data', 'tools'] as const;
+export type Layer = (typeof LAYERS)[number];
+
 export interface ShareChoice {
+  /** The skills. Default: in. */
+  skills?: boolean;
   memory: boolean;
   data: boolean;
   /** The own tools that the mission lists (chapter 7.6). */
@@ -53,8 +61,8 @@ export interface SharedMissionFile {
   created_at: string;
   program_version: string;
   mission: { id: string; name: string; description: string };
-  contains: { manifest: true; skills: true; memory: boolean; data: boolean; tools?: boolean };
-  /** Version 2: the own tools in the file. */
+  contains: { manifest: true; skills: boolean; memory: boolean; data: boolean; tools?: boolean };
+  /** Version 2 and later: the own tools in the file. */
   tools?: { id: string }[];
   files: SharedFileEntry[];
 }
@@ -69,7 +77,7 @@ export interface SharedTool {
 /** What the page shows before anything is written, and what the import writes. */
 export interface ReadShare {
   mission: { id: string; name: string; description: string };
-  contains: { manifest: true; skills: true; memory: boolean; data: boolean; tools: boolean };
+  contains: { manifest: true; skills: boolean; memory: boolean; data: boolean; tools: boolean };
   formatVersion: number;
   programVersion: string;
   createdAt: string;
@@ -77,7 +85,7 @@ export interface ReadShare {
   manifestText: string;
   /** The action of each `gate:allow` that was removed. */
   removedAllows: string[];
-  /** Every file of the mission's folder but the manifest, with its decoded content. */
+  /** Every file of the mission's folder but the manifest and the tools, with its decoded content. */
   files: DecodedFile[];
   /** The own tools in the file. */
   tools: SharedTool[];
@@ -98,7 +106,11 @@ const ROOTS: Record<string, 'file' | 'folder'> = {
  * folder, uses `/` between its parts, has no `.`, `..` or empty part, and starts at one of ROOTS.
  * A path below `tools/` names a tool that the file lists.
  */
-export function pathProblem(path: unknown, contains: { memory: boolean; data: boolean; tools?: boolean }, toolNames: readonly string[] = []): string | undefined {
+export function pathProblem(
+  path: unknown,
+  contains: { skills?: boolean; memory: boolean; data: boolean; tools?: boolean },
+  toolNames: readonly string[] = [],
+): string | undefined {
   const plain = plainPathParts(path, "the mission's folder");
   if ('problem' in plain) return plain.problem;
   const { parts } = plain;
@@ -108,6 +120,7 @@ export function pathProblem(path: unknown, contains: { memory: boolean; data: bo
   if (kind === undefined) return `The path ${shown} is outside the parts a shared mission may hold: manifest.yaml, README.md, skills, memory, data and tools.`;
   if (kind === 'file' && parts.length !== 1) return `The path ${shown} must be the file ${root} itself.`;
   if (kind === 'folder' && parts.length < 2) return `The path ${shown} names the folder ${root}, not a file in it.`;
+  if (root === 'skills' && contains.skills === false) return `The path ${shown} is in skills, but the file says that it holds no skills.`;
   if (root === 'memory' && !contains.memory) return `The path ${shown} is in memory, but the file says that it holds no memory.`;
   if (root === 'data' && !contains.data) return `The path ${shown} is in data, but the file says that it holds no data.`;
   if (root === 'tools') {
@@ -160,7 +173,7 @@ export function shareSources(
     if (st.isFile()) found.push(name);
     else skipped.push(`${name} (${st.isSymbolicLink() ? 'a link' : 'not a regular file'})`);
   }
-  const folders = ['skills', ...(choice.memory ? ['memory'] : []), ...(choice.data ? ['data'] : [])];
+  const folders = [...(choice.skills !== false ? ['skills'] : []), ...(choice.memory ? ['memory'] : []), ...(choice.data ? ['data'] : [])];
   for (const folder of folders) {
     const full = join(dir, folder);
     if (existsSync(full) && lstatSync(full).isSymbolicLink()) skipped.push(`${folder} (a link)`);
@@ -189,17 +202,20 @@ export function shareList(paths: Paths, id: string, choice: ShareChoice, tools: 
 
 const MISSION_KIND: ShareKind = {
   format: SHARE_FORMAT,
-  writeVersion: SHARE_FORMAT_VERSION,
-  readVersions: [1, 2],
+  zipVersion: SHARE_FORMAT_VERSION,
+  jsonVersions: [1, 2],
   label: 'a shared mission',
   maxContentBytes: MAX_SHARED_CONTENT_BYTES,
   maxFileBytes: MAX_SHARE_FILE_BYTES,
+  maxZipBytes: MAX_SHARE_ZIP_BYTES,
   maxFiles: MAX_SHARED_FILES,
   pathProblem(path, head, version) {
-    const c = head.contains as { memory: boolean; data: boolean; tools?: boolean };
+    const c = head.contains as { skills?: boolean; memory: boolean; data: boolean; tools?: boolean };
     const names = version >= 2 ? sharedToolNames(head) : [];
-    return pathProblem(path, { memory: c.memory, data: c.data, tools: version >= 2 && c.tools === true }, names);
+    // Versions 1 and 2 always hold the skills.
+    return pathProblem(path, { skills: version < 3 || c.skills === true, memory: c.memory, data: c.data, tools: version >= 2 && c.tools === true }, names);
   },
+  headProblem: (head, version) => headProblem(head, version),
 };
 
 function sharedToolNames(head: Record<string, unknown>): string[] {
@@ -213,8 +229,8 @@ function sharedToolNames(head: Record<string, unknown>): string[] {
 }
 
 /**
- * Writes the shared file of a mission. Refuses when it would be over the limits. Each file is read
- * and encoded one at a time, so the memory holds the encoded file once, and one file's content.
+ * Writes the shared zip file of a mission. Refuses when it would be over the limits. Each file is
+ * read and compressed one at a time, so the memory holds the compressed file once, and one file's content.
  */
 export function buildShareFile(
   paths: Paths,
@@ -232,10 +248,10 @@ export function buildShareFile(
     created_at: now.toISOString(),
     program_version: programVersion,
     mission: { id: manifest.id, name: manifest.name, description: manifest.description },
-    contains: { manifest: true, skills: true, memory: choice.memory, data: choice.data, tools: withTools },
+    contains: { manifest: true, skills: choice.skills !== false, memory: choice.memory, data: choice.data, tools: withTools },
     tools: tools.map((t) => ({ id: t.id })),
   };
-  return buildBundle(MISSION_KIND, head, files, `${manifest.name}.mission.json`, 'Leave out the data, or remove large files from it.', skipped);
+  return buildZipBundle(MISSION_KIND, head, files, `${manifest.name}.mission.zip`, 'Leave out the data, or remove large files from it.', skipped, now);
 }
 
 /** Removes every `gate:allow` of a manifest text. Returns the new text and the actions it named. */
@@ -265,32 +281,23 @@ export function setManifestKeys(text: string, values: Record<string, string | nu
 }
 
 /**
- * Reads a shared file: its text, or the JSON value that the server already parsed from the body
- * of a request. The route that takes the file limits that body to MAX_SHARE_FILE_BYTES. Nothing is
- * written. Versions 1 and 2 are read.
+ * Reads a shared mission: the bytes of a zip file, or the text or the parsed value of the older
+ * JSON form. The route that takes the file limits its body. Nothing is written. Versions 1 and 2
+ * of the JSON form and version 3, the zip file, are read.
  */
-export function readShareFile(raw: unknown): Result<ReadShare> {
-  // The fields that the paths depend on are checked before the files.
-  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
-    const early = headProblem(raw as Record<string, unknown>);
-    if (early !== undefined) return { ok: false, error: early };
-  }
-  let parsed: unknown = raw;
-  if (typeof raw === 'string' && Buffer.byteLength(raw) <= MAX_SHARE_FILE_BYTES) {
+export function readShareFile(input: unknown): Result<ReadShare> {
+  if (typeof input === 'string' && Buffer.byteLength(input) <= MAX_SHARE_FILE_BYTES) {
+    // A text that is not JSON gets the message of a shared mission, not of a zip file.
     try {
-      parsed = JSON.parse(raw);
+      JSON.parse(input);
     } catch {
       return { ok: false, error: 'The file is not a shared mission: it is not JSON.' };
     }
-    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const early = headProblem(parsed as Record<string, unknown>);
-      if (early !== undefined) return { ok: false, error: early };
-    }
   }
-  const r = readBundle(MISSION_KIND, parsed);
+  const r = readShared(MISSION_KIND, input);
   if (!r.ok) return r;
   const { head, version, files } = r.value;
-  const c = head.contains as { memory: boolean; data: boolean; tools?: boolean };
+  const c = head.contains as { skills?: boolean; memory: boolean; data: boolean; tools?: boolean };
   const m = head.mission as { id: string; name: string; description: string };
   const withTools = version >= 2 && c.tools === true;
   const toolIds = withTools ? (head.tools as { id: string }[]).map((t) => t.id) : [];
@@ -308,7 +315,7 @@ export function readShareFile(raw: unknown): Result<ReadShare> {
     ok: true,
     value: {
       mission: { id: m.id, name: m.name, description: m.description },
-      contains: { manifest: true, skills: true, memory: c.memory, data: c.data, tools: withTools },
+      contains: { manifest: true, skills: version < 3 || c.skills === true, memory: c.memory, data: c.data, tools: withTools },
       formatVersion: version,
       programVersion: typeof head.program_version === 'string' ? head.program_version : 'unknown',
       createdAt: typeof head.created_at === 'string' ? head.created_at : '',
@@ -320,19 +327,26 @@ export function readShareFile(raw: unknown): Result<ReadShare> {
   };
 }
 
+/** The layer of a path of a mission's folder: README.md goes with the manifest. */
+export function layerOf(path: string): Layer | 'manifest' {
+  const root = path.split('/')[0];
+  return root === 'skills' || root === 'memory' || root === 'data' || root === 'tools' ? root : 'manifest';
+}
+
 /** The checks of the fields that name the mission and what the file holds. */
-function headProblem(f: Record<string, unknown>): string | undefined {
-  if (f.format !== SHARE_FORMAT) return undefined; // readBundle names this problem.
-  if (f.format_version !== 1 && f.format_version !== 2) return undefined;
+function headProblem(f: Record<string, unknown>, version: number): string | undefined {
   const c = f.contains as Record<string, unknown> | null | undefined;
   if (c === null || typeof c !== 'object' || typeof c.memory !== 'boolean' || typeof c.data !== 'boolean') {
     return 'The file does not say whether it holds memory and data.';
+  }
+  if (version >= 3 && (c.manifest !== true || typeof c.skills !== 'boolean' || typeof c.tools !== 'boolean')) {
+    return 'The file does not say whether it holds the manifest, the skills and the tools.';
   }
   const m = f.mission as Record<string, unknown> | null | undefined;
   if (m === null || typeof m !== 'object' || typeof m.id !== 'string' || typeof m.name !== 'string' || typeof m.description !== 'string') {
     return 'The file does not name its mission.';
   }
-  if (f.format_version === 2 && c.tools === true) {
+  if (version >= 2 && c.tools === true) {
     const list = f.tools;
     if (!Array.isArray(list) || list.length > 50) return 'The file does not list its tools.';
     const seen = new Set<string>();

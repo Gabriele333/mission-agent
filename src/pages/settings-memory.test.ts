@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pathsFor } from '../paths.js';
 import { linksTo } from './memory-notes.js';
-import { pagesRig, type PagesRig } from './test-helpers.js';
+import { descriptorOf, pagesRig, zipContents, type PagesRig } from './test-helpers.js';
 
 /** The routes of the Memory section of the Settings page (chapter 5.3), against a real harness with fakes. */
 
@@ -87,9 +87,12 @@ describe('the notes of a mission (chapter 5.3)', () => {
     expect(note.headers.get('x-memory-file-name')).toBe('launch.md');
     expect(await note.text()).toBe('new text\n');
     const all = await r.post(`${base}/share`, {});
-    const file = JSON.parse(await all.text());
-    expect(file).toMatchObject({ format: 'mission-agent.memory', format_version: 1, mission: { id: m.id } });
+    expect(all.headers.get('content-type')).toBe('application/zip');
+    const bytes = Buffer.from(await all.arrayBuffer());
+    const file = descriptorOf(bytes) as Json;
+    expect(file).toMatchObject({ format: 'mission-agent.memory', format_version: 2, mission: { id: m.id } });
     expect(file.files.map((f: Json) => f.path)).toEqual(['memory/MEMORY.md', 'memory/launch.md']);
+    expect(zipContents(bytes).get('memory/launch.md')?.toString('utf8')).toBe('new text\n');
 
     expect((await post(r, `${base}/notes/transfer`, { file: 'launch.md', to: other.id })).data).toEqual({ ok: true });
     expect(readFileSync(paths.memoryIndexFile(m.id), 'utf8')).toBe('');

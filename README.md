@@ -17,8 +17,8 @@ Built and tested:
 - The safety layer. A run reads only its own folder and `core/`. Every tool call passes one check. An action that changes something outside the agent waits for your approval.
 - Triggers (a timer and the chat), triage of chat messages, and the commands `/mission`, `/stop`, `/pause` and `/resume`.
 - The mission admin, a system mission that creates, edits, freezes and deletes missions from the chat. Every change waits for your approval.
-- The Settings page, where you manage the agent in person: missions (including archive, share and transfer), memory, tools, integrations, cost, the record of changes, and the configuration.
-- A user's own tools: a folder in `tools/` with a declaration and an ES module, which the harness loads at its start. The Settings page adds one from a folder or a shared file, and shares, transfers, archives and removes it. See [Own tools](docs/tools.md).
+- The Settings page, where you manage the agent in person: missions (including archive, share and transfer), memory, tools, integrations, cost, the record of changes, and the configuration. A shared mission or tool is one zip file, and you choose which parts of a mission go in it.
+- A user's own tools: a folder in `tools/` with a declaration and an ES module, which the harness loads at its start. The Settings page adds one from a folder or a shared file, and shares, transfers, archives and deletes it. See [Own tools](docs/tools.md).
 - MCP servers that you connect in the Settings page, by a command or by an address. The harness reads their tools with a client of its own, with no model call. Each tool of a server is an operation that asks for your approval, until you mark it as read. A server that needs a sign-in in a browser (OAuth) is not supported. See [MCP servers](docs/configure.md#mcp-servers).
 - Secrets in the macOS Keychain.
 - A chat in the terminal, the Settings page and a dashboard. All three are local. The harness opens the dashboard when it starts. An open page keeps its page session across a restart of the harness, and goes on by itself when the harness is back.

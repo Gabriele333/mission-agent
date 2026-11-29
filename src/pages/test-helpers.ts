@@ -13,6 +13,8 @@ import { fakeTelegram, type FakeTelegram } from '../surfaces/telegram/test-helpe
 import type { SecretStore } from '../types.js';
 import type { ReleaseCheck } from '../update/index.js';
 import { attachPages, type AttachedPages, type UpdateRoutesOptions } from './index.js';
+import * as zlibForTests from 'node:zlib';
+import { listZip, readZipEntry, zipWriter } from './zip.js';
 
 /** A real harness with the pages, in a temporary root, with fakes for the SDK, the secrets, Telegram and launchctl. */
 export interface PagesRig {
@@ -194,6 +196,9 @@ type Listener = (ev: { preventDefault(): void; target: FakeNode }) => unknown;
  * Just enough of the DOM for the scripts of the pages: createElement, createTextNode, appendChild,
  * removeChild, textContent, attributes and listeners. It has no HTML parser, like the scripts need none.
  */
+// The node that has the focus in the fake DOM.
+let focused: FakeNode | null = null;
+
 export class FakeNode {
   readonly children: FakeNode[] = [];
   parent: FakeNode | null = null;
@@ -260,9 +265,13 @@ export class FakeNode {
   addEventListener(type: string, fn: Listener): void {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
   }
-  /** Calls the listeners of an event and waits for what they return. */
-  async fire(type: string): Promise<void> {
-    for (const fn of this.listeners.get(type) ?? []) await fn({ preventDefault() {}, target: this });
+  /** Calls the listeners of an event and waits for what they return. init adds fields to the event, such as its key. */
+  async fire(type: string, init: Record<string, unknown> = {}): Promise<void> {
+    for (const fn of this.listeners.get(type) ?? []) await fn({ preventDefault() {}, target: this, ...init });
+  }
+  /** Gives the node the focus: document.activeElement is then this node. */
+  focus(): void {
+    focused = this;
   }
   /** Every node below this one, depth first. */
   all(): FakeNode[] {
@@ -286,7 +295,7 @@ export interface Download {
 
 export interface PageRun {
   app: FakeNode;
-  document: { title: string; hidden: boolean };
+  document: { title: string; hidden: boolean; readonly activeElement: FakeNode | null };
   /** The files the page gave to the browser, in order. */
   downloads: Download[];
   /** The path of the address of the page now. */
@@ -319,7 +328,11 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
     createTextNode: textNode,
     getElementById: (id: string) => (id === 'app' ? app : null),
     addEventListener() {},
+    get activeElement() {
+      return focused;
+    },
   };
+  focused = null;
   // The Settings page reads its section from the address, and opens another one with pushState.
   const location = { assign: () => undefined, href: '', pathname: '/settings' };
   const downloads: Download[] = [];
@@ -383,4 +396,139 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
     },
   };
   return run;
+}
+
+/** The entries of a zip file by name, in their order. For tests that look into a shared file. */
+export function zipContents(bytes: Buffer): Map<string, Buffer> {
+  const listed = listZip(bytes, { maxBytes: bytes.length, maxEntries: 100_000 });
+  if (!listed.ok) throw new Error(listed.error);
+  const out = new Map<string, Buffer>();
+  for (const e of listed.value) {
+    const r = readZipEntry(bytes, e);
+    if (!r.ok) throw new Error(r.error);
+    out.set(e.name, r.value);
+  }
+  return out;
+}
+
+/** The descriptor of a shared zip file, mission-agent.json, as an object. */
+export function descriptorOf(bytes: Buffer): Record<string, unknown> {
+  const text = zipContents(bytes).get('mission-agent.json');
+  if (text === undefined) throw new Error('The zip file has no mission-agent.json.');
+  return JSON.parse(text.toString('utf8')) as Record<string, unknown>;
+}
+
+
+/** Writes a zip file from entries, in their order. A test changes a shared file with it. */
+export function rezip(entries: Map<string, Buffer> | [string, Buffer][]): Buffer {
+  const z = zipWriter(new Date('2026-11-28T10:00:00Z'));
+  for (const [name, data] of entries) z.add(name, data);
+  return Buffer.concat(z.finish());
+}
+
+/** A shared zip file with its descriptor changed by edit. The other entries stay. */
+export function withDescriptor(bytes: Buffer, edit: (d: Record<string, any>) => void): Buffer {
+  const entries = zipContents(bytes);
+  const d = JSON.parse(entries.get('mission-agent.json')?.toString('utf8') ?? '{}') as Record<string, any>;
+  edit(d);
+  entries.set('mission-agent.json', Buffer.from(JSON.stringify(d)));
+  return rezip(entries);
+}
+
+/** One entry of a zip file that a test writes by hand. Each field changes one thing a reader checks. */
+export interface HandEntry {
+  name: string;
+  data?: Buffer;
+  /** 0 stored, 8 deflate, or any other number. */
+  method?: number;
+  flags?: number;
+  crc?: number;
+  /** The size that the headers state, instead of the real one. */
+  size?: number;
+  /** The compressed size that the headers state, instead of the real one. */
+  compressedSize?: number;
+  /** The Unix mode in the external attributes, such as 0o120777 for a link. */
+  mode?: number;
+  /** The name in the local header, instead of the name. */
+  localName?: string;
+  localSignature?: number;
+  centralExtra?: Buffer;
+  diskStart?: number;
+}
+
+export interface HandZip {
+  entries: HandEntry[];
+  comment?: Buffer;
+  /** The disk numbers of the end record. */
+  disk?: number;
+  /** The number of entries that the end record states. */
+  total?: number;
+  /** Bytes put between the central directory and the end record. */
+  between?: Buffer;
+  /** A zip64 locator before the end record. */
+  zip64Locator?: boolean;
+}
+
+/**
+ * Writes a zip file by hand, for the tests of the reader. Unlike zipWriter, it can write anything
+ * that a hostile file holds.
+ */
+export function handZip(spec: HandZip): Buffer {
+  const { crc32, deflateRawSync } = zlibForTests;
+  const parts: Buffer[] = [];
+  const central: Buffer[] = [];
+  let offset = 0;
+  for (const e of spec.entries) {
+    const data = e.data ?? Buffer.alloc(0);
+    const method = e.method ?? 0;
+    const body = method === 8 ? deflateRawSync(data) : data;
+    const name = Buffer.from(e.name, 'utf8');
+    const localName = Buffer.from(e.localName ?? e.name, 'utf8');
+    const crc = e.crc ?? crc32(data);
+    const size = e.size ?? data.length;
+    const flags = e.flags ?? 0x0800;
+    const compressed = e.compressedSize ?? (method === 0 && e.size !== undefined ? e.size : body.length);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(e.localSignature ?? 0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(flags, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed, 18);
+    local.writeUInt32LE(size, 22);
+    local.writeUInt16LE(localName.length, 26);
+    const extra = e.centralExtra ?? Buffer.alloc(0);
+    const head = Buffer.alloc(46);
+    head.writeUInt32LE(0x02014b50, 0);
+    head.writeUInt16LE((3 << 8) | 20, 4);
+    head.writeUInt16LE(20, 6);
+    head.writeUInt16LE(flags, 8);
+    head.writeUInt16LE(method, 10);
+    head.writeUInt32LE(crc, 16);
+    head.writeUInt32LE(compressed, 20);
+    head.writeUInt32LE(size, 24);
+    head.writeUInt16LE(name.length, 28);
+    head.writeUInt16LE(extra.length, 30);
+    head.writeUInt16LE(e.diskStart ?? 0, 34);
+    head.writeUInt32LE(((e.mode ?? 0o100644) << 16) >>> 0, 38);
+    head.writeUInt32LE(offset, 42);
+    parts.push(local, localName, body);
+    central.push(head, name, extra);
+    offset += 30 + localName.length + body.length;
+  }
+  const cd = Buffer.concat(central);
+  const between = spec.between ?? Buffer.alloc(0);
+  const locator = Buffer.alloc(spec.zip64Locator ? 20 : 0);
+  if (spec.zip64Locator) locator.writeUInt32LE(0x07064b50, 0);
+  const comment = spec.comment ?? Buffer.alloc(0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(spec.disk ?? 0, 4);
+  end.writeUInt16LE(spec.disk ?? 0, 6);
+  end.writeUInt16LE(spec.total ?? spec.entries.length, 8);
+  end.writeUInt16LE(spec.total ?? spec.entries.length, 10);
+  end.writeUInt32LE(cd.length + between.length + locator.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...parts, cd, between, locator, end, comment]);
 }

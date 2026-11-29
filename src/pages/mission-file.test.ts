@@ -8,16 +8,18 @@ import { pathsFor } from '../paths.js';
 import {
   buildShareFile,
   MAX_SHARE_FILE_BYTES,
+  MAX_SHARE_ZIP_BYTES,
   MAX_SHARED_CONTENT_BYTES,
   MAX_SHARED_FILES,
   pathProblem,
   readShareFile,
   SHARE_FORMAT,
   setManifestKeys,
-  shareText,
+  shareBytes,
   withoutAllows,
   writeSharedFiles,
 } from './mission-file.js';
+import { descriptorOf, zipContents } from './test-helpers.js';
 
 const ID = 'm_abcdefghjkmn';
 const MANIFEST = `id: ${ID}
@@ -99,13 +101,14 @@ describe('the shared file of a mission (§5.2)', () => {
     const only = buildShareFile(paths, manifest, { memory: false, data: false }, '0.2.4');
     expect(only.ok).toBe(true);
     if (!only.ok) return;
-    expect(only.value.fileName).toBe('daily.mission.json');
+    expect(only.value.fileName).toBe('daily.mission.zip');
     expect(only.value.files.map((f) => f.path).sort()).toEqual(['manifest.yaml', 'skills/brief/SKILL.md']);
     const all = buildShareFile(paths, manifest, { memory: true, data: true }, '0.2.4');
     if (!all.ok) throw new Error(all.error);
     expect(all.value.files.map((f) => f.path).sort()).toEqual(['data/cache/x.json', 'manifest.yaml', 'memory/MEMORY.md', 'memory/a.md', 'skills/brief/SKILL.md']);
-    const parsed = JSON.parse(shareText(all.value)) as { format: string; format_version: number; program_version: string };
-    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 2, program_version: '0.2.4' });
+    const parsed = descriptorOf(shareBytes(all.value));
+    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 3, program_version: '0.2.4' });
+    expect(parsed.contains).toEqual({ manifest: true, skills: true, memory: true, data: true, tools: false });
   });
 
   it('leaves out links and other files that are not regular files', () => {
@@ -117,14 +120,16 @@ describe('the shared file of a mission (§5.2)', () => {
     if (!built.ok) throw new Error(built.error);
     expect(built.value.files.map((f) => f.path)).not.toContain('data/link.txt');
     expect(built.value.skipped).toEqual(['data/link.txt (a link)']);
-    expect(shareText(built.value)).not.toContain(Buffer.from('outside').toString('base64'));
+    const entries = zipContents(shareBytes(built.value));
+    expect([...entries.keys()]).not.toContain('data/link.txt');
+    expect([...entries.values()].some((b) => b.toString('utf8') === 'outside')).toBe(false);
   });
 
   it('reads its own file back, and removes every gate:allow and names it', () => {
     const { paths, manifest } = seeded();
     const built = buildShareFile(paths, manifest, { memory: true, data: false }, '0.2.4');
     if (!built.ok) throw new Error(built.error);
-    const read = readShareFile(shareText(built.value));
+    const read = readShareFile(shareBytes(built.value));
     if (!read.ok) throw new Error(read.error);
     expect(read.value.removedAllows).toEqual(['action:email.draft_reply', 'action:calendar.create_event']);
     expect(read.value.manifestText).not.toContain('gate:allow');
@@ -155,10 +160,9 @@ describe('the shared file of a mission (§5.2)', () => {
     writeFileSync(join(dir, 'data', 'big.bin'), Buffer.alloc(MAX_SHARED_CONTENT_BYTES - used, 7));
     const built = buildShareFile(paths, manifest, { memory: false, data: true }, '0.2.4');
     if (!built.ok) throw new Error(built.error);
-    expect(built.value.bytes).toBeLessThanOrEqual(MAX_SHARE_FILE_BYTES);
-    expect(built.value.bytes).toBeGreaterThan(MAX_SHARED_CONTENT_BYTES);
-    // The server hands the parsed body to readShareFile. The text is parsed here the same way.
-    const read = readShareFile(JSON.parse(shareText(built.value)));
+    expect(built.value.bytes).toBeLessThanOrEqual(MAX_SHARE_ZIP_BYTES);
+    // The server hands the raw bytes of a zip file to readShareFile.
+    const read = readShareFile(shareBytes(built.value));
     if (!read.ok) throw new Error(read.error);
     expect(read.value.files.find((f) => f.path === 'data/big.bin')?.size).toBe(MAX_SHARED_CONTENT_BYTES - used);
 

@@ -70,7 +70,7 @@ export interface PagesOptions {
 
 export interface AttachedPages {
   /** Every route the pages added, with its method. */
-  routes: { method: 'GET' | 'POST'; path: string; page: 'settings' | 'dashboard' | 'update' | 'file'; maxBodyBytes?: number }[];
+  routes: { method: 'GET' | 'POST'; path: string; page: 'settings' | 'dashboard' | 'update' | 'file'; maxBodyBytes?: number; rawBody?: { types: readonly string[]; maxBytes: number } }[];
 }
 
 function fileRoutes(): PageRoute[] {
@@ -176,8 +176,9 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
   const routes: AttachedPages['routes'] = [];
   for (const [page, list] of groups) {
     for (const r of list) {
-      harness.server.route(r.method, r.path, r.handler, r.maxBodyBytes !== undefined ? { maxBodyBytes: r.maxBodyBytes } : undefined);
-      routes.push({ method: r.method, path: r.path, page, ...(r.maxBodyBytes !== undefined ? { maxBodyBytes: r.maxBodyBytes } : {}) });
+      const limits = { ...(r.maxBodyBytes !== undefined ? { maxBodyBytes: r.maxBodyBytes } : {}), ...(r.rawBody !== undefined ? { rawBody: r.rawBody } : {}) };
+      harness.server.route(r.method, r.path, r.handler, Object.keys(limits).length > 0 ? limits : undefined);
+      routes.push({ method: r.method, path: r.path, page, ...limits });
     }
   }
   return { routes };

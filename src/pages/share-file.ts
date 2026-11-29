@@ -2,13 +2,19 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import { dirname, resolve, sep } from 'node:path';
+import { isZip, listZip, nameKey, readZipEntry, zipWriter } from './zip.js';
 
 /**
- * The form that every shared file of the Settings page has (chapter 5.2, 5.3, 5.4): one JSON object
- * with a `format`, a `format_version`, some fields that name what it holds, and `files`. Each file
- * has its `path`, its `size`, its `sha256` and its `content_base64`. A shared mission, a shared tool
- * and the shared memory of a mission differ only in their kind below. The harness writes and reads
- * these files with Node.js alone, and unpacks nothing with another program.
+ * The form of every shared file of the Settings page (chapter 5.2, 5.3, 5.4). Share writes a zip
+ * file. Its first entry is `mission-agent.json`, the descriptor: a `format`, a `format_version`,
+ * some fields that name what the file holds, and `files`, with the `path`, the `size` and the
+ * `sha256` of every other entry. The other entries are the plain files at their paths, so a person
+ * who unzips the file sees readable folders.
+ *
+ * Before version 0.2.8, a shared file was one JSON object, with the content of each file in
+ * `content_base64`. That form is still read. A shared mission, a shared tool and the shared memory
+ * of a mission differ only in their kind below. The harness writes and reads these files with
+ * Node.js alone, and unpacks nothing with another program.
  */
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -20,20 +26,30 @@ export interface SharedFileEntry {
   content_base64: string;
 }
 
+/** The name of the descriptor, the first entry of a shared zip file. */
+export const DESCRIPTOR_NAME = 'mission-agent.json';
+/** The largest descriptor. 2,000 paths of 300 characters with their checksums fit well below it. */
+export const MAX_DESCRIPTOR_BYTES = 2 * 1024 * 1024;
+
 /** One kind of shared file. */
 export interface ShareKind {
   format: string;
-  /** The version that Share writes. */
-  writeVersion: number;
-  /** The versions that this program reads. */
-  readVersions: readonly number[];
+  /** The version of the zip form, which Share writes. */
+  zipVersion: number;
+  /** The versions of the older JSON form that this program reads. */
+  jsonVersions: readonly number[];
   /** For the messages: "a shared mission". */
   label: string;
   maxContentBytes: number;
+  /** The largest file of the older JSON form. */
   maxFileBytes: number;
+  /** The largest zip file. */
+  maxZipBytes: number;
   maxFiles: number;
   /** Why a path is refused for this kind and this head, or undefined. */
   pathProblem(path: string, head: Record<string, unknown>, version: number): string | undefined;
+  /** Why the fields that name what the file holds are refused, or undefined. Checked before any path. */
+  headProblem?(head: Record<string, unknown>, version: number): string | undefined;
 }
 
 /** A file to put in a shared file: its path in the file, and where it is on the disk. */
@@ -45,7 +61,7 @@ export interface ShareSource {
 
 /** A shared file as it is sent: its parts in order, which add up to `bytes`. */
 export interface BuiltShare {
-  /** The parts of the file. Joined, they are the JSON text. They are sent one after the other, so no joined copy is made. */
+  /** The parts of the zip file. They are sent one after the other, so no joined copy is made. */
   parts: Buffer[];
   bytes: number;
   fileName: string;
@@ -98,16 +114,18 @@ export function plainPathParts(path: unknown, base: string): { parts: string[] }
 }
 
 /**
- * Builds a shared file. Refuses when it would be over the limits of its kind. Each file is read
- * and encoded one at a time, so the memory holds the encoded file once, and one file's content.
+ * Builds a shared zip file. Refuses when it would be over the limits of its kind. Each file is
+ * read and compressed one at a time, so the memory holds the compressed file once, and the plain
+ * content of one file. The descriptor goes first. It lists every other entry.
  */
-export function buildBundle(
+export function buildZipBundle(
   kind: ShareKind,
   head: Record<string, unknown>,
   files: ShareSource[],
   fileName: string,
   advice: string,
   skipped: string[] = [],
+  now: Date = new Date(),
 ): Result<BuiltShare> {
   if (files.length > kind.maxFiles) {
     return { ok: false, error: `There are ${files.length} files to share, more than ${kind.maxFiles}. ${advice}` };
@@ -116,38 +134,161 @@ export function buildBundle(
   const listed = files.reduce((n, f) => n + f.size, 0);
   if (listed > kind.maxContentBytes) return tooMuch(listed);
 
-  const headText = JSON.stringify({ format: kind.format, format_version: kind.writeVersion, ...head });
-  const parts: Buffer[] = [Buffer.from(`${headText.slice(0, -1)},"files":[`)];
-  const sent: { path: string; size: number }[] = [];
+  const zip = zipWriter(now);
+  const sent: { path: string; size: number; sha256: string }[] = [];
   let total = 0;
-  for (const [i, f] of files.entries()) {
+  for (const f of files) {
     const content = readFileSync(f.source);
     // A file can grow between the list and the read. The limit counts what is read.
     total += content.length;
     if (total > kind.maxContentBytes) return tooMuch(total);
-    const meta = JSON.stringify({ path: f.path, size: content.length, sha256: sha256(content) });
-    parts.push(Buffer.from(`${i === 0 ? '' : ','}\n${meta.slice(0, -1)},"content_base64":"`));
-    parts.push(Buffer.from(content.toString('base64'), 'latin1'));
-    parts.push(Buffer.from('"}'));
-    sent.push({ path: f.path, size: content.length });
+    zip.add(f.path, content);
+    sent.push({ path: f.path, size: content.length, sha256: sha256(content) });
   }
-  parts.push(Buffer.from('\n]}\n'));
+  const descriptor = { format: kind.format, format_version: kind.zipVersion, ...head, files: sent };
+  zip.add(DESCRIPTOR_NAME, Buffer.from(`${JSON.stringify(descriptor, null, 2)}\n`), true);
+  const parts = zip.finish();
   const bytes = parts.reduce((n, b) => n + b.length, 0);
-  if (bytes > kind.maxFileBytes) {
-    return { ok: false, error: `The shared file would have ${mb(bytes)}, more than the limit of ${mb(kind.maxFileBytes)}. ${advice}` };
+  if (bytes > kind.maxZipBytes) {
+    return { ok: false, error: `The shared file would have ${mb(bytes)}, more than the limit of ${mb(kind.maxZipBytes)}. ${advice}` };
   }
-  return { ok: true, value: { parts, bytes, fileName, files: sent, skipped } };
+  return { ok: true, value: { parts, bytes, fileName, files: sent.map((x) => ({ path: x.path, size: x.size })), skipped } };
 }
 
-/** The text of a built shared file, for a test or a small file. */
-export function shareText(built: BuiltShare): string {
-  return Buffer.concat(built.parts).toString('utf8');
+/** The bytes of a built shared file, for a test or a small file. */
+export function shareBytes(built: BuiltShare): Buffer {
+  return Buffer.concat(built.parts);
+}
+
+const CHANGED = 'The file was changed after it was shared.';
+
+/**
+ * Reads and checks a shared zip file of one kind. Nothing is written. The structure is checked
+ * first, then the descriptor. The sizes that the central directory states are added up before
+ * anything but the descriptor is inflated. Every entry must be in the descriptor with the same
+ * size, and every file in the descriptor must be an entry. Each entry is checked against its
+ * CRC-32 and its SHA-256.
+ */
+export function readZipBundle(kind: ShareKind, bytes: Buffer): Result<ReadBundle> {
+  if (bytes.length > kind.maxZipBytes) return { ok: false, error: `The file has ${mb(bytes.length)}. ${capital(kind.label)} has at most ${mb(kind.maxZipBytes)}.` };
+  const listed = listZip(bytes, { maxBytes: kind.maxZipBytes, maxEntries: kind.maxFiles + 1 });
+  if (!listed.ok) return listed;
+  const entries = listed.value;
+  const first = entries[0];
+  if (first === undefined || first.name !== DESCRIPTOR_NAME) {
+    return { ok: false, error: `The file is not ${kind.label}: its first entry is not ${DESCRIPTOR_NAME}.` };
+  }
+  if (first.size > MAX_DESCRIPTOR_BYTES) return { ok: false, error: `${DESCRIPTOR_NAME} has ${first.size} bytes, more than the limit of ${MAX_DESCRIPTOR_BYTES}.` };
+  const rest = entries.slice(1);
+  if (rest.length > kind.maxFiles) return { ok: false, error: `The file holds ${rest.length} files. ${capital(kind.label)} has at most ${kind.maxFiles}.` };
+  // Every name is a plain relative path, before anything else is read.
+  for (const e of rest) {
+    const plain = plainPathParts(e.name, 'the folder of the file');
+    if ('problem' in plain) return { ok: false, error: plain.problem };
+  }
+  const declared = rest.reduce((n, e) => n + e.size, 0);
+  if (declared > kind.maxContentBytes) return { ok: false, error: `The files in it add up to ${against(declared, kind.maxContentBytes)} for ${kind.label}.` };
+
+  const raw = readZipEntry(bytes, first);
+  if (!raw.ok) return raw;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw.value.toString('utf8'));
+  } catch {
+    return { ok: false, error: `The file is not ${kind.label}: ${DESCRIPTOR_NAME} is not JSON.` };
+  }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: `The file is not ${kind.label}: its format is not ${kind.format}.` };
+  const f = data as Record<string, unknown>;
+  if (f.format !== kind.format) return { ok: false, error: `The file is not ${kind.label}: its format is not ${kind.format}.` };
+  const version = f.format_version;
+  if (version !== kind.zipVersion) {
+    return {
+      ok: false,
+      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${kind.zipVersion} as a zip file. A newer program may read it.`,
+    };
+  }
+  const head: Record<string, unknown> = { ...f };
+  delete head.files;
+  const headIssue = kind.headProblem?.(head, version);
+  if (headIssue !== undefined) return { ok: false, error: headIssue };
+
+  const list = f.files;
+  if (!Array.isArray(list)) return { ok: false, error: `${DESCRIPTOR_NAME} has no list of files.` };
+  const wanted = new Map<string, { path: string; size: number; sha256: string }>();
+  for (const e of list as unknown[]) {
+    const x = e as { path?: unknown; size?: unknown; sha256?: unknown } | null;
+    if (x === null || typeof x !== 'object' || typeof x.path !== 'string' || !Number.isInteger(x.size) || typeof x.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(x.sha256)) {
+      return { ok: false, error: `An entry of the list of files in ${DESCRIPTOR_NAME} is not a path with its size and its SHA-256.` };
+    }
+    const key = nameKey(x.path);
+    if (wanted.has(key)) return { ok: false, error: `The path ${JSON.stringify(x.path)} is in the list of files twice, or differs from another path only in case or in its Unicode form.` };
+    wanted.set(key, { path: x.path, size: x.size as number, sha256: x.sha256.toLowerCase() });
+  }
+  // The entries and the list must be the same files. Anything else, such as __MACOSX/ or .DS_Store, was added later.
+  const present = new Set<string>();
+  for (const e of rest) {
+    const w = wanted.get(nameKey(e.name));
+    if (w === undefined || w.path !== e.name) return { ok: false, error: `The file holds ${JSON.stringify(e.name.slice(0, 80))}, which its list of files does not name. ${CHANGED}` };
+    if (w.size !== e.size) return { ok: false, error: `The size of ${e.name} is not the size in the list of files. ${CHANGED}` };
+    present.add(nameKey(e.name));
+  }
+  for (const [key, w] of wanted) {
+    if (!present.has(key)) return { ok: false, error: `The list of files names ${JSON.stringify(w.path.slice(0, 80))}, which the file does not hold. ${CHANGED}` };
+  }
+  for (const e of rest) {
+    const problem = kind.pathProblem(e.name, head, version);
+    if (problem !== undefined) return { ok: false, error: problem };
+  }
+  const prefix = folderClash(rest.map((e) => e.name));
+  if (prefix !== undefined) return { ok: false, error: prefix };
+
+  const decoded: DecodedFile[] = [];
+  for (const e of rest) {
+    const content = readZipEntry(bytes, e);
+    if (!content.ok) return content;
+    if (sha256(content.value) !== wanted.get(nameKey(e.name))?.sha256) {
+      return { ok: false, error: `The content of ${e.name} does not match its SHA-256. The file may be damaged. ${CHANGED}` };
+    }
+    // The content is copied out of the file, so the file itself can be freed.
+    decoded.push({ path: e.name, size: content.value.length, content: Buffer.from(content.value) });
+  }
+  return { ok: true, value: { version, head, files: decoded } };
+}
+
+/** Why a path is inside another path that is a file, or undefined. A file and a folder of the same name cannot both be written. */
+function folderClash(paths: string[]): string | undefined {
+  const keys = new Set(paths.map(nameKey));
+  for (const p of paths) {
+    const parts = nameKey(p).split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      if (keys.has(prefix)) return `The path ${JSON.stringify(p)} is inside ${JSON.stringify(prefix)}, which is also a file.`;
+    }
+  }
+  return undefined;
 }
 
 /**
- * Reads and checks a shared file of one kind: its text, or the JSON value that the server already
- * parsed from the body of a request. Nothing is written. The sizes that the file states are added
- * up first, so a file over the limit is refused before anything is decoded.
+ * Reads a shared file of one kind, in either form: the bytes of a zip file, the text of the older
+ * JSON form, or the JSON value that the server already parsed from the body of a request.
+ */
+export function readShared(kind: ShareKind, input: unknown): Result<ReadBundle> {
+  if (Buffer.isBuffer(input)) {
+    if (isZip(input)) return readZipBundle(kind, input);
+    const start = input.subarray(0, 64).toString('utf8').trimStart();
+    if (start.startsWith('{')) {
+      if (input.length > kind.maxFileBytes) return { ok: false, error: `The file has ${mb(input.length)}. ${capital(kind.label)} has at most ${mb(kind.maxFileBytes)}.` };
+      return readBundle(kind, input.toString('utf8'));
+    }
+    return { ok: false, error: `The file is not ${kind.label}: it is neither a zip file nor JSON.` };
+  }
+  return readBundle(kind, input);
+}
+
+/**
+ * Reads and checks a shared file of the older JSON form: its text, or the JSON value that the
+ * server already parsed from the body of a request. Nothing is written. The sizes that the file
+ * states are added up first, so a file over the limit is refused before anything is decoded.
  */
 export function readBundle(kind: ShareKind, raw: unknown): Result<ReadBundle> {
   let data: unknown = raw;
@@ -164,13 +305,17 @@ export function readBundle(kind: ShareKind, raw: unknown): Result<ReadBundle> {
   const f = data as Record<string, unknown>;
   if (f.format !== kind.format) return { ok: false, error: `The file is not ${kind.label}: its format is not ${kind.format}.` };
   const version = f.format_version;
-  if (typeof version !== 'number' || !kind.readVersions.includes(version)) {
-    const known = kind.readVersions.join(' and ');
+  if (typeof version !== 'number' || !kind.jsonVersions.includes(version)) {
+    const known = kind.jsonVersions.join(' and ');
     return {
       ok: false,
-      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${known}. A newer program may read it.`,
+      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${known} of the JSON form, and version ${kind.zipVersion} as a zip file. A newer program may read it.`,
     };
   }
+  const early: Record<string, unknown> = { ...f };
+  delete early.files;
+  const headIssue = kind.headProblem?.(early, version);
+  if (headIssue !== undefined) return { ok: false, error: headIssue };
   const list = f.files;
   if (!Array.isArray(list)) return { ok: false, error: 'The file has no list of files.' };
   if (list.length > kind.maxFiles) return { ok: false, error: `The file holds ${list.length} files. ${capital(kind.label)} has at most ${kind.maxFiles}.` };
@@ -191,7 +336,7 @@ export function readBundle(kind: ShareKind, raw: unknown): Result<ReadBundle> {
     if (problem !== undefined) return { ok: false, error: problem };
     const path = entry.path as string;
     // The disk of a Mac does not tell upper and lower case apart, so two such paths would be one file.
-    const key = path.toLowerCase();
+    const key = nameKey(path);
     if (seen.has(key)) return { ok: false, error: `The path ${JSON.stringify(path)} is in the file twice, or differs from another path only in case.` };
     seen.add(key);
     if (typeof entry.content_base64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(entry.content_base64) || entry.content_base64.length % 4 !== 0) {
@@ -209,13 +354,8 @@ export function readBundle(kind: ShareKind, raw: unknown): Result<ReadBundle> {
     decoded.push({ path, size: content.length, content });
   }
   // A file and a folder of the same name cannot both be written.
-  for (const d of decoded) {
-    const parts = d.path.toLowerCase().split('/');
-    for (let i = 1; i < parts.length; i++) {
-      const prefix = parts.slice(0, i).join('/');
-      if (seen.has(prefix)) return { ok: false, error: `The path ${JSON.stringify(d.path)} is inside ${JSON.stringify(prefix)}, which is also a file.` };
-    }
-  }
+  const clash = folderClash(decoded.map((d) => d.path));
+  if (clash !== undefined) return { ok: false, error: clash };
   return { ok: true, value: { version, head, files: decoded } };
 }
 
@@ -247,7 +387,7 @@ export function writeSharedFiles(dir: string, files: { path: string; content: Bu
  */
 export function sendBuiltShare(r: ServerResponse, built: BuiltShare, kind: 'Mission' | 'Tool' | 'Memory'): void {
   r.statusCode = 200;
-  r.setHeader('Content-Type', 'application/json; charset=utf-8');
+  r.setHeader('Content-Type', 'application/zip');
   r.setHeader('Content-Length', built.bytes);
   r.setHeader(`X-${kind}-File-Name`, encodeURIComponent(built.fileName));
   r.setHeader(`X-${kind}-Files`, String(built.files.length));

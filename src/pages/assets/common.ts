@@ -10,6 +10,7 @@ export const COMMON_JS = `'use strict';
   const PROPS = new Set([
     'id', 'type', 'name', 'value', 'placeholder', 'min', 'max', 'step', 'rows', 'title',
     'disabled', 'checked', 'readOnly', 'autocomplete', 'htmlFor', 'spellcheck', 'colSpan', 'selected', 'open',
+    'tabIndex', 'hidden',
   ]);
 
   // The only outside links: a chat in Telegram, with or without a start code of six digits.
@@ -85,15 +86,16 @@ export const COMMON_JS = `'use strict';
 
   /**
    * Calls a route of the harness. Resolves with { ok, status, data }, where data is JSON or text.
-   * options.sendAsIs sends the body as it is, such as a file the user chose that holds JSON. The
-   * browser then reads the file itself, and the page holds no copy of it.
+   * options.sendAsIs sends the body as it is, such as a file the user chose. The browser then reads
+   * the file itself, and the page holds no copy of it. options.contentType names its type, such as
+   * application/zip. The default is JSON.
    * options.file returns an answer that is a file as file (a Blob), with its headers.
    */
   async function api(method, path, body, options) {
     const o = options || {};
     const init = { method: method, headers: {}, credentials: 'same-origin', cache: 'no-store' };
     if (body !== undefined) {
-      init.headers['Content-Type'] = 'application/json';
+      init.headers['Content-Type'] = o.contentType || 'application/json';
       init.body = o.sendAsIs ? body : JSON.stringify(body);
     }
     let res;
@@ -258,7 +260,24 @@ export const COMMON_JS = `'use strict';
   function bytes(n) {
     if (typeof n !== 'number') return '';
     if (n < 1024) return n + ' B';
-    return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  /** Whether a file the user chose starts with the signature of a zip file. Only its first four bytes are read. */
+  async function isZipFile(file) {
+    try {
+      const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+      return head.length === 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** Sends a shared file the user chose to a route, as it is: as a zip file, or as JSON of the older form. */
+  async function sendFile(path, file) {
+    const zip = await isZipFile(file);
+    return api('POST', path, file, { sendAsIs: true, contentType: zip ? 'application/zip' : 'application/json' });
   }
 
   function number(n) {
@@ -337,6 +356,8 @@ export const COMMON_JS = `'use strict';
     duration: duration,
     usd: usd,
     bytes: bytes,
+    isZipFile: isZipFile,
+    sendFile: sendFile,
     number: number,
     copy: copy,
     qr: qr,

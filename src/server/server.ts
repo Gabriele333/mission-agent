@@ -54,8 +54,10 @@ export interface RouteRequest {
   params: Record<string, string>;
   query: URLSearchParams;
   headers: IncomingHttpHeaders;
-  /** The parsed JSON body. Undefined for GET and HEAD, and for an empty body. */
+  /** The parsed JSON body. Undefined for GET and HEAD, for an empty body, and for raw bytes. */
   body: unknown;
+  /** The raw bytes of the body, when the route takes raw bytes of this type, such as a zip file. */
+  bytes?: Buffer;
   raw: IncomingMessage;
 }
 
@@ -81,8 +83,11 @@ export type RouteHandler = (req: RouteRequest, res: RouteResponse) => void | Pro
 
 export interface LocalServer {
   /** Adds a route. A path part `:name` matches one part of the request path. Can be called at any time. */
-  /** `maxBodyBytes` raises or lowers the body limit of this one route, such as the import of a shared mission. */
-  route(method: HttpMethod, path: string, handler: RouteHandler, options?: { maxBodyBytes?: number }): void;
+  /**
+   * `maxBodyBytes` raises or lowers the body limit of this one route, such as the import of a shared
+   * mission. `rawBody` lets the route take the raw bytes of a body of these types too, with its own limit.
+   */
+  route(method: HttpMethod, path: string, handler: RouteHandler, options?: RouteOptions): void;
   /** Listens, creates the token and writes `state/server`. */
   start(): Promise<{ port: number; token: string }>;
   /** Closes the event streams and the connections, and removes `state/server`. */
@@ -91,11 +96,23 @@ export interface LocalServer {
   readonly port: number | undefined;
 }
 
+/** A body that a route takes as raw bytes: its content types and its largest size. */
+export interface RawBody {
+  types: readonly string[];
+  maxBytes: number;
+}
+
+export interface RouteOptions {
+  maxBodyBytes?: number;
+  rawBody?: RawBody;
+}
+
 interface Route {
   method: string;
   parts: string[];
   handler: RouteHandler;
   maxBodyBytes?: number;
+  rawBody?: RawBody;
 }
 
 class HttpError extends Error {
@@ -116,9 +133,15 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
   let port: number | undefined;
   let token: string | undefined;
 
-  function route(method: HttpMethod, path: string, handler: RouteHandler, opts?: { maxBodyBytes?: number }): void {
+  function route(method: HttpMethod, path: string, handler: RouteHandler, opts?: RouteOptions): void {
     if (!path.startsWith('/')) throw new Error(`A route path must start with "/": ${path}`);
-    routes.push({ method, parts: splitPath(path), handler, ...(opts?.maxBodyBytes !== undefined ? { maxBodyBytes: opts.maxBodyBytes } : {}) });
+    routes.push({
+      method,
+      parts: splitPath(path),
+      handler,
+      ...(opts?.maxBodyBytes !== undefined ? { maxBodyBytes: opts.maxBodyBytes } : {}),
+      ...(opts?.rawBody !== undefined ? { rawBody: opts.rawBody } : {}),
+    });
   }
 
   route('GET', '/api/ping', (_req, res) => res.json({ ok: true, pid: process.pid }));
@@ -217,12 +240,18 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     }
 
     let body: unknown;
+    let bytes: Buffer | undefined;
     if (changes) {
+      // A route that takes raw bytes of this type reads them with its own limit. Every other body is JSON.
+      const type = contentTypeOf(req);
+      const raw = found.route.rawBody !== undefined && found.route.rawBody.types.includes(type) ? found.route.rawBody : undefined;
+      const limit = raw !== undefined ? raw.maxBytes : (found.route.maxBodyBytes ?? maxBody);
       try {
-        body = await readJsonBody(req, found.route.maxBodyBytes ?? maxBody);
+        if (raw !== undefined) bytes = await readBody(req, limit);
+        else body = await readJsonBody(req, limit);
       } catch (err) {
         if (err instanceof HttpError) {
-          if (err.status === 413) return refuseLargeBody(req, res, err.message, found.route.maxBodyBytes ?? maxBody);
+          if (err.status === 413) return refuseLargeBody(req, res, err.message, limit);
           return sendText(res, err.status, err.message);
         }
         throw err;
@@ -236,6 +265,7 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
       query: url.searchParams,
       headers: req.headers,
       body,
+      ...(bytes !== undefined ? { bytes } : {}),
       raw: req,
     };
     await found.route.handler(routeReq, makeResponse(req, res));
@@ -528,8 +558,29 @@ function matchParts(pattern: string[], parts: string[]): Record<string, string> 
   return params;
 }
 
+function contentTypeOf(req: IncomingMessage): string {
+  return (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+}
+
 /** Reads the body up to the limit and parses it as JSON. An empty body gives undefined. */
 async function readJsonBody(req: IncomingMessage, limit: number): Promise<unknown> {
+  const raw = await readBody(req, limit);
+  if (raw.length === 0) return undefined;
+
+  // Requiring JSON also means that a plain HTML form from another site cannot post here.
+  if (contentTypeOf(req) !== 'application/json') throw new HttpError(415, 'The body must be JSON (Content-Type: application/json).');
+  try {
+    return JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'The body is not valid JSON.');
+  }
+}
+
+/**
+ * Reads the body up to the limit. The limit is checked against the stated length first, and again
+ * as each piece arrives, so a body over it is never held whole.
+ */
+async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const tooLarge = () => new HttpError(413, `The body is larger than ${limit} bytes (${(limit / (1024 * 1024)).toFixed(1)} MB), the limit of this address.`);
   const declared = Number(req.headers['content-length']);
   if (Number.isFinite(declared) && declared > limit) throw tooLarge();
@@ -554,14 +605,5 @@ async function readJsonBody(req: IncomingMessage, limit: number): Promise<unknow
     req.once('end', () => resolve(known !== undefined ? known.subarray(0, size) : Buffer.concat(chunks)));
     req.once('error', reject);
   });
-  if (raw.length === 0) return undefined;
-
-  // Requiring JSON also means that a plain HTML form from another site cannot post here.
-  const type = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
-  if (type !== 'application/json') throw new HttpError(415, 'The body must be JSON (Content-Type: application/json).');
-  try {
-    return JSON.parse(raw.toString('utf8'));
-  } catch {
-    throw new HttpError(400, 'The body is not valid JSON.');
-  }
+  return raw;
 }

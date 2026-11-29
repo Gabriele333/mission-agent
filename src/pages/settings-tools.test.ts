@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pathsFor } from '../paths.js';
 import { copyExampleTool, declaration, EXAMPLE_TOOL_DIR, writeTool } from '../tools/own/test-helpers.js';
-import { pagesRig, type PagesRig, type RigOptions } from './test-helpers.js';
+import { descriptorOf, pagesRig, rezip, withDescriptor, zipContents, type PagesRig, type RigOptions } from './test-helpers.js';
 import { buildToolFile } from './tool-file.js';
-import { shareText } from './share-file.js';
+import { shareBytes } from './share-file.js';
 import { checkDeclaration } from '../tools/own/format.js';
 
 /** The routes of the Tools section of the Settings page (chapter 5.4), against a real harness with fakes. */
@@ -39,8 +39,9 @@ async function get(r: PagesRig, path: string): Promise<{ status: number; data: J
   const res = await r.get(path);
   return { status: res.status, data: await r.json<Json>(res) };
 }
-async function sendFile(r: PagesRig, path: string, file: string): Promise<{ status: number; data: Json }> {
-  const res = await fetch(`${r.base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/json' }, body: file });
+async function sendFile(r: PagesRig, path: string, file: string | Buffer): Promise<{ status: number; data: Json }> {
+  const type = typeof file === 'string' ? 'application/json' : 'application/zip';
+  const res = await fetch(`${r.base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': type }, body: typeof file === 'string' ? file : new Uint8Array(file) });
   return { status: res.status, data: await r.json<Json>(res) };
 }
 const changes = (r: PagesRig) => r.harness.store.listChanges({ limit: 1000 }).reverse();
@@ -144,11 +145,12 @@ describe('sharing, adding from a file, archiving and removing an own tool (chapt
   it('shares the tool, removes it, and adds it again from the file with the typed id', async () => {
     const r = await rig(withExample);
     const res = await r.post('/api/settings/tools/word_count/share', {});
-    expect(res.headers.get('x-tool-file-name')).toBe('word_count.tool.json');
-    const file = await res.text();
-    const parsed = JSON.parse(file);
-    expect(parsed).toMatchObject({ format: 'mission-agent.tool', format_version: 1, tool: { id: 'tool:word_count', tool_format: 1 } });
+    expect(res.headers.get('x-tool-file-name')).toBe('word_count.tool.zip');
+    const file = Buffer.from(await res.arrayBuffer());
+    const parsed = descriptorOf(file) as Json;
+    expect(parsed).toMatchObject({ format: 'mission-agent.tool', format_version: 2, tool: { id: 'tool:word_count', tool_format: 1 } });
     expect(parsed.files.map((f: Json) => f.path)).toEqual(['index.mjs', 'tool.json']);
+    expect([...zipContents(file).keys()]).toEqual(['mission-agent.json', 'index.mjs', 'tool.json']);
 
     expect((await post(r, '/api/settings/tools/word_count/remove', { id: 'word_count' })).status).toBe(400);
     expect((await post(r, '/api/settings/tools/word_count/remove', { id: 'tool:word_count' })).data).toEqual({ ok: true, restart: true, unlisted: [] });
@@ -167,13 +169,15 @@ describe('sharing, adding from a file, archiving and removing an own tool (chapt
     if (!decl.ok) throw new Error('example');
     const built = buildToolFile(EXAMPLE_TOOL_DIR, decl.declaration, '0.2.5');
     if (!built.ok) throw new Error(built.error);
-    const file = shareText(built.value);
+    const file = shareBytes(built.value);
     const preview = await sendFile(r, '/api/settings/tools/import/preview', file);
     expect(preview.data.preview).toMatchObject({ id: 'tool:word_count', problems: [] });
     expect((await sendFile(r, '/api/settings/tools/import?id=tool:other', file)).status).toBe(400);
-    const damaged = file.replace(/"sha256":"[0-9a-f]{4}/, '"sha256":"0000');
+    const damaged = withDescriptor(file, (d) => {
+      d.files[0].sha256 = '0'.repeat(64);
+    });
     expect((await sendFile(r, '/api/settings/tools/import/preview', damaged)).data.error).toContain('does not match its SHA-256');
-    const escape = JSON.stringify({ ...JSON.parse(file), files: [{ path: '../x', size: 0, sha256: '', content_base64: '' }] });
+    const escape = rezip([...zipContents(file), ['../x', Buffer.from('x')]]);
     expect((await sendFile(r, '/api/settings/tools/import/preview', escape)).data.error).toContain('"." or ".." part');
     const ok = await sendFile(r, '/api/settings/tools/import?id=tool:word_count', file);
     expect(ok.data).toEqual({ ok: true, id: 'tool:word_count', name: 'word_count', restart: true });
@@ -274,9 +278,9 @@ describe('a shared mission with its own tools (chapter 5.2)', () => {
     const one = await get(a, `/api/settings/missions/${m.id}`);
     expect(one.data.ownTools).toEqual([{ id: 'tool:word_count', name: 'word_count' }]);
     const res = await a.post(`/api/settings/missions/${m.id}/share`, { tools: true });
-    const file = await res.text();
-    const parsed = JSON.parse(file);
-    expect(parsed).toMatchObject({ format_version: 2, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
+    const file = Buffer.from(await res.arrayBuffer());
+    const parsed = descriptorOf(file) as Json;
+    expect(parsed).toMatchObject({ format_version: 3, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
     expect(parsed.files.map((f: Json) => f.path)).toEqual(['manifest.yaml', 'tools/word_count/index.mjs', 'tools/word_count/tool.json']);
 
     const b = await rig();

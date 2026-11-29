@@ -17,7 +17,7 @@ import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { copyExampleTool, EXAMPLE_TOOL_DIR } from '../tools/own/test-helpers.js';
 import { qrEncode } from './qr.js';
 import { STDIO_SERVER } from '../tools/mcp/test-helpers.js';
-import { pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
+import { pagesRig, runPageScript, until, zipContents, type FakeNode, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * Runs the real page scripts against a real harness, in a small fake DOM. There is no browser here:
@@ -73,6 +73,46 @@ const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_MEMORY_
 /** Opens the Settings page at an address. */
 function settingsPage(r: PagesRig, path = '/settings', extra: Record<string, unknown> = {}) {
   return runPageScript(r, SETTINGS, { location: { assign: () => undefined, href: '', pathname: path }, ...extra });
+}
+
+type Page = Awaited<ReturnType<typeof runPageScript>>;
+
+/** The dialog that is open. */
+function dialogOf(page: Page): FakeNode {
+  const d = page.app.all().filter((n) => n.tagName === 'DIALOG').pop();
+  if (d === undefined) throw new Error(`No dialog is open. The page says: ${page.text().slice(0, 800)}`);
+  return d;
+}
+
+/** A button of the open dialog by its text. */
+function inDialog(page: Page, label: string): FakeNode {
+  const b = dialogOf(page).all().find((n) => n.tagName === 'BUTTON' && n.textContent === label);
+  if (b === undefined) throw new Error(`No button "${label}" in the dialog. It says: ${dialogOf(page).textContent.slice(0, 800)}`);
+  return b;
+}
+
+/** Opens the menu of the row of name, and clicks its item. */
+async function menuAction(page: Page, name: string, item: string): Promise<void> {
+  const button = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === `Actions for ${name}`);
+  if (button === undefined) throw new Error(`No menu for ${name}. The page says: ${page.text().slice(0, 800)}`);
+  await button.fire('click');
+  const menu = page.app.all().find((n) => n.getAttribute('role') === 'menu');
+  const it = menu?.all().find((n) => n.getAttribute('role') === 'menuitem' && n.textContent === item);
+  if (it === undefined) throw new Error(`No item "${item}" in the menu of ${name}: ${menu?.textContent}`);
+  await it.fire('click');
+}
+
+/** The "+ New" link or button of a list, by its label. */
+function newOf(page: Page, label: string): FakeNode {
+  const n = page.find((x) => x.textContent === '+ New' && x.getAttribute('aria-label') === label);
+  if (n === undefined) throw new Error(`No "+ New" with the label ${label}. The page says: ${page.text().slice(0, 800)}`);
+  return n;
+}
+
+/** Types a text in a field and sends the input event, as a person does. */
+async function type(node: FakeNode, text: string): Promise<void> {
+  node.value = text;
+  await node.fire('input');
 }
 
 const HOSTILE = '<img src=x onerror=alert(1)></script><script>alert(1)</script> "q" \'s\'';
@@ -503,7 +543,7 @@ describe('the Missions section script (§5.2)', () => {
     await page.waitForText('All missions');
     expect(page.text()).toContain('mission-admin');
 
-    await link(page, 'Add a mission').fire('click');
+    await newOf(page, 'New mission').fire('click');
     expect(page.path()).toBe('/settings/missions/new');
     await page.waitForText('From an empty form');
     expect(page.text()).toContain('morning-news');
@@ -531,7 +571,10 @@ describe('the Missions section script (§5.2)', () => {
 
     await page.button('Freeze').fire('click');
     await page.waitForText('The mission is frozen.');
+    // Archive asks first, in a dialog of the page.
     await page.button('Archive').fire('click');
+    expect(dialogOf(page).textContent).toContain('Archive daily-brief?');
+    await inDialog(page, 'Archive').fire('click');
     await page.waitForText('The mission is archived.');
     expect(r.harness.registry.get(m!.id)?.status).toBe('archived');
     await page.button('Restore').fire('click');
@@ -539,42 +582,50 @@ describe('the Missions section script (§5.2)', () => {
 
     writeFileSync(join(r.root, 'missions', m!.id, 'memory', 'a.md'), 'remember\n');
     await link(page, 'Share and transfer').fire('click');
-    await page.waitForText('The memory: ');
+    await page.waitForText('Download the shared file');
+    expect(page.byId('share-manifest')).toMatchObject({ checked: true, disabled: true });
+    expect(page.byId('share-skills').checked).toBe(true);
+    expect(page.byId('share-memory').checked).toBe(false);
     page.byId('share-memory').checked = true;
     await page.button('Download the shared file').fire('click');
-    await page.waitForText('The browser saves daily-brief.mission.json');
-    expect(page.downloads.map((d) => d.name)).toEqual(['daily-brief.mission.json']);
+    await page.waitForText('The browser saves daily-brief.mission.zip');
+    expect(page.downloads.map((d) => d.name)).toEqual(['daily-brief.mission.zip']);
     const blob = page.downloads[0]!.content as Blob;
     expect(blob).toBeInstanceOf(Blob);
-    const shared = await blob.text();
-    expect(JSON.parse(shared).files.map((f: { path: string }) => f.path)).toContain('memory/a.md');
+    const shared = Buffer.from(await blob.arrayBuffer());
+    expect([...zipContents(shared).keys()]).toContain('memory/a.md');
 
     // The copy is added under another name. The page shows what is in the file first.
     await link(page, 'Back to the missions').fire('click');
     await page.waitForText('All missions');
-    await link(page, 'Add a mission').fire('click');
+    await newOf(page, 'New mission').fire('click');
     await page.waitForText('From a shared file');
     const input = page.byId('import-file');
     // The page sends the chosen file as it is.
-    input.files = [new Blob([shared], { type: 'application/json' })];
+    input.files = [new Blob([shared], { type: 'application/zip' })];
     await input.fire('change');
     await page.waitForText('Read it before you add it.');
     expect(page.text()).toContain('The name daily-brief is taken by a mission here.');
     expect(page.text()).toContain('memory/a.md');
+    expect(page.byId('import-layer-memory').checked).toBe(true);
+    expect(page.find((n) => n.tagName === 'LI' && n.textContent.startsWith('Data'))?.textContent).toContain('not in this file');
     page.byId('import-name').value = 'daily-copy';
     await page.button('Add this mission').fire('click');
     await page.waitForText('The mission daily-copy is added from the shared file. Its id was taken here, so it got a new id.');
     const copy = r.harness.registry.getByName('daily-copy');
     expect(readFileSync(join(r.root, 'missions', copy!.id, 'memory', 'a.md'), 'utf8')).toBe('remember\n');
 
-    await link(page, 'Remove').fire('click');
-    await page.waitForText('Removing the mission deletes:');
-    page.byId('remove-name').value = 'wrong';
-    await page.button('Remove the mission').fire('click');
-    await page.waitForText('Type the name of the mission, daily-copy, to remove it.');
-    page.byId('remove-name').value = 'daily-copy';
-    await page.button('Remove the mission').fire('click');
-    await page.waitForText('The mission daily-copy is removed.');
+    await link(page, 'Delete').fire('click');
+    await page.waitForText('Deleting the mission deletes:');
+    await page.button('Delete the mission').fire('click');
+    await until(() => page.find((n) => n.tagName === 'DIALOG') !== undefined, 'the dialog');
+    // The button stays disabled until the typed text is the name.
+    await type(page.byId('dialog-typed-name'), 'wrong');
+    expect(inDialog(page, 'Delete the mission').disabled).toBe(true);
+    await type(page.byId('dialog-typed-name'), 'daily-copy');
+    expect(inDialog(page, 'Delete the mission').disabled).toBe(false);
+    await inDialog(page, 'Delete the mission').fire('click');
+    await page.waitForText('The mission daily-copy is deleted.');
     expect(page.path()).toBe('/settings/missions');
     expect(r.harness.registry.getByName('daily-copy')).toBeUndefined();
   });
@@ -704,7 +755,9 @@ describe('the Tools section script (§5.4)', () => {
     const { cpSync } = await import('node:fs');
     cpSync(EXAMPLE_TOOL_DIR, src, { recursive: true });
     writeFileSync(join(src, 'tool.json'), readFileSync(join(src, 'tool.json'), 'utf8').replace('tool:word_count', 'tool:letters').replace('credential:word_count.key', 'credential:letters.key'));
-    await link(page, 'Add a tool').fire('click');
+    expect(newOf(page, 'New tool').tagName).toBe('A');
+    expect(newOf(page, 'New MCP server').tagName).toBe('A');
+    await newOf(page, 'New tool').fire('click');
     await page.waitForText('From a folder on this computer');
     page.byId('tool-folder').value = src;
     await page.button('Show what will be copied').fire('click');
@@ -741,26 +794,29 @@ describe('the Tools section script (§5.4)', () => {
     await link(page, 'Share and transfer').fire('click');
     await page.waitForText('Moves the tool to another agent in two steps.');
     await page.button('Download the shared file').fire('click');
-    await page.waitForText('The browser saves word_count.tool.json');
-    expect(page.downloads.map((d) => d.name)).toEqual(['word_count.tool.json']);
+    await page.waitForText('The browser saves word_count.tool.zip');
+    expect(page.downloads.map((d) => d.name)).toEqual(['word_count.tool.zip']);
 
     await link(page, 'Archive').fire('click');
     await page.waitForText('After the next restart, these missions do not load until the tool is restored: counter.');
     await page.button('Archive the tool').fire('click');
+    await inDialog(page, 'Archive').fire('click');
     await page.waitForText('The tool tool:word_count is archived.');
     await link(page, 'Archive').fire('click');
     await page.waitForText('Restore moves the folder back');
     await page.button('Restore the tool').fire('click');
     await page.waitForText('The tool tool:word_count is back in tools/.');
 
-    await link(page, 'Remove').fire('click');
+    await link(page, 'Delete').fire('click');
     await page.waitForText('These missions list the tool: counter.');
-    page.byId('tool-remove-id').value = 'tool:word_count';
-    await page.button('Remove the tool').fire('click');
-    await page.waitForText('is listed by counter');
-    page.byId('tool-remove-also').checked = true;
-    await page.button('Remove the tool').fire('click');
-    await page.waitForText('The tool tool:word_count is removed. It was removed from counter first.');
+    await page.button('Delete the tool').fire('click');
+    await type(page.byId('dialog-typed-name'), 'tool:word_count');
+    await inDialog(page, 'Delete the tool').fire('click');
+    await until(() => dialogOf(page).textContent.includes('is listed by counter'), 'the refusal in the dialog');
+    page.byId('dialog-tool-also').checked = true;
+    await inDialog(page, 'Delete the tool').fire('click');
+    await page.waitForText('The tool tool:word_count is deleted. It was removed from counter first.');
+    expect(page.find((n) => n.tagName === 'DIALOG')).toBeUndefined();
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
   });
 });
@@ -782,7 +838,7 @@ describe('the MCP servers in Integrations (§5.5)', () => {
     mkdirSync(dir);
     const page = await settingsPage(r, '/settings/integrations');
     await page.waitForText('No server is connected.');
-    await link(page, 'Connect a server').fire('click');
+    await newOf(page, 'New MCP server').fire('click');
     await page.waitForText('Connect an MCP server');
     expect(page.path()).toBe('/settings/integrations/mcp');
     // The three warnings and the note about a sign-in.
@@ -830,7 +886,10 @@ describe('the MCP servers in Integrations (§5.5)', () => {
     await page.waitForText('Saved: added to keeper.');
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:mcp_notes']);
 
+    // A server that a mission lists: the page asks first, in a dialog.
     await page.button('Disable').fire('click');
+    expect(dialogOf(page).textContent).toContain('These missions do not start a run until you enable it: keeper.');
+    await inDialog(page, 'Disable').fire('click');
     await page.waitForText('The server notes is disabled.');
     await page.button('Enable').fire('click');
     await page.waitForText('The server notes is enabled.');
@@ -847,14 +906,15 @@ describe('the MCP servers in Integrations (§5.5)', () => {
 
     await page.find((n) => n.tagName === 'A' && n.textContent === 'notes')!.fire('click');
     await page.waitForText('Missions that list it: keeper');
-    await tab(page, 'Remove').fire('click');
+    await tab(page, 'Delete').fire('click');
     await page.waitForText('These missions list the server: keeper.');
-    page.byId('mcp-remove-name').value = 'notes';
-    await page.button('Remove the server').fire('click');
-    await page.waitForText('Choose \"also remove it from these missions\"'.replace(/\\/g, ''));
-    page.byId('mcp-remove-also').checked = true;
-    await page.button('Remove the server').fire('click');
-    await page.waitForText('The server notes is removed. It was removed from keeper first.');
+    await page.button('Delete the server').fire('click');
+    await type(page.byId('dialog-typed-name'), 'notes');
+    await inDialog(page, 'Delete the server').fire('click');
+    await until(() => dialogOf(page).textContent.includes('Choose "also remove it from these missions"'), 'the refusal in the dialog');
+    page.byId('dialog-mcp-also').checked = true;
+    await inDialog(page, 'Delete the server').fire('click');
+    await page.waitForText('The server notes is deleted. It was removed from keeper first.');
     expect(page.path()).toBe('/settings/integrations');
   });
 
@@ -898,7 +958,7 @@ describe('the Memory section script (§5.3)', () => {
 
     await link(page, 'notes').fire('click');
     await page.waitForText('The index of notes');
-    await page.button('Add a note').fire('click');
+    await newOf(page, 'New note').fire('click');
     page.byId('note-file').value = 'web.md';
     page.byId('note-name').value = 'From the web';
     page.byId('note-description').value = 'A page it read';
@@ -907,7 +967,7 @@ describe('the Memory section script (§5.3)', () => {
     await page.button('Add the note').fire('click');
     await page.waitForText('The note web.md is added, with its line in the index.');
     expect(page.text()).toContain('- [From the web](web.md): A page it read');
-    await page.button('Read and edit').fire('click');
+    await menuAction(page, 'web.md', 'Edit');
     await until(() => page.find((n) => n.id === 'note-text') !== undefined, 'the editor');
     expect(page.byId('note-text').value).toContain(HOSTILE);
     expect(page.tags.has('img')).toBe(false);
@@ -916,19 +976,31 @@ describe('the Memory section script (§5.3)', () => {
     await page.button('Save the note').fire('click');
     await page.waitForText('The note web.md and its index line are saved.');
 
-    await page.button('Archive').fire('click');
+    await menuAction(page, 'web.md', 'Archive');
     await page.waitForText('The note web.md is archived.');
     expect(page.text()).toContain('Archived notes');
-    await page.button('Restore').fire('click');
+    await menuAction(page, 'web.md', 'Restore');
     await page.waitForText('The note web.md is restored, with its index line.');
-    await page.button('Download').fire('click');
+    await menuAction(page, 'web.md', 'Download');
     await until(() => page.downloads.length === 1, 'the download');
     expect(page.downloads[0]?.name).toBe('web.md');
 
     const other = r.harness.registry.getByName('other')!;
-    page.find((n) => n.tagName === 'SELECT' && n.id === 'move-web.md')!.value = other.id;
-    await page.button('Move').fire('click');
+    writeFileSync(join(r.root, 'missions', m.id, 'memory', 'gone.md'), 'old\n');
+    await menuAction(page, 'web.md', 'Move to another mission');
+    page.byId('dialog-move-to').value = other.id;
+    await inDialog(page, 'Move').fire('click');
     await page.waitForText('The note web.md is moved with its index line.');
+    expect(page.find((n) => n.tagName === 'DIALOG')).toBeUndefined();
+
+    // Delete asks first, in a dialog. Cancel keeps the note.
+    await menuAction(page, 'gone.md', 'Delete');
+    expect(dialogOf(page).textContent).toContain('Delete gone.md?');
+    await inDialog(page, 'Cancel').fire('click');
+    expect(readFileSync(join(r.root, 'missions', m.id, 'memory', 'gone.md'), 'utf8')).toBe('old\n');
+    await menuAction(page, 'gone.md', 'Delete');
+    await inDialog(page, 'Delete').fire('click');
+    await page.waitForText('The note gone.md is deleted, with its index line.');
     expect(readFileSync(join(r.root, 'missions', other.id, 'memory', 'MEMORY.md'), 'utf8')).toBe('- [From the web](web.md): checked by hand\n');
 
     writeFileSync(join(r.root, 'missions', m.id, 'memory', 'left.md'), 'x');
