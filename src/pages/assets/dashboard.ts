@@ -2,7 +2,10 @@
  * The browser code of the dashboard (chapter 6). It only reads: it calls GET routes only, except
  * the two buttons of the Version part, which check for a release and start an update.
  * Every text from the harness, such as a mission name, a run input or an error, is set with
- * `textContent` through `MA.el`. The text below is JavaScript, not TypeScript, and has no backtick.
+ * `textContent` through `MA.el`. When the harness stops, the page says so, tries again, and goes on
+ * when the harness is back. One Dashboard page stays open in a browser: a newer one makes this one
+ * stop and try to close itself (§J.3).
+ * The text below is JavaScript, not TypeScript, and has no backtick.
  */
 export const DASHBOARD_JS = `'use strict';
 (function () {
@@ -23,7 +26,7 @@ export const DASHBOARD_JS = `'use strict';
     missions: ['missions', 'Missions'],
     runs: ['audit', 'Audit'],
     cost: ['cost', 'Cost center'],
-    memory: ['missions', 'Missions'],
+    memory: ['memory', 'Memory'],
     code: ['integrations', 'Integrations'],
   };
 
@@ -45,6 +48,7 @@ export const DASHBOARD_JS = `'use strict';
   const statusLine = el('p', { className: 'muted small status-line', attrs: { 'aria-live': 'polite' } });
   const runControls = el('div', { className: 'row small' });
   MA.replace(app, [
+    MA.connectionLine(),
     statusLine,
     section('harness', 'The harness'),
     section('version', 'Version'),
@@ -58,8 +62,70 @@ export const DASHBOARD_JS = `'use strict';
 
   MA.setUnauthorized(function () {
     stopped = true;
-    MA.replace(statusLine, el('span', { className: 'error', text: 'This page can no longer reach the harness. It may have restarted with a new access token. Run "mission-agent dashboard" again.' }));
+    MA.replace(statusLine, el('span', { className: 'error', text: 'This page can no longer reach the agent, because its page session has ended. Open the dashboard again with "mission-agent dashboard".' }));
   });
+
+  // ------------------------------------------------------------ one dashboard page in a browser (§J.3)
+
+  // Each page says when it opened. A page that hears of a page that opened later gives way to it.
+  const me = { type: 'opened', id: Math.random().toString(36).slice(2) + '-' + Date.now().toString(36), at: Date.now() };
+  let gaveWay = false;
+
+  function isNewer(other) {
+    return !!other && other.type === 'opened' && typeof other.id === 'string' && other.id !== me.id &&
+      typeof other.at === 'number' && (other.at > me.at || (other.at === me.at && other.id > me.id));
+  }
+
+  function giveWay() {
+    if (gaveWay) return;
+    gaveWay = true;
+    stopped = true;
+    MA.stopWatching();
+    document.title = 'Dashboard (stopped)';
+    MA.replace(app, el('div', { className: 'banner warn', attrs: { role: 'status' }, text: 'A newer dashboard page is open in this browser, so this page stopped reading data. You can close it.' }));
+    // A browser may refuse to close a tab that a script did not open. The line then stays.
+    try {
+      if (typeof window.close === 'function') window.close();
+    } catch (err) {
+      // Refused.
+    }
+  }
+
+  (function announce() {
+    let channel = null;
+    try {
+      if (typeof window.BroadcastChannel === 'function') channel = new window.BroadcastChannel('mission-agent-dashboard');
+    } catch (err) {
+      channel = null;
+    }
+    if (channel !== null) {
+      channel.onmessage = function (ev) { if (isNewer(ev && ev.data)) giveWay(); };
+      try {
+        channel.postMessage(me);
+      } catch (err) {
+        // The other pages do not hear of this one. Each page still works.
+      }
+      return;
+    }
+    // Without BroadcastChannel: a storage event reaches the other pages of the same address.
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('storage', function (ev) {
+        if (!ev || ev.key !== 'mission-agent-dashboard' || typeof ev.newValue !== 'string') return;
+        let other = null;
+        try {
+          other = JSON.parse(ev.newValue);
+        } catch (err) {
+          other = null;
+        }
+        if (isNewer(other)) giveWay();
+      });
+    }
+    try {
+      window.localStorage.setItem('mission-agent-dashboard', JSON.stringify(me));
+    } catch (err) {
+      // No storage either: the page works alone.
+    }
+  })();
 
   function table(headers, rows) {
     const head = el('tr', null, headers.map(function (h) {
@@ -353,11 +419,14 @@ export const DASHBOARD_JS = `'use strict';
   }
 
   async function refresh() {
-    if (stopped || busy) return;
+    // While the agent does not answer, the line at the top says so, and the watch of the connection refreshes when it is back.
+    if (stopped || busy || MA.offline()) return;
     busy = true;
     try {
       const results = await Promise.all(sources.map(function (s) { return MA.api('GET', s[1] || runsPath()); }));
       if (stopped) return;
+      // Nothing answered: keep what the page shows, under the line that says the agent is not answering.
+      if (results.every(function (r) { return r.status === 0; })) return;
       let failures = 0;
       results.forEach(function (r, i) {
         const s = sources[i];
@@ -377,6 +446,7 @@ export const DASHBOARD_JS = `'use strict';
     }
   }
 
+  MA.watchConnection(function () { refresh(); });
   refresh();
   setInterval(function () { if (!document.hidden) refresh(); }, REFRESH_MS);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });

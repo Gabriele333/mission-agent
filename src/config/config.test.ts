@@ -64,6 +64,7 @@ describe('loadConfig', () => {
       maxInstructionsChars: 4000,
       maxDescriptionChars: 200,
       keepChatProcessReady: true,
+      openDashboardAtStart: true,
     });
     expect(config.telegramUserId).toBeUndefined();
   });
@@ -73,6 +74,15 @@ describe('loadConfig', () => {
     expect(loadConfig(paths).config.keepChatProcessReady).toBe(false);
     writeYaml('agent_name: Ada\nkeep_chat_process_ready: maybe\n');
     expect(problemsOf(() => loadConfig(paths)).join(' ')).toMatch(/keep_chat_process_ready/);
+  });
+
+  it('reads open_dashboard_at_start, true by default, and refuses a value that is not true or false', () => {
+    writeYaml('agent_name: Ada\n');
+    expect(loadConfig(paths).config.openDashboardAtStart).toBe(true);
+    writeYaml('agent_name: Ada\nopen_dashboard_at_start: false\n');
+    expect(loadConfig(paths).config.openDashboardAtStart).toBe(false);
+    writeYaml('agent_name: Ada\nopen_dashboard_at_start: sometimes\n');
+    expect(problemsOf(() => loadConfig(paths)).join(' ')).toMatch(/open_dashboard_at_start/);
   });
 
   it('defaults the surface to telegram when telegram_user_id is set', () => {

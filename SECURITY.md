@@ -24,7 +24,9 @@ Any way around a rule that the design states. For example:
 - An action that changes something outside the agent runs without your approval, when no `gate:allow` covers it.
 - A request for approval shows something other than what then runs.
 - The value of a credential appears in a prompt, a memory note, the logbook, a log file, a web page or a chat message.
-- The local web pages or the local connection answer without the access token, or answer another computer.
+- The local web pages or the local connection answer without the access token or a valid page session, or answer another computer.
+- A page session still opens a page after it ended: after 30 days without use, after "End every page session", or after `mission-agent end-page-sessions`.
+- A page of another web site, or a page of another agent on the same computer, can use the page session of this agent.
 - The install script, the maintenance program or the `update` command runs code that is not from the release it names. This covers the Install button of the dashboard, which starts the maintenance program.
 - The Install button, or the progress page of an update, can be used without the access token, or from a tool of the agent.
 - A mission added from the mission library does more than its manifest shows.
@@ -38,7 +40,7 @@ Any way around a rule that the design states. For example:
 
 These are limits of the design, not faults to report:
 
-- **Anyone who can use your macOS account.** They can read the root folder, the Keychain and the access token. The harness adds no protection against your own account.
+- **Anyone who can use your macOS account.** They can read the root folder, the Keychain and the access token. They can also use a browser in which a page session is open, for up to 30 days after its last use. The harness adds no protection against your own account.
 - **What the model decides.** The harness checks every tool call against its rules. It does not judge whether an action that you approved was a good idea. Text from outside can still mislead the model into asking for a bad action. The approval request is your check.
 - **A shell command that you approve.** A mission has no shell tool unless its manifest lists one. A shell command can read or change any file your account can, and the harness cannot check it. Every one waits for your approval.
 - **An action that you allowed in advance.** A `gate:allow` in a manifest lets that action run without asking.

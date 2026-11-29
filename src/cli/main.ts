@@ -1,13 +1,14 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { ConfigError, defaultConfig, initRootFolder, loadConfig, writeConfig } from '../config/index.js';
-import { createMemoryStore, openStoreReadOnly } from '../db/index.js';
+import { createMemoryStore, openStore, openStoreReadOnly } from '../db/index.js';
 import {
   createHarness,
+  END_PAGE_SESSIONS_PATH,
   HarnessAlreadyRunningError,
   pauseReason,
   readPause,
@@ -32,6 +33,7 @@ import { libraryDir, programDir, programVersion } from '../program.js';
 import { loginHelp, shippedClaudeBinary } from '../run/index.js';
 import { INSTALL_COMMAND } from '../maintenance/files.js';
 import { selfHeal } from '../maintenance/heal.js';
+import { lockHolder } from '../maintenance/journal.js';
 import { homeOfProgram, layoutFor } from '../maintenance/layout.js';
 import {
   createKeychainStore,
@@ -45,7 +47,7 @@ import {
   terminalIo,
   type TerminalInput,
 } from '../secrets/index.js';
-import { isServerAlive, pageUrl, readServerFile, serverUrl, type ServerInfo } from '../server/index.js';
+import { createPageSessions, isServerAlive, pageUrl, readServerFile, serverUrl, type ServerInfo } from '../server/index.js';
 import {
   installService,
   ServiceError,
@@ -76,6 +78,11 @@ export interface CliIo {
   waitForSignal?: () => Promise<string>;
   /** Opens an address in the browser. Default: the macOS `open` command. */
   openUrl?: (url: string) => Promise<void>;
+  /**
+   * Why no browser can open on a screen now, such as an SSH session, or undefined. Default: reads
+   * the environment and the owner of /dev/console. For tests.
+   */
+  screenProblem?: () => string | undefined;
   /** Replaces parts of the service options, such as the launchctl runner. For tests. */
   serviceOptions?: Omit<ServiceOptions, 'root'>;
   /** The folder of the installed program. Default: the one that holds this module. */
@@ -109,7 +116,9 @@ class CliError extends Error {
 const USAGE = `Usage: mission-agent <command> [options]
 
 Commands:
-  start                       Run the harness in the foreground until Ctrl+C.
+  start [--no-open]           Run the harness in the foreground until Ctrl+C. When the agent is set up
+                              and no page of it is open, it opens the dashboard once. With --no-open,
+                              it opens nothing at this start.
   init --name <agent name>    Create the root folder and a first agent.yaml.
        [--surface terminal|telegram] [--telegram-user-id <id>] [--login subscription|api_key]
                               --login is the model login. Default: subscription, your own Claude plan.
@@ -123,6 +132,8 @@ Commands:
   setup [--no-open]           The older name of settings.
   dashboard [--no-open]       Open the dashboard of the running harness in the browser.
                               With --no-open, print the address instead.
+  end-page-sessions           End every page session. Each open page must then be opened again with
+                              settings or dashboard. It works when the harness is stopped too.
   service install             Install the harness as a macOS service (a LaunchAgent) that starts
                               at login. Needs --root. It shows what it writes before it writes it.
   service uninstall           Stop and remove the service. Needs --root.
@@ -181,7 +192,8 @@ type Values = {
 
 /** The options each command accepts, besides --root and --help. */
 const COMMAND_OPTIONS: Record<string, (keyof Values)[]> = {
-  start: [],
+  start: ['no-open'],
+  'end-page-sessions': [],
   init: ['name', 'surface', 'login', 'telegram-user-id'],
   chat: [],
   status: [],
@@ -268,7 +280,10 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
     switch (command) {
       case 'start':
         expectArgs(positionals, 1, 'start');
-        return await startCommand(paths, rootFlag, io, out, err);
+        return await startCommand(paths, rootFlag, values['no-open'] === true, io, out, err);
+      case 'end-page-sessions':
+        expectArgs(positionals, 1, 'end-page-sessions');
+        return await endPageSessionsCommand(paths, rootFlag, out);
       case 'init':
         expectArgs(positionals, 1, 'init');
         return initCommand(paths, values, rootFlag, out);
@@ -372,6 +387,7 @@ function waitForSignalDefault(): Promise<string> {
 async function startCommand(
   paths: Paths,
   rootFlag: string,
+  noOpen: boolean,
   io: CliIo,
   out: (line: string) => void,
   err: (line: string) => void,
@@ -387,7 +403,22 @@ async function startCommand(
   healInstall(io, log);
   const releaseCheck =
     io.releaseCheck ?? (() => checkForRelease({ programDir: dir, notes: true, ...(io.runCommand ? { run: io.runCommand } : {}) }));
-  const harness = make({ root: paths.root, log, releaseCheck });
+  const opener = io.openUrl ?? openInBrowser;
+  const screen = io.screenProblem ?? screenProblem;
+  const harness = make({
+    root: paths.root,
+    log,
+    releaseCheck,
+    // The open of the dashboard at the start, with the code of the dashboard command (§J.3).
+    // Only this command passes an opener, so a harness built anywhere else opens nothing.
+    openPage: async (url) => {
+      const problem = screen();
+      if (problem !== undefined) throw new Error(problem);
+      await opener(url);
+    },
+    openAtStart: !noOpen,
+    maintenanceBusy: () => maintenanceBusy(io),
+  });
   // The Settings page and the dashboard are served by this harness (§J).
   const home = homeOf(io);
   attachPages(harness, {
@@ -614,6 +645,31 @@ function loginHelpCommand(paths: Paths, rootFlag: string, out: (line: string) =>
 
 // ---------------------------------------------------------------- settings and dashboard
 
+/**
+ * Why no browser can open on the screen of this computer, or undefined. In an SSH session the
+ * browser would open on a screen that the user does not see, and at the login window nobody is
+ * logged in at the screen: /dev/console then belongs to another account than this one.
+ */
+function screenProblem(): string | undefined {
+  if ((process.env.SSH_CONNECTION ?? '') !== '' || (process.env.SSH_TTY ?? '') !== '') return 'the harness runs in an SSH session';
+  try {
+    const uid = process.getuid?.();
+    if (uid !== undefined && statSync('/dev/console').uid !== uid) return 'this account is not logged in at the screen';
+  } catch {
+    // No console to read: let the open itself say whether it works.
+  }
+  return undefined;
+}
+
+/** Why a run of the maintenance program keeps the harness from opening a page (chapter 7.5), or undefined. */
+function maintenanceBusy(io: CliIo): string | undefined {
+  const home = homeOf(io);
+  if (home === undefined) return undefined;
+  const pid = lockHolder(layoutFor(home));
+  if (pid === undefined || pid === process.pid) return undefined;
+  return `a run of the maintenance program holds its lock (process ${pid}), such as an install, an update or a repair`;
+}
+
 function openInBrowser(url: string): Promise<void> {
   return new Promise((resolvePromise, reject) => {
     // An argument array and no shell: the address is passed as one argument.
@@ -649,6 +705,42 @@ async function pageCommand(
     throw new CliError(`The browser could not be opened: ${errorText(e)} Run "mission-agent ${which} --no-open${rootFlag}" to get the address.`);
   }
   out(`Opened the ${name} in the browser.`);
+  return 0;
+}
+
+// ---------------------------------------------------------------- end-page-sessions
+
+/** Ends every page session (§J.3): through the running harness, or in the database when it is stopped. */
+async function endPageSessionsCommand(paths: Paths, rootFlag: string, out: (line: string) => void): Promise<number> {
+  const info = await runningHarness(paths);
+  let ended: number;
+  if (info !== undefined) {
+    const answer = (await askHarness(info, 'POST', END_PAGE_SESSIONS_PATH, { from: 'command' })) as { ended?: unknown };
+    ended = typeof answer.ended === 'number' ? answer.ended : 0;
+  } else {
+    if (!existsSync(paths.dbFile)) {
+      out(`There is no database in ${paths.root}, so there is no page session to end.`);
+      return 0;
+    }
+    const store = openStore(paths.dbFile);
+    try {
+      ended = createPageSessions({
+        root: paths.root,
+        storage: { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v), delete: (k) => store.deleteState(k) },
+      }).endAll();
+      store.recordChange({
+        source: 'command',
+        section: 'admin',
+        action: 'end-page-sessions',
+        target: 'pages',
+        summary: `Ended every page session (${ended}). Each open page must be opened again with the settings or dashboard command.`,
+      });
+    } finally {
+      store.close();
+    }
+  }
+  out(ended === 1 ? 'Ended 1 page session.' : `Ended ${ended} page sessions.`);
+  out(`Each open page of the agent stops. Open a page again with: mission-agent dashboard${rootFlag}`);
   return 0;
 }
 

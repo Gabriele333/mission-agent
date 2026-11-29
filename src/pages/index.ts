@@ -25,6 +25,7 @@ import { toolRoutes } from './settings-tools.js';
 import { mcpRoutes } from './settings-mcp.js';
 import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { memoryRoutes } from './settings-memory.js';
+import { memoryViewRoutes } from './memory-views.js';
 import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { setupRoutes, type PageRoute, type SetupOptions } from './setup-routes.js';
@@ -164,6 +165,8 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
     ['settings', missionRoutes(harness, { libraryDir: options.libraryDir ?? libraryDir(dir), now })],
     ['settings', recordRoutes(harness, { now })],
     ['settings', memoryRoutes(harness, { now })],
+    // The three views of the Memory section only read (5.3).
+    ['settings', memoryViewRoutes(harness)],
     ['settings', mcpRoutes(harness, { now })],
     ['settings', toolRoutes(harness, { now, ...(options.restart !== undefined ? { restart: options.restart } : {}) }, options.service ?? {})],
     // The Version part only reads. Its two buttons are the routes of the update group.

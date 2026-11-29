@@ -319,7 +319,7 @@ The settings that define the agent.
 
 #### A.1 Agent configuration
 
-These parameters belong to the harness and apply to the whole agent. The user sets them on the page Admin, Models and limits of the Settings page ([chapter 5.8](#58-admin)), and they are the same for every mission. Five of them are defaults that a manifest can override for its own mission: the model, the effort, and the three run limits, which a manifest can only lower (§A.4.8, §D). A manifest cannot change the others.
+These parameters belong to the harness and apply to the whole agent. The user sets them in the Admin group of the Settings page ([chapter 5.8](#58-admin)), and they are the same for every mission. Five of them are defaults that a manifest can override for its own mission: the model, the effort, and the three run limits, which a manifest can only lower (§A.4.8, §D). A manifest cannot change the others.
 
 | Parameter                                  | Default                                               | Used in      |
 | ------------------------------------------ | ----------------------------------------------------- | ------------ |
@@ -348,6 +348,7 @@ These parameters belong to the harness and apply to the whole agent. The user se
 | Triage model (chat mission, scope check)   | The latest Claude Haiku, currently `claude-haiku-5-5` | §B.3         |
 | Triage effort                              | `low`                                                 | §B.3         |
 | Keep a process ready for the chat mission  | `true` (`keep_chat_process_ready`)                    | §3.3         |
+| Open the dashboard at a start              | `true` (`open_dashboard_at_start`)                    | §H, §J.3     |
 | Core system prompt                         | The text in §A.2                                      | §A.2, §C.1   |
 | Paragraph about saving notes               | The text in §I.1                                      | §I.1         |
 
@@ -362,7 +363,7 @@ The schedule of the self-improve pass is not in this table. It is in that missio
 - The files hold no secret value. Secret values are in the Keychain only (§A.5).
 - The files hold no value that belongs to one machine: no absolute path, no machine name and no account name of the operating system. A path is written relative to the agent's root folder.
 - The files are the only source of the parameters. No environment variable and no file outside the agent's root folder changes one.
-- What belongs to one machine is not part of the configuration. The Settings page creates it on each machine: the Keychain items, the service that starts the harness (§H) and the token of the local pages (§J.3).
+- What belongs to one machine is not part of the configuration. The Settings page creates it on each machine: the Keychain items, the service that starts the harness (§H), and the token, the port and the page sessions of the local pages (§J.3).
 
 #### A.2 System prompt
 
@@ -999,12 +1000,13 @@ The Tools section of the Settings page can restart the service, so that a change
 
 The second group is a fault only when the user says that the computer runs with nobody at it. On any other computer it is the user's choice, and it is shown as such. Automatic login needs the disk encryption of macOS to be off. The check says so and leaves the decision to the user.
 
-Four rules apply at a start:
+Five rules apply at a start:
 
-- The harness state in the database is still there (§E.2.2): the sessions, the queues and the pause.
+- The harness state in the database is still there (§E.2.2): the sessions, the queues, the pause, the port of the local server and the page sessions (§J.3).
 - A run that was in progress when the harness stopped is not continued and not repeated, because it may already have acted. The harness records it as failed and tells the user.
 - Waiting approvals are cancelled (§G), and a missed timer run executes once (§B.2).
 - If the harness crashes three times within ten minutes, it starts paused (§B.1), so that a failing run cannot repeat without end. The user removes the cause and sends `/resume`.
+- The harness opens the dashboard when the agent is set up and no page of the agent is open (§J.3). The rules of §J.3 say when it opens nothing, such as a start made by an update, or a start after a crash soon after an earlier open.
 
 **An invalid configuration.** If the agent configuration file is invalid at a start, the harness starts paused and shows the error in the terminal and in the Settings page. If the file becomes invalid while the harness runs, the harness keeps the last valid values and reports the error. An invalid manifest stops only its own mission (§A.4). A missing model credential also makes the harness start paused (§A.5).
 
@@ -1112,14 +1114,26 @@ The dashboard shows the state of the agent. It changes nothing in the agent. Its
 
 #### J.3 Rules
 
-- The harness listens on one port, for connections from the local machine only. The two pages and the terminal chat (§F.1) use that connection. Every request must carry a secret token that the harness creates at each start.
-- The harness writes the port and the token to one file, `state/server`, that only the user's account can read. The commands read them there.
+- The harness listens on one port of 127.0.0.1, for connections from the local machine only. The two pages and the terminal chat (§F.1) use that connection.
+- The port stays the same from one start to the next. The harness keeps the port of its last start in the database (§E.2.2), and asks for it again at the next start. When another program holds it, the harness takes a free port that the system chooses, and keeps that one from then on.
+- The harness creates a secret token at each start. It writes the port and the token to one file, `state/server`, that only the user's account can read. The commands read them there. The terminal chat and the commands send the token in the `Authorization` header of each request.
+- A page gets in once with the token. The `settings` and `dashboard` commands open their page with the token in the address. The harness answers that address with a new page session and a redirect to the same address without the token. The token is accepted in an address only there: in a GET request, for this exchange.
+- A page session is a random value of 32 bytes in a cookie. The cookie is `HttpOnly` and `SameSite=Strict`, for the path `/`. The harness stores only the SHA-256 hash of the value, in the database. A page session is accepted in that cookie only, and it gives exactly the access that the token gives.
+- The name of the cookie is `mission_agent_session_` followed by 12 hexadecimal characters of the SHA-256 hash of the root folder's path. A browser sends the cookies of 127.0.0.1 to every port. With this name, two agents on one computer, each with its own root folder, never read each other's cookie.
+- A page session survives a restart of the harness, and the token of the earlier start does not. A page that is open therefore keeps working when the harness stops and starts again.
+- A page session ends after 30 days without use. A use moves the end, at most once an hour. The harness keeps at most 50 page sessions, and drops the one used least recently. The user ends every page session at once with the button "End every page session" in Admin, Agent (chapter 5.8), or with the command `mission-agent end-page-sessions`. Each open page then stops, and says to run the `settings` or `dashboard` command again.
+- An open page asks the harness every 4 seconds whether it answers, and every 2 seconds after a request failed. When the harness does not answer, the page shows one line: the agent is not answering, and the page tries again. When the harness answers again, the page reads its data again and goes on, with no reload by the user. A browser may run the timers of a page in a background tab less often.
+- At a start, the harness opens the dashboard in the default browser when no page of the agent is open. It waits 5 seconds after its server listens. If a page asks for data with a page session in that time, or a page gets in with the token, it opens nothing. Otherwise it opens the dashboard once, with the same code as the `dashboard` command.
+- The harness opens nothing at a start in five cases. The first setup is not done: agent.yaml is missing or invalid, or the model login does not work (chapter 5.1). `open_dashboard_at_start` is false (§A.1). The start command has `--no-open`. A run of the maintenance program holds its lock at the start, which is the case for a start made by an install, an update or a repair (chapter 7.5). The start follows a crash, and the harness opened a page less than an hour before, so that a crash loop opens no new tab at each start (§H).
+- When the open fails, when nobody is logged in at the screen, or when the harness runs in an SSH session, the harness writes one line to its log, and the start goes on.
+- Only one Dashboard page stays open in a browser. A new Dashboard page tells the other Dashboard pages of the same address that it opened, with a `BroadcastChannel`, or with a `storage` event when the browser has none. An older page then stops reading data, shows one line that a newer page is open, and tries to close itself. A browser may refuse to close it, and the line then stays. A Settings page is not affected.
+- A user can reach the pages from another computer through an SSH tunnel, with a forwarded port equal to the harness's port. `mission-agent dashboard --no-open` prints the address to open there. The page then survives a restart too, because the port stays the same. A harness started in the SSH session opens nothing (see above). A harness started by the service on the agent's computer opens its dashboard on that computer's screen, not through the tunnel.
 - Neither page shows the value of a credential. A value goes straight to the Keychain (§A.5).
 - The dashboard changes no file, no setting and no mission. Its two buttons for releases are page routes behind the token, like those of the Settings page. No tool of the agent can reach a page route.
-- Every route that changes something is a POST request behind the token, with a JSON body. The harness checks its Host and its Origin. Each page shows every text as text, never as HTML, and the content policy of the page allows no script but the page's own files.
+- Every route that changes something is a POST request behind the token or a page session, with a JSON body. The harness checks the Host of every request and the Origin of every request that changes something, whether it carries the token or a page session. Each page shows every text as text, never as HTML, and the content policy of the page allows no script but the page's own files.
 - Three things never pass through a model: the check of the sender, a command and the answer to an approval (§B.1, §G). A change made in the Settings page does not pass through a model either.
-- The progress page of an update is served by the maintenance program, not by the harness, because the update stops the harness (chapter 7.5). It follows the same rules: 127.0.0.1 only, its own token, the same checks of the request, and the same strict policy for the content of the page.
-- The harness program has three commands that connect to the harness. `settings` and `dashboard` open their page in the browser, with the token. `setup` is another name for `settings`. `chat` opens the terminal chat (§F.1).
+- The progress page of an update is served by the maintenance program, not by the harness, because the update stops the harness (chapter 7.5). It follows the same rules: 127.0.0.1 only, its own token, the same checks of the request, and the same strict policy for the content of the page. It has no page sessions: its cookie holds its own token, and it ends with the page.
+- The harness program has three commands that connect to the harness. `settings` and `dashboard` open their page in the browser, with the token. `setup` is another name for `settings`. `chat` opens the terminal chat (§F.1). A fourth command, `end-page-sessions`, ends every page session. It asks the harness when the harness runs, and writes the database when it does not.
 - The `secret` commands write to the Keychain directly (§A.5), so they work when the harness is stopped.
 - The agent's root folder is `~/mission-agent` by default. Every command accepts another path. The service that starts the harness records the path (§H).
 
@@ -1379,9 +1393,9 @@ model: claude-fable-5-2                 # the most capable model: it decides wha
 
 The Settings page is a local web page served by the harness (§J). The user sets up the agent there the first time, and manages it later: its missions, its connections, its cost, its record and its configuration. The `settings` command of the harness program opens it in the browser. `setup` is another name for that command, and the address `/setup` leads to the page.
 
-The page has a side bar with its sections, in this order: Missions, Memory, Tools, Integrations, Cost center and Audit, then a group named Admin, marked with a shield. The Admin group holds four pages: Agent, Models and limits, Computer and Version (5.8). Each section and each page of the group has its own address and its own icon: `/settings/missions`, `/settings/memory`, `/settings/tools`, `/settings/integrations`, `/settings/cost`, `/settings/audit`, `/settings/admin/agent`, `/settings/admin/models`, `/settings/admin/computer` and `/settings/admin/version`. The address `/settings/admin` opens Agent. One mission has the address `/settings/missions/<id>`, the memory of one mission `/settings/memory/<id>`, one tool `/settings/tools/<name>`, where the name is the tool's id without `tool:`, one connected MCP server `/settings/integrations/mcp/<name>`, where the name is the connection's name, and the form that connects one `/settings/integrations/mcp`. The address `/settings` opens Missions, or the first setup on a new agent (5.1). On a wide window the side bar is a column on the left. On a narrow window it is one row above the content, and it scrolls sideways. Each section has a title and cards of a fixed largest width.
+The page has a side bar with its sections, in this order: Missions, Memory, Tools, Integrations, Cost center and Audit, then a group named Admin, marked with a shield. The Admin group holds four pages: Agent, Models and limits, Computer and Version (5.8). Each section and each page of the group has its own address and its own icon: `/settings/missions`, `/settings/memory`, `/settings/tools`, `/settings/integrations`, `/settings/cost`, `/settings/audit`, `/settings/admin/agent`, `/settings/admin/models`, `/settings/admin/computer` and `/settings/admin/version`. The address `/settings/admin` opens Agent. One mission has the address `/settings/missions/<id>`, the memory of one mission `/settings/memory/<id>`, one note `/settings/memory/<id>/<note file>`, the views of the memory `/settings/memory/model/<id>`, `/settings/memory/search` and `/settings/memory/edit` (5.3), one tool `/settings/tools/<name>`, where the name is the tool's id without `tool:`, one connected MCP server `/settings/integrations/mcp/<name>`, where the name is the connection's name, and the form that connects one `/settings/integrations/mcp`. The address `/settings` opens Missions, or the first setup on a new agent (5.1). On a wide window the side bar is a column on the left. On a narrow window it is one row above the content, and it scrolls sideways. Each section has a title and cards of a fixed largest width.
 
-Every change in the page is made by the user in person, behind the token of the local server (§J.3). No model takes part, and no approval request is made. The page uses the same code as the commands and the mission admin's registry tool, so a change made here is checked in the same way (§A.4, §B.1). Each change writes one row in the record of changes (§E.2.2).
+Every change in the page is made by the user in person, behind the token or a page session of the local server (§J.3). No model takes part, and no approval request is made. The page uses the same code as the commands and the mission admin's registry tool, so a change made here is checked in the same way (§A.4, §B.1). Each change writes one row in the record of changes (§E.2.2).
 
 A new value applies from the next run. A change to the agent name, to the core system prompt or to the paragraph about saving notes reaches every mission at its next run, in the same session (§C.3). If the configuration file is edited by hand and becomes invalid, the page shows the error and the harness keeps the last valid values (§H).
 
@@ -1439,6 +1453,20 @@ The new mission gets version 1. It is active, unless the file says that it is fr
 ### 5.3 Memory
 
 The Memory section shows and changes core memory (§C.2) and the memory of each mission (§E.2.3). A note can hold text that came from outside, such as a web page that a run read. The page therefore shows every text of a note as text, and treats it as data everywhere.
+
+The section has four tabs: Map, What the model sees, Search and Edit. The first three only read. They change no file, call no model and write no row in the record of changes.
+
+**Map**, at `/settings/memory`, is the first view. It shows what the agent knows. At the top is core memory, as what every mission knows, with its lines and how full it is against its limit of lines. Below it is one card for each mission, by its name, with how full its index is against the limits of 200 lines and 25KB. A card lists the mission's notes, each by its title, its index line, its size and when it last changed. The title is the name in the note's header, or else the file name. Each note links to the page of its mission, at `/settings/memory/<id>/<note file>`, which opens the note. A mission with no note says so. A card shows its first 8 notes, and the others in a part that the user opens, so the map stays readable with 15 missions and 100 notes in one of them.
+
+**What the model sees**, at `/settings/memory/model/<id>`, shows the memory of one mission exactly as a run of that mission loads it. A list chooses the mission. The view has three parts:
+
+- Core memory as the harness puts it in the system prompt, under the heading `# Core memory` (§C.1, §C.2). The view uses the same code as the options builder, so it keeps the first lines up to the limit in the same way. A line past the limit is marked as not loaded.
+- The mission's index, `MEMORY.md`, as the SDK loads it: at most 200 lines or 25KB (§C.1). The view counts a line as loaded when it is among the first 200 lines and the index up to the end of that line is at most 25KB. A line past either limit is marked as not loaded, with the limit it passes. This is the limit that §C.1 states. The view does not read how the SDK cuts the text inside a line.
+- The notes. They are files that the model opens when it needs them, through the index or a search. The view lists them, and marks the ones that no index line links to.
+
+**Search**, at `/settings/memory/search`, finds a text in core memory, in the index and the notes of every mission, and, when the user ticks the box, in the archived notes. A list limits it to one mission or to core memory. The search runs in the harness, in a GET request. It takes plain text, not a pattern, and it is not case-sensitive. The text has 2 to 200 characters. The result lists at most 100 files, and in each file at most 5 matching lines, with the number of all matching lines. A line is cut to at most 300 characters around its first match. Each result names the mission and the note, links to the note, and shows the matching lines with each match marked. The page builds the mark with elements and text nodes, never with HTML text. A file larger than 64KB, a link or a file that is not a note is not searched.
+
+**Edit**, at `/settings/memory/edit`, holds the text box of core memory and the list of the missions, described below.
 
 **Core memory.** A text box holds `core/memory.md`. The page shows its number of lines against the limit of 50 lines of 200 characters each (§C). It refuses a text with more lines or with a longer line, and names the line. Blank lines at the end are dropped. The change reaches every mission at its next run (§C.1).
 
@@ -1558,7 +1586,7 @@ The Audit section has two parts. It changes nothing.
 
 The Admin group holds the configuration of the agent and the service, on four pages:
 
-- Agent, at `/settings/admin/agent`: the agent name, the default surface, the core system prompt and the paragraph about saving notes. It shows how to reach the agent: the terminal command and the Telegram bot. It also has pause and resume, which do what the `/pause` and `/resume` commands do (§B.1), with the same code.
+- Agent, at `/settings/admin/agent`: the agent name, the default surface, the core system prompt and the paragraph about saving notes. It shows how to reach the agent: the terminal command and the Telegram bot. It also has pause and resume, which do what the `/pause` and `/resume` commands do (§B.1), with the same code. Its part Pages has `open_dashboard_at_start` (§A.1), and the button "End every page session" (§J.3). The button ends the session of this page too, so the page then says to open it again with the `settings` command. It writes one row in the record of changes.
 - Models and limits, at `/settings/admin/models`: the default model and effort, the triage model and effort, `keep_chat_process_ready` (§3.3), and every limit in the table of §A.1. Emptying a box goes back to its default.
 - Computer, at `/settings/admin/computer`: the service, with its state, what its file holds and the install (§H). Then the checks of the computer's settings (§H), read again every minute. For a check that is not in order it shows what to change and the command, and it can open System Settings at that place. The page itself changes no setting of the computer. A check that every agent needs and that is not in order is also named at the top of every page, with a link to this page.
 - Version, at `/settings/admin/version`: the installed version and the newest release, with the buttons "Check for updates" and "Install version X", as in the dashboard (chapter 6).
@@ -1582,7 +1610,7 @@ To move one mission instead of the whole agent, transfer it (5.2).
 
 ## 6 Dashboard
 
-The dashboard is a local web page served by the harness (§J). The user monitors the agent there. The `dashboard` command of the harness program opens it in the browser. It reads the mission folders (§E.2.3), the logbook database, which also holds the harness state (§E.2.2), and the tools and triggers in the harness (§A.5, §B.2).
+The dashboard is a local web page served by the harness (§J). The user monitors the agent there. The `dashboard` command of the harness program opens it in the browser, and the harness opens it at a start when no page of the agent is open (§J.3). One Dashboard page stays open in a browser: a newer one makes the older one stop and close itself (§J.3). When the harness stops, an open dashboard says that the agent is not answering, and goes on when the harness is back. It reads the mission folders (§E.2.3), the logbook database, which also holds the harness state (§E.2.2), and the tools and triggers in the harness (§A.5, §B.2).
 
 The dashboard shows nine things:
 
@@ -1718,7 +1746,7 @@ When the program runs `update`, `repair` or `uninstall` itself, it sends them to
 
 It ends with one line that says whether everything is in order, or what is still wrong.
 
-**The Install button.** The button of the dashboard (chapter 6) starts the maintenance program as a separate process, in its own session, so that it outlives the stop of the service. It runs `update --yes --version <the version shown> --serve`, and its output goes to `maintenance.log`. With `--serve`, the maintenance program serves a progress page (§J.3). The page shows the steps, what the program printed and the result. On success it links to the dashboard of the new harness. On a failure it says what failed and whether the old version runs again. When a repair is needed, it shows a Repair button. That repair answers yes to every question except the one about the data, which the page asks with its own confirmation. The page stops a few minutes after the end.
+**The Install button.** The button of the dashboard (chapter 6) starts the maintenance program as a separate process, in its own session, so that it outlives the stop of the service. It runs `update --yes --version <the version shown> --serve`, and its output goes to `maintenance.log`. With `--serve`, the maintenance program serves a progress page (§J.3). The page shows the steps, what the program printed and the result. On success it links to the dashboard of the new harness, and moves on to it in the same tab after 3 seconds. The harness that the update started holds the lock of the maintenance program at its start, so it opens no page of its own (§J.3). The user therefore sees one page. On a failure it says what failed and whether the old version runs again. When a repair is needed, it shows a Repair button. That repair answers yes to every question except the one about the data, which the page asks with its own confirmation. The page stops a few minutes after the end.
 
 **Self-heal.** An agent installed before the maintenance program existed has neither the maintenance program nor the new command. At each start of the harness, and before it sends a command to the maintenance program, the program writes both when they are missing or of another version. It does this only when it runs from `<home>/app`, and not while a run of the maintenance program holds the lock. The update of an older release therefore installs them at the first start of the new harness.
 

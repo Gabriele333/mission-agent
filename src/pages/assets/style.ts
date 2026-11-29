@@ -595,6 +595,42 @@ form.filters button { margin: 0; }
 input[type="date"], input[type="file"] { font: inherit; }
 input[type="date"] { padding: 6px var(--s2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); }
 
+/* ---------------------------------------------------------------- the views of the memory (5.3) */
+
+.map-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0 var(--s4); }
+.map-grid section.card { min-width: 0; }
+.map-card .card-head { margin-bottom: var(--s3); }
+.map-card .card-head > h2 { overflow-wrap: anywhere; }
+ul.note-list { list-style: none; margin: 0 0 var(--s3); padding: 0; }
+ul.note-list > li { padding: var(--s2) 0; border-top: 1px solid var(--line); min-width: 0; }
+ul.note-list > li:first-child { border-top: none; }
+ul.note-list > li.more { padding-bottom: 0; }
+ul.note-list details > summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+ul.note-list details > ul.note-list { margin-top: var(--s2); }
+ul.core-lines > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2); overflow-wrap: anywhere; }
+ul.core-lines > li.not-loaded > span:first-child { color: var(--muted); text-decoration: line-through; }
+.note-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s2); overflow-wrap: anywhere; }
+.note-list .cell-text { white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
+ol.lines {
+  list-style: none;
+  margin: 0 0 var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--panel);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  max-height: 32rem;
+  overflow: auto;
+}
+ol.lines > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); padding: 1px 0; }
+ol.lines .line-no { flex: none; min-width: 2.2em; text-align: right; color: var(--muted); user-select: none; }
+ol.lines .line-text { flex: 1 1 0; min-width: 0; white-space: pre-wrap; word-break: break-word; }
+ol.lines > li.not-loaded { background: var(--bad-bg); border-radius: 4px; }
+ol.lines > li.not-loaded .line-text { color: var(--muted); text-decoration: line-through; }
+ol.lines .badge { font-family: inherit; }
+mark { background: var(--warn-bg); color: var(--fg); outline: 1px solid var(--warn); border-radius: 2px; padding: 0 1px; }
+.search-hit .lines { margin-top: var(--s2); }
+
 @media (max-width: 600px) {
   main { padding: var(--s4) var(--s3) var(--s6); }
   /* The page of a mission shows its description. The list leaves it out on a small screen. */

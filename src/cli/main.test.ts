@@ -13,12 +13,18 @@ let tmp: string;
 let root: string;
 let secrets: SecretStore;
 let harnesses: Harness[];
+/** The addresses that a command opened with the default opener of these tests. No test opens a browser. */
+let opened: string[];
+/** The options of each harness that a command built. */
+let built: HarnessOptions[];
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'mission-agent-cli-'));
   root = join(tmp, 'root');
   secrets = createMemorySecretStore();
   harnesses = [];
+  opened = [];
+  built = [];
 });
 
 afterEach(async () => {
@@ -40,7 +46,9 @@ function capture(): { stream: PassThrough; text: () => string } {
 }
 
 function makeHarness(options: HarnessOptions): Harness {
-  const h = createHarness({ ...options, secretStore: secrets, queryFn: scriptedQuery(simpleAnswers()).queryFn, log: () => {} });
+  built.push(options);
+  // A short wait for an open page, so the open at the start happens within a test.
+  const h = createHarness({ openWaitMs: 150, ...options, secretStore: secrets, queryFn: scriptedQuery(simpleAnswers()).queryFn, log: () => {} });
   harnesses.push(h);
   return h;
 }
@@ -58,6 +66,9 @@ async function run(args: string[], extra: Partial<CliIo> & { input?: string } = 
     createHarness: makeHarness,
     // A test never asks the real repository for its releases.
     releaseCheck: async () => ({ ok: true, current: '0.1.0', latest: '0.1.0', newer: false }),
+    // A test never opens a browser, and never depends on the screen of the computer it runs on.
+    openUrl: async (url) => void opened.push(url),
+    screenProblem: () => undefined,
     ...extra,
   });
   return { code, out: out.text(), err: err.text() };
@@ -225,6 +236,59 @@ describe('start', () => {
     expect(existsSync(join(root, 'state', 'server'))).toBe(false);
   });
 
+  it('opens the dashboard once at the start when no page is open, with the opener of the dashboard command', async () => {
+    await run(['init', '--name', 'Ada', '--login', 'subscription', '--root', root]);
+    let release: (s: string) => void = () => {};
+    const signal = new Promise<string>((r) => (release = r));
+    const pending = run(['start', '--root', root], { waitForSignal: () => signal });
+    await waitUntil(() => opened.length === 1);
+    const info = JSON.parse(readFileSync(join(root, 'state', 'server'), 'utf8')) as { port: number; token: string };
+    expect(opened).toEqual([`http://127.0.0.1:${info.port}/dashboard?token=${info.token}`]);
+    expect(built[0]?.openAtStart).toBe(true);
+    release('SIGINT');
+    expect((await pending).code).toBe(0);
+  });
+
+  it('opens nothing with --no-open, and opens nothing when no screen session exists', async () => {
+    await run(['init', '--name', 'Ada', '--login', 'subscription', '--root', root]);
+    let release: (s: string) => void = () => {};
+    let signal = new Promise<string>((r) => (release = r));
+    let pending = run(['start', '--no-open', '--root', root], { waitForSignal: () => signal });
+    await waitUntil(() => harnesses.length === 1);
+    expect(await harnesses[0]!.openAtStart()).toEqual({ outcome: 'skipped', reason: 'the start command has --no-open' });
+    release('SIGINT');
+    let r = await pending;
+    expect(r.code).toBe(0);
+    expect(opened).toEqual([]);
+
+    signal = new Promise<string>((res) => (release = res));
+    pending = run(['start', '--root', root], { waitForSignal: () => signal, screenProblem: () => 'the harness runs in an SSH session' });
+    await waitUntil(() => harnesses.length === 2);
+    expect(await harnesses[1]!.openAtStart()).toEqual({ outcome: 'failed', reason: 'the harness runs in an SSH session' });
+    release('SIGINT');
+    r = await pending;
+    expect(r.code).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it('opens nothing while a run of the maintenance program holds its lock', async () => {
+    await run(['init', '--name', 'Ada', '--login', 'subscription', '--root', root]);
+    const home = join(tmp, 'home');
+    mkdirSync(home, { recursive: true });
+    // The parent process stands for the maintenance program: it runs, and it is not this process.
+    writeFileSync(join(home, 'maintenance.lock'), JSON.stringify({ pid: process.ppid, startedAt: new Date().toISOString() }));
+    let release: (s: string) => void = () => {};
+    const signal = new Promise<string>((r) => (release = r));
+    const pending = run(['start', '--root', root], { waitForSignal: () => signal, home });
+    await waitUntil(() => harnesses.length === 1);
+    const r = await harnesses[0]!.openAtStart();
+    expect(r.outcome).toBe('skipped');
+    expect(r.outcome === 'skipped' ? r.reason : '').toContain(`a run of the maintenance program holds its lock (process ${process.ppid})`);
+    release('SIGINT');
+    await pending;
+    expect(opened).toEqual([]);
+  });
+
   it('refuses when another harness runs for the root', async () => {
     await run(['init', '--name', 'Ada', '--login', 'subscription', '--root', root]);
     const h = makeHarness({ root });
@@ -232,6 +296,30 @@ describe('start', () => {
     const r = await run(['start', '--root', root], { waitForSignal: () => Promise.resolve('SIGINT') });
     expect(r.code).toBe(1);
     expect(r.err).toContain('Another harness is already running');
+  });
+});
+
+describe('end-page-sessions', () => {
+  it('ends every page session through the running harness, and in the database when it is stopped', async () => {
+    await run(['init', '--name', 'Ada', '--login', 'subscription', '--root', root]);
+    const h = makeHarness({ root });
+    await h.start();
+    h.pageSessions.create();
+    h.pageSessions.create();
+    let r = await run(['end-page-sessions', '--root', root]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Ended 2 page sessions.');
+    expect(h.pageSessions.count()).toBe(0);
+    expect(h.store.listChanges({ section: 'admin' })[0]).toMatchObject({ source: 'command', action: 'end-page-sessions' });
+
+    h.pageSessions.create();
+    await h.stop();
+    r = await run(['end-page-sessions', '--root', root]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Ended 1 page session.');
+    const again = makeHarness({ root });
+    await again.start();
+    expect(again.pageSessions.count()).toBe(0);
   });
 });
 

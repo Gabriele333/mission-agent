@@ -26,6 +26,10 @@ export const STATE_KEYS = {
   releaseLatest: 'release.latest',
   /** The notes of that release, when it is newer than the program that runs. */
   releaseNotes: 'release.notes',
+  /** The port of the local server at the last start. The next start asks for it again (§J.3). */
+  serverPort: 'server.port',
+  /** ISO time at which the harness last opened the dashboard at a start (§J.3). */
+  pagesOpenedAt: 'pages.opened_at',
 } as const;
 
 /** Keys that belong to one mission and are removed when it is deleted. */

@@ -185,7 +185,7 @@ describe('the Settings page script: first setup and Admin', () => {
     expect(page.find((n) => n.tagName === 'H2' && n.textContent === 'Reach the agent')).toBeUndefined();
     const h2 = () => page.app.all().filter((n) => n.tagName === 'H2').map((n) => n.textContent);
     const pages: [string, string, string[]][] = [
-      ['Agent', '/settings/admin/agent', ['Agent', 'Reach the agent', 'Pause']],
+      ['Agent', '/settings/admin/agent', ['Agent', 'Reach the agent', 'Pause', 'Pages']],
       ['Models and limits', '/settings/admin/models', ['Models', 'Limits']],
       ['Computer', '/settings/admin/computer', ['Service', 'Computer']],
       ['Version', '/settings/admin/version', ['Version']],
@@ -885,8 +885,8 @@ describe('the Memory section script (§5.3)', () => {
     await r.harness.settle();
     const m = r.harness.registry.create({ name: 'notes', description: 'd', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
     r.harness.registry.create({ name: 'other', description: 'd', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
-    const page = await settingsPage(r, '/settings/memory');
-    await page.waitForText('Core memory');
+    const page = await settingsPage(r, '/settings/memory/edit');
+    await page.waitForText('Save core memory');
     page.byId('core-text').value = Array.from({ length: 51 }, (_, i) => 'fact ' + i).join('\n');
     await page.byId('core-text').fire('input');
     expect(page.text()).toContain('51 of 50 lines.');

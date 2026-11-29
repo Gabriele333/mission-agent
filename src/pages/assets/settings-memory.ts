@@ -4,6 +4,8 @@
  * restore, share and move one, share all of them, and clear them. A note can hold text that came
  * from outside, so every text of a note is set with `textContent` through `MA.el`, and a text box
  * gets it as its value. Nothing of a note is read as markup.
+ * Three tabs only read: the map of what the agent knows, what the model sees for one mission, and
+ * the search. A match of the search is marked with a mark element and text nodes, never with HTML.
  * The text below is JavaScript, not TypeScript, and has no backtick.
  */
 export const SETTINGS_MEMORY_JS = `'use strict';
@@ -53,17 +55,326 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     return t === '' ? 0 : t.split('\\n').length;
   }
 
-  // ------------------------------------------------------------ the list and core memory
+  // ------------------------------------------------------------ the tabs (§5.3)
+
+  const TABS = [
+    ['map', '/settings/memory', 'Map'],
+    ['model', '/settings/memory/model', 'What the model sees'],
+    ['search', '/settings/memory/search', 'Search'],
+    ['edit', '/settings/memory/edit', 'Edit'],
+  ];
+
+  function tabsOf(current) {
+    return el('nav', { className: 'tabs', attrs: { 'aria-label': 'Parts of the Memory section' } }, TABS.map(function (t) {
+      return shell.link(t[1], t[2], 'tab' + (current === t[0] ? ' current' : ''));
+    }));
+  }
+
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  /** A bar of how full something is against its limit. */
+  function meter(share, label) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'meter');
+    svg.setAttribute('viewBox', '0 0 100 6');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', String(label));
+    const back = document.createElementNS(SVG, 'rect');
+    back.setAttribute('x', '0');
+    back.setAttribute('y', '0');
+    back.setAttribute('width', '100');
+    back.setAttribute('height', '6');
+    back.setAttribute('class', 'bar-back');
+    svg.appendChild(back);
+    const bar = document.createElementNS(SVG, 'rect');
+    bar.setAttribute('x', '0');
+    bar.setAttribute('y', '0');
+    bar.setAttribute('width', String(Math.max(0, Math.min(1, share)) * 100));
+    bar.setAttribute('height', '6');
+    bar.setAttribute('class', share >= 1 ? 'chart-bar over' : 'chart-bar');
+    svg.appendChild(bar);
+    return svg;
+  }
+
+  function level(share, near) {
+    if (share > 1) return 'bad';
+    if (share >= near) return 'warn';
+    return 'ok';
+  }
+
+  /** The address of the page of one note, which opens the note. */
+  function notePath(id, file) {
+    return '/settings/memory/' + encodeURIComponent(id) + '/' + encodeURIComponent(file);
+  }
+
+  /** Shows the first items of a list, and the others in a part that the user opens. */
+  function collapsed(items, first, more) {
+    if (items.length <= first) return items;
+    return items.slice(0, first).concat([el('li', { className: 'more' }, el('details', null, [
+      el('summary', { text: more(items.length - first) }),
+      el('ul', { className: 'note-list' }, items.slice(first)),
+    ]))]);
+  }
+
+  // ------------------------------------------------------------ the map (§5.3)
+
+  async function drawMap(node) {
+    loading(node);
+    const r = await MA.api('GET', '/api/settings/memory-views/map');
+    if (!r.ok) {
+      MA.replace(node, [tabsOf('map'), el('p', { className: 'error', text: MA.errorText(r) })]);
+      return;
+    }
+    const d = r.data;
+    MA.replace(node, [
+      tabsOf('map'),
+      el('p', { className: 'help', text: 'What the agent knows. Core memory reaches every mission. Each mission also has its own notes, which only that mission can read. This view only reads.' }),
+      coreMapCard(d),
+      el('div', { className: 'map-grid' }, d.missions.map(function (m) { return missionMapCard(m, d); })),
+    ]);
+  }
+
+  function coreMapCard(d) {
+    const c = d.core;
+    const share = c.maxLines > 0 ? c.count / c.maxLines : 0;
+    const kind = level(share, d.nearLimit);
+    const lines = c.lines.map(function (l) {
+      return el('li', { className: l.loaded ? '' : 'not-loaded' }, [
+        el('span', { text: l.text }),
+        !l.loaded ? el('span', { className: 'badge bad', text: 'not loaded' }) : null,
+        l.long ? el('span', { className: 'badge warn', text: 'longer than ' + c.maxLineChars + ' characters' }) : null,
+      ]);
+    });
+    return el('section', { className: 'card', id: 'map-core' }, [
+      el('div', { className: 'card-head' }, [
+        el('h2', { text: 'What every mission knows' }),
+        el('span', { className: 'badge ' + kind, text: c.count + ' of ' + c.maxLines + ' lines' }),
+      ]),
+      meter(share, 'Core memory: ' + c.count + ' of ' + c.maxLines + ' lines'),
+      el('p', { className: 'help' }, ['Core memory, ', el('code', { text: 'core/memory.md' }), '. Every run of every mission reads it.']),
+      lines.length === 0 ? el('p', { className: 'muted', text: 'Core memory is empty.' }) : el('ul', { className: 'note-list core-lines' }, collapsed(lines, 12, function (n) { return 'Show the other ' + n + ' lines'; })),
+      el('p', null, shell.link('/settings/memory/edit', 'Edit core memory', 'quiet-link')),
+    ]);
+  }
+
+  function missionMapCard(m, d) {
+    const lineShare = m.indexLines / d.index.maxLines;
+    const byteShare = m.indexBytes / d.index.maxBytes;
+    const share = Math.max(lineShare, byteShare);
+    const size = m.indexLines + ' of ' + d.index.maxLines + ' lines, ' + MA.bytes(m.indexBytes) + ' of ' + MA.bytes(d.index.maxBytes);
+    const notes = m.notes.map(function (n) {
+      return el('li', null, [
+        el('div', { className: 'note-head' }, [
+          shell.link(notePath(m.id, n.file), n.title, 'strong-link'),
+          el('span', { className: 'muted small', text: MA.bytes(n.size) + ', changed ' + MA.time(n.modifiedAt) }),
+        ]),
+        n.indexLine === null ? el('div', { className: 'muted small', text: 'No index line. The model finds it only by a search.' }) : el('div', { className: 'cell-text small muted', text: n.indexLine }),
+      ]);
+    });
+    let body;
+    if (m.problem) body = el('p', { className: 'error', text: m.problem });
+    else if (notes.length === 0) body = el('p', { className: 'muted', text: 'No notes. This mission knows only core memory.' });
+    else body = el('ul', { className: 'note-list' }, collapsed(notes, 8, function (n) { return 'Show the other ' + n + ' notes'; }));
+    return el('section', { className: 'card map-card', id: 'map-' + m.id }, [
+      el('div', { className: 'card-head' }, [
+        el('h2', { text: m.name }),
+        el('span', { className: 'row' }, [
+          m.status !== 'active' ? badge(m.status, 'warn') : null,
+          badge(m.notes.length === 1 ? '1 note' : m.notes.length + ' notes', ''),
+        ]),
+      ]),
+      meter(share, 'Index of ' + m.name + ': ' + size),
+      el('p', { className: 'muted small' }, ['Index: ' + size + ' ', m.over ? badge('past its limit', 'bad') : m.near ? badge('near its limit', 'warn') : null]),
+      body,
+      el('p', { className: 'row small' }, [
+        shell.link('/settings/memory/' + encodeURIComponent(m.id), 'Open the memory', 'quiet-link'),
+        shell.link('/settings/memory/model/' + encodeURIComponent(m.id), 'What the model sees', 'quiet-link'),
+      ]),
+    ]);
+  }
+
+  // ------------------------------------------------------------ what the model sees (§5.3)
+
+  function lineList(lines, numbered, why) {
+    return el('ol', { className: 'lines' }, lines.map(function (l, i) {
+      return el('li', { className: l.loaded ? '' : 'not-loaded' }, [
+        numbered ? el('span', { className: 'line-no', attrs: { 'aria-hidden': 'true' }, text: String(i + 1) }) : null,
+        el('span', { className: 'line-text', text: l.text === '' ? ' ' : l.text }),
+        !l.loaded ? el('span', { className: 'badge bad', text: why(l) }) : null,
+      ]);
+    }));
+  }
+
+  async function drawModel(node, id) {
+    loading(node);
+    if (!id) {
+      const list = await MA.api('GET', '/api/settings/memory');
+      if (!list.ok) {
+        MA.replace(node, [tabsOf('model'), el('p', { className: 'error', text: MA.errorText(list) })]);
+        return;
+      }
+      const first = list.data.missions[0];
+      if (!first) {
+        MA.replace(node, [tabsOf('model'), el('p', { className: 'muted', text: 'No mission is loaded.' })]);
+        return;
+      }
+      id = first.id;
+    }
+    const r = await MA.api('GET', '/api/settings/memory-views/model/' + encodeURIComponent(id));
+    if (!r.ok) {
+      MA.replace(node, [tabsOf('model'), el('p', { className: 'error', text: MA.errorText(r) })]);
+      return;
+    }
+    const d = r.data;
+    const choose = el('select', { id: 'model-mission', on: { change: function () { shell.go('/settings/memory/model/' + encodeURIComponent(choose.value)); } } });
+    d.missions.forEach(function (x) {
+      const opt = el('option', { value: x.id, text: x.name });
+      if (x.id === d.mission.id) opt.selected = true;
+      choose.appendChild(opt);
+    });
+    const c = d.core;
+    const ix = d.index;
+    const coreOut = c.count - c.loadedCount;
+    const indexOut = ix.totalLines - ix.loadedLines;
+    MA.replace(node, [
+      tabsOf('model'),
+      el('div', { className: 'row' }, [el('label', { htmlFor: 'model-mission', text: 'Mission' }), choose]),
+      el('p', { className: 'help', text: 'The memory exactly as a run of ' + d.mission.name + ' loads it at its start. A line that is past a limit is marked: the run does not load it, and the model does not see it.' }),
+      shell.card('model-core', 'Core memory in the system prompt', [
+        el('p', { className: 'help', text: 'The harness adds core memory to the system prompt of every run, under the heading below. It keeps the first ' + c.maxLines + ' lines.' }),
+        el('p', null, el('code', { text: c.heading })),
+        c.count === 0 ? el('p', { className: 'muted', text: 'Core memory is empty, so the system prompt has no part for it.' }) : lineList(c.lines, true, function () { return 'not loaded: past ' + c.maxLines + ' lines'; }),
+      ], coreOut > 0 ? { kind: 'bad', text: coreOut + ' line(s) not loaded' } : { kind: 'ok', text: c.loadedCount + ' of ' + c.maxLines + ' lines' }),
+      shell.card('model-index', 'The index, MEMORY.md', [
+        el('p', { className: 'help', text: 'The SDK loads the index at the start of each run: at most ' + ix.maxLines + ' lines or ' + MA.bytes(ix.maxBytes) + '. The index now has ' + ix.totalLines + ' lines and ' + MA.bytes(ix.bytes) + '.' }),
+        ix.totalLines === 0 ? el('p', { className: 'muted', text: 'The index is empty. The model reads no line about a note at the start.' }) : lineList(ix.lines, true, function (l) { return l.past === 'bytes' ? 'not loaded: past ' + MA.bytes(ix.maxBytes) : 'not loaded: past ' + ix.maxLines + ' lines'; }),
+      ], indexOut > 0 ? { kind: 'bad', text: indexOut + ' line(s) not loaded' } : { kind: 'ok', text: 'loaded in full' }),
+      shell.card('model-notes', 'The notes', [
+        el('p', { className: 'help', text: 'The notes are files in the memory folder of the mission. A run does not load them at its start. The model opens a note when it needs it, through its line in the index or a search.' }),
+        d.notes.length === 0 ? el('p', { className: 'muted', text: 'No notes.' }) : table([{ text: 'Note' }, { text: 'Size', num: true }, { text: 'Changed' }, { text: 'In the index' }], d.notes.map(function (n) {
+          return el('tr', null, [
+            td(el('div', null, [shell.link(notePath(d.mission.id, n.file), n.title, 'strong-link'), el('div', { className: 'muted small' }, el('code', { text: n.file }))])),
+            td(MA.bytes(n.size), 'num'),
+            td(MA.time(n.modifiedAt)),
+            td(!n.inIndex ? badge('no index line', 'warn') : n.indexLoaded ? badge('line loaded', 'ok') : badge('line not loaded', 'bad')),
+          ]);
+        })),
+      ]),
+    ]);
+  }
+
+  // ------------------------------------------------------------ the search (§5.3)
+
+  const search = { q: '', mission: '', archived: false, result: null };
+
+  /** The text of a line, with each match in a mark element. Only text nodes and elements: never HTML. */
+  function marked(text, marks) {
+    const parts = [];
+    let at = 0;
+    (marks || []).forEach(function (m) {
+      const a = Number(m[0]);
+      const b = Number(m[1]);
+      if (!(a >= at && b > a && b <= text.length)) return;
+      if (a > at) parts.push(text.slice(at, a));
+      parts.push(el('mark', { text: text.slice(a, b) }));
+      at = b;
+    });
+    if (at < text.length) parts.push(text.slice(at));
+    return parts;
+  }
+
+  function hitLink(h) {
+    if (h.kind === 'core') return shell.link('/settings/memory/edit', h.title, 'strong-link');
+    if (h.kind === 'note') return shell.link(notePath(h.missionId, h.file), h.title, 'strong-link');
+    return shell.link('/settings/memory/' + encodeURIComponent(h.missionId), h.title, 'strong-link');
+  }
+
+  const KIND_WORDS = { core: 'core memory', index: 'index', note: 'note', archived: 'archived' };
+
+  function drawResult(box) {
+    const d = search.result;
+    if (d === null) return MA.replace(box, null);
+    if (!d.ok) return MA.replace(box, el('p', { className: 'error', attrs: { role: 'alert' }, text: d.error }));
+    if (d.hits.length === 0) return MA.replace(box, el('p', { className: 'muted', attrs: { role: 'status' }, text: 'No file holds this text. ' + d.searched + ' file(s) were searched.' }));
+    MA.replace(box, [
+      el('p', { className: 'muted small', attrs: { role: 'status' }, text: d.hits.length + ' file(s) hold the text' + (d.more ? '. The result stops at ' + d.limits.maxFiles + ' files.' : '.') }),
+      el('ul', { className: 'note-list search-hits' }, d.hits.map(function (h) {
+        return el('li', { className: 'search-hit' }, [
+          el('div', { className: 'note-head' }, [
+            el('span', { className: 'muted small', text: h.missionName }),
+            hitLink(h),
+            el('code', { className: 'small', text: h.file }),
+            badge(KIND_WORDS[h.kind] || h.kind, h.kind === 'archived' ? 'warn' : ''),
+          ]),
+          el('ol', { className: 'lines' }, h.lines.map(function (l) {
+            return el('li', null, [el('span', { className: 'line-no', attrs: { 'aria-hidden': 'true' }, text: String(l.line) }), el('span', { className: 'line-text' }, marked(String(l.text), l.marks))]);
+          })),
+          h.matchCount > h.lines.length ? el('p', { className: 'muted small', text: h.matchCount + ' matching lines. The first ' + h.lines.length + ' are shown.' }) : null,
+        ]);
+      })),
+    ]);
+  }
+
+  async function runSearch(box, button) {
+    button.disabled = true;
+    MA.replace(box, el('p', { className: 'muted', text: 'Searching.' }));
+    const q = 'q=' + encodeURIComponent(search.q) + '&mission=' + encodeURIComponent(search.mission) + (search.archived ? '&archived=1' : '');
+    const r = await MA.api('GET', '/api/settings/memory-views/search?' + q);
+    button.disabled = false;
+    search.result = r.ok ? r.data : { ok: false, error: MA.errorText(r) };
+    drawResult(box);
+  }
+
+  async function drawSearch(node) {
+    loading(node);
+    const list = await MA.api('GET', '/api/settings/memory');
+    const missions = list.ok ? list.data.missions : [];
+    const q = el('input', { id: 'memory-search-q', type: 'text', value: search.q, autocomplete: 'off', spellcheck: false, placeholder: 'A word or a phrase' });
+    const mission = el('select', { id: 'memory-search-mission' });
+    [{ id: '', name: 'Core memory and every mission' }, { id: 'core', name: 'Core memory only' }].concat(missions).forEach(function (m) {
+      const opt = el('option', { value: m.id, text: m.name });
+      if (m.id === search.mission) opt.selected = true;
+      mission.appendChild(opt);
+    });
+    const archived = el('input', { id: 'memory-search-archived', type: 'checkbox', checked: search.archived });
+    const button = el('button', { type: 'submit', text: 'Search' });
+    const box = el('div', { attrs: { 'aria-live': 'polite' } });
+    const form = el('form', { className: 'filters', attrs: { role: 'search', 'aria-label': 'Search the memory' } }, [
+      el('div', { className: 'field wide' }, [el('label', { htmlFor: 'memory-search-q', text: 'Text' }), q]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: 'memory-search-mission', text: 'Where' }), mission]),
+      el('div', { className: 'field check-box' }, [archived, ' ', el('label', { htmlFor: 'memory-search-archived', text: 'Include archived notes' })]),
+      button,
+    ]);
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      search.q = q.value;
+      search.mission = mission.value;
+      search.archived = !!archived.checked;
+      runSearch(box, button);
+    });
+    MA.replace(node, [
+      tabsOf('search'),
+      shell.card('memory-search', 'Search the memory', [
+        el('p', { className: 'help', text: 'Finds a text in core memory, and in the index and the notes of each mission. It takes plain text, not a pattern, and it is not case-sensitive. The text has 2 to 200 characters. The result shows at most 100 files, and at most 5 lines of each.' }),
+        form,
+      ]),
+      box,
+    ]);
+    drawResult(box);
+  }
+
+  // ------------------------------------------------------------ the list and core memory (Edit)
 
   async function drawList(node) {
     loading(node);
     const r = await MA.api('GET', '/api/settings/memory');
     if (!r.ok) {
-      MA.replace(node, el('p', { className: 'error', text: MA.errorText(r) }));
+      MA.replace(node, [tabsOf('edit'), el('p', { className: 'error', text: MA.errorText(r) })]);
       return;
     }
     const d = r.data;
-    const out = [messageNode(), coreCard(d.core, function () { drawList(node); })];
+    const out = [tabsOf('edit'), messageNode(), coreCard(d.core, function () { drawList(node); })];
     const rows = d.missions.map(function (m) {
       return el('tr', null, [
         td(shell.link('/settings/memory/' + m.id, m.name, 'strong-link')),
@@ -114,7 +425,7 @@ export const SETTINGS_MEMORY_JS = `'use strict';
 
   // ------------------------------------------------------------ one mission
 
-  async function drawMission(node, id) {
+  async function drawMission(node, id, openFile) {
     loading(node);
     const r = await MA.api('GET', '/api/settings/memory/' + encodeURIComponent(id));
     if (!r.ok) {
@@ -126,7 +437,7 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     const redraw = function () { drawMission(node, id); };
     const editor = el('div');
     const out = [
-      el('p', null, shell.link('/settings/memory', 'Back to the memory', 'quiet-link')),
+      el('p', null, shell.link('/settings/memory', 'Back to the map of the memory', 'quiet-link')),
       messageNode(),
     ];
     if (m.running) {
@@ -144,6 +455,16 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     out.push(manageCard(d, redraw));
     MA.replace(node, out);
     message = null;
+    // The address of one note opens it (5.3).
+    if (openFile) {
+      const n = d.memory.notes.find(function (x) { return x.file === openFile; });
+      if (n) {
+        await drawEditor(editor, d, n, redraw);
+        if (typeof editor.scrollIntoView === 'function') editor.scrollIntoView();
+      } else {
+        MA.replace(editor, el('p', { className: 'error', attrs: { role: 'alert' }, text: 'There is no note ' + openFile + ' in this memory. It may have been archived, moved or deleted.' }));
+      }
+    }
   }
 
   function notesCard(d, editor, redraw) {
@@ -343,8 +664,18 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     description: 'Core memory, which every mission reads, and the notes of each mission. You act in person here: no model takes part. A change applies from the next run.',
     mount: function (node, rest, s) {
       shell = s;
-      if (rest.length === 0) drawList(node);
-      else drawMission(node, rest[0]);
+      const part = function (i) {
+        try {
+          return rest[i] === undefined ? '' : decodeURIComponent(rest[i]);
+        } catch (err) {
+          return rest[i];
+        }
+      };
+      if (rest.length === 0) drawMap(node);
+      else if (rest[0] === 'model') drawModel(node, part(1));
+      else if (rest[0] === 'search') drawSearch(node);
+      else if (rest[0] === 'edit') drawList(node);
+      else drawMission(node, part(0), part(1));
     },
   };
 })();

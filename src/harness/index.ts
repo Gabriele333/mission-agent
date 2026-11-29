@@ -1,6 +1,9 @@
 export {
   createHarness,
+  END_PAGE_SESSIONS_PATH,
   HarnessAlreadyRunningError,
+  OPEN_WAIT_MS,
+  REOPEN_AFTER_CRASH_MS,
   SECRETS_REFRESH_PATH,
   SECRETS_REQUIRED_PATH,
   STATUS_PATH,
@@ -9,6 +12,7 @@ export {
   type HarnessStatus,
   type ReleaseInfo,
   type MissedTimerRun,
+  type OpenAtStart,
 } from './harness.js';
 export { createDispatcher, type Dispatcher, type DispatcherDeps } from './dispatcher.js';
 export { approvalDetails, type ApprovalDetailsContext } from './approval-details.js';

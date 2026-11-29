@@ -21,7 +21,7 @@ Built and tested:
 - A user's own tools: a folder in `tools/` with a declaration and an ES module, which the harness loads at its start. The Settings page adds one from a folder or a shared file, and shares, transfers, archives and removes it. See [Own tools](docs/tools.md).
 - MCP servers that you connect in the Settings page, by a command or by an address. The harness reads their tools with a client of its own, with no model call. Each tool of a server is an operation that asks for your approval, until you mark it as read. A server that needs a sign-in in a browser (OAuth) is not supported. See [MCP servers](docs/configure.md#mcp-servers).
 - Secrets in the macOS Keychain.
-- A chat in the terminal, the Settings page and a dashboard. All three are local.
+- A chat in the terminal, the Settings page and a dashboard. All three are local. The harness opens the dashboard when it starts. An open page keeps its page session across a restart of the harness, and goes on by itself when the harness is back.
 - The mission library: the `library` commands, and the mission admin's tools that list, read and add a published mission.
 - The `check` command and the "Computer" part of the Settings page. They read the settings of macOS that the agent depends on, and say what to change.
 - The maintenance program, which installs, uninstalls, updates and repairs the program. It is copied outside the program folder, so it runs when the program is broken. A real install test runs the install script, git and npm against a test repository in every `npm test`. The update, a failed update, a killed update, a repair and the move from version 0.1.3 were also run on one Mac with a real service and the real `launchctl`.

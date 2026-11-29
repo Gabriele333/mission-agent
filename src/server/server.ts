@@ -8,12 +8,15 @@ import {
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Paths } from '../paths.js';
+import type { PageSessions } from './page-sessions.js';
 import { removeServerFile, writeServerFile } from './server-file.js';
 
 /**
- * The local HTTP server of the harness (§J.3). It listens on 127.0.0.1 only, and every request
- * must carry the token that it creates at each start. The terminal chat and the two local pages
- * use it.
+ * The local HTTP server of the harness (§J.3). It listens on 127.0.0.1 only. Every request must
+ * carry the token that it creates at each start, or a page session in a cookie. The terminal chat
+ * and the commands send the token. A page gets in once with the token in its address, and then
+ * uses its page session, which survives a restart. A server without page sessions, such as the
+ * progress page of the maintenance program, keeps the token itself in the cookie.
  */
 
 export const MAX_BODY_BYTES = 1024 * 1024;
@@ -26,6 +29,15 @@ export interface LocalServerOptions {
   paths: Pick<Paths, 'stateDir' | 'serverFile'>;
   /** 0, the default, lets the operating system choose a free port. */
   port?: number;
+  /**
+   * The port to ask for first, such as the port of the last start (§J.3). When another program
+   * holds it, the server takes a free port that the system chooses. `port` comes first when set.
+   */
+  preferredPort?: () => number | undefined;
+  /** The page sessions. Without them, the cookie holds the token of this start, as before 0.2.7. */
+  sessions?: PageSessions;
+  /** Called when a page uses a page session, or gets in with the token in its address. */
+  onPageVisit?: () => void;
   /** Called with the error of a handler, which the client never sees. */
   onError?: (err: unknown, where: string) => void;
   /** Default 1 MB. */
@@ -111,6 +123,14 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
 
   route('GET', '/api/ping', (_req, res) => res.json({ ok: true, pid: process.pid }));
 
+  function notePageVisit(): void {
+    try {
+      options.onPageVisit?.();
+    } catch (err) {
+      reportError(err, 'page visit listener');
+    }
+  }
+
   function reportError(err: unknown, where: string): void {
     try {
       options.onError?.(err, where);
@@ -145,22 +165,47 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     }
 
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${currentPort}`);
-    const cookieName = `mission_agent_${currentPort}`;
-    const presented = presentedToken(req, cookieName);
-    if (presented !== undefined) {
-      if (!sameToken(presented, currentToken)) return sendText(res, 401, 'Unauthorized');
+    const sessions = options.sessions;
+    const auth = req.headers.authorization;
+    if (auth !== undefined) {
+      // The terminal chat and the commands: the token of this start, in the header.
+      const match = /^Bearer\s+(\S+)\s*$/i.exec(auth);
+      if (!sameToken(match?.[1] ?? '', currentToken)) return sendText(res, 401, 'Unauthorized');
+    } else if (sessions === undefined) {
+      const cookieName = `mission_agent_${currentPort}`;
+      const presented = cookieValue(req, cookieName);
+      if (presented !== undefined) {
+        if (!sameToken(presented, currentToken)) return sendText(res, 401, 'Unauthorized');
+      } else {
+        const fromQuery = url.searchParams.get('token');
+        if (fromQuery === null || changes || !sameToken(fromQuery, currentToken)) {
+          return sendText(res, 401, 'Unauthorized');
+        }
+        // A page opened with the token in its address: set the cookie, then load the same path
+        // without the token, so it does not stay in the address bar and the history.
+        res.setHeader('Set-Cookie', `${cookieName}=${currentToken}; HttpOnly; SameSite=Strict; Path=/`);
+        return redirectWithoutToken(res, url);
+      }
     } else {
+      const fromCookie = cookieValue(req, sessions.cookieName);
+      const check = fromCookie === undefined ? 'bad' : sessions.check(fromCookie);
       const fromQuery = url.searchParams.get('token');
-      if (fromQuery === null || changes || !sameToken(fromQuery, currentToken)) {
+      if (fromQuery !== null && !changes) {
+        // A page opened with the token in its address gets a new page session. The token never
+        // stays in the address bar and the history: the page loads the same path without it.
+        if (sameToken(fromQuery, currentToken)) {
+          res.setHeader('Set-Cookie', sessionCookie(sessions, sessions.create()));
+          notePageVisit();
+          return redirectWithoutToken(res, url);
+        }
+        // An old address with the token of an earlier start, from a page that has a session.
+        if (check !== 'bad') return redirectWithoutToken(res, url);
         return sendText(res, 401, 'Unauthorized');
       }
-      // A page opened with the token in its address: set the cookie, then load the same path
-      // without the token, so it does not stay in the address bar and the history.
-      url.searchParams.delete('token');
-      const location = `/${url.pathname.replace(/^\/+/, '')}${url.search}`;
-      res.setHeader('Set-Cookie', `${cookieName}=${currentToken}; HttpOnly; SameSite=Strict; Path=/`);
-      res.setHeader('Location', location);
-      return sendText(res, 303, 'See other');
+      if (check === 'bad') return sendText(res, 401, 'Unauthorized');
+      // A use moved the end of the session: the browser gets the cookie again, with a new life.
+      if (check === 'ok-touched' && fromCookie !== undefined) res.setHeader('Set-Cookie', sessionCookie(sessions, fromCookie));
+      notePageVisit();
     }
 
     const found = findRoute(routes, method, url.pathname);
@@ -272,13 +317,14 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     });
     server = s;
     try {
-      await new Promise<void>((resolve, reject) => {
-        s.once('error', reject);
-        s.listen(options.port ?? 0, '127.0.0.1', () => {
-          s.off('error', reject);
-          resolve();
-        });
-      });
+      const preferred = options.port === undefined ? validPort(options.preferredPort?.()) : undefined;
+      try {
+        await listen(s, options.port ?? preferred ?? 0);
+      } catch (err) {
+        // The port of the last start is taken, such as by another program: take a free one.
+        if (preferred === undefined || !isPortTaken(err)) throw err;
+        await listen(s, 0);
+      }
       const listening = (s.address() as AddressInfo).port;
       const newToken = randomBytes(TOKEN_BYTES).toString('base64url');
       writeServerFile(options.paths, {
@@ -317,6 +363,38 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
       return port;
     },
   };
+}
+
+function listen(s: Server, port: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onError = (err: Error) => reject(err);
+    s.once('error', onError);
+    s.listen(port, '127.0.0.1', () => {
+      s.off('error', onError);
+      resolve();
+    });
+  });
+}
+
+function validPort(port: number | undefined): number | undefined {
+  return port !== undefined && Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : undefined;
+}
+
+function isPortTaken(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'EADDRINUSE' || code === 'EACCES';
+}
+
+/** The cookie of a page session. It ends in the browser when the session would end without use. */
+function sessionCookie(sessions: PageSessions, value: string): string {
+  return `${sessions.cookieName}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${sessions.maxAgeSeconds}`;
+}
+
+/** Answers with a redirect to the same path and query, without the token. */
+function redirectWithoutToken(res: ServerResponse, url: URL): void {
+  url.searchParams.delete('token');
+  res.setHeader('Location', `/${url.pathname.replace(/^\/+/, '')}${url.search}`);
+  sendText(res, 303, 'See other');
 }
 
 function closeServer(s: Server): Promise<void> {
@@ -383,13 +461,8 @@ function refuseLargeBody(req: IncomingMessage, res: ServerResponse, message: str
   req.resume();
 }
 
-/** The token from the Authorization header, or else from the cookie. */
-function presentedToken(req: IncomingMessage, cookieName: string): string | undefined {
-  const auth = req.headers.authorization;
-  if (auth !== undefined) {
-    const match = /^Bearer\s+(\S+)\s*$/i.exec(auth);
-    return match?.[1] ?? '';
-  }
+/** The value of one cookie of the request. */
+function cookieValue(req: IncomingMessage, cookieName: string): string | undefined {
   const cookie = req.headers.cookie;
   if (cookie === undefined) return undefined;
   for (const part of cookie.split(';')) {

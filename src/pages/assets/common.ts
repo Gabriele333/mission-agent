@@ -100,6 +100,7 @@ export const COMMON_JS = `'use strict';
     try {
       res = await fetch(path, init);
     } catch (err) {
+      lostConnection();
       return { ok: false, status: 0, data: 'The harness does not answer. It may have stopped.' };
     }
     if (o.file && res.ok) {
@@ -116,7 +117,10 @@ export const COMMON_JS = `'use strict';
     } catch (err) {
       data = null;
     }
-    if (res.status === 401 && onUnauthorized) onUnauthorized();
+    if (res.status === 401) {
+      stopWatching();
+      if (onUnauthorized) onUnauthorized();
+    }
     return { ok: res.ok, status: res.status, data: data };
   }
 
@@ -125,6 +129,100 @@ export const COMMON_JS = `'use strict';
     if (r.data && typeof r.data === 'object' && typeof r.data.error === 'string') return r.data.error;
     if (typeof r.data === 'string' && r.data !== '') return r.data;
     return 'The request failed with status ' + r.status + '.';
+  }
+
+  // ------------------------------------------------------------ the connection to the harness (§J.3)
+
+  // An open page asks the harness every few seconds whether it answers. When it does not, the page
+  // shows one line and asks more often. When it answers again, the page reads its data again.
+  // window.MA_TIMING changes the times, for tests only.
+  const TIMING = window.MA_TIMING || {};
+  const PING_MS = TIMING.pingMs || 4000;
+  const RETRY_MS = TIMING.retryMs || 2000;
+  const conn = { watching: false, offline: false, stopped: false, timer: null, onBack: null, line: null };
+
+  /** The line that says that the agent is not answering. A page puts it at its top. It is empty while the agent answers. */
+  function connectionLine() {
+    if (conn.line === null) conn.line = el('div', { attrs: { 'aria-live': 'polite' } });
+    return conn.line;
+  }
+
+  function showOffline() {
+    const line = connectionLine();
+    line.className = 'banner warn';
+    line.setAttribute('role', 'status');
+    replace(line, [el('strong', { text: 'The agent is not answering. ' }), 'It may be restarting. This page tries again every few seconds, and goes on by itself when the agent is back.']);
+  }
+
+  function showOnline() {
+    const line = connectionLine();
+    line.className = '';
+    line.removeAttribute('role');
+    clear(line);
+  }
+
+  function schedule(ms) {
+    if (conn.timer !== null) clearTimeout(conn.timer);
+    conn.timer = conn.stopped ? null : setTimeout(ping, ms);
+  }
+
+  /** A request failed because nothing answered. */
+  function lostConnection() {
+    if (!conn.watching || conn.stopped) return;
+    if (!conn.offline) {
+      conn.offline = true;
+      showOffline();
+    }
+    schedule(RETRY_MS);
+  }
+
+  async function ping() {
+    conn.timer = null;
+    if (conn.stopped) return;
+    let res = null;
+    try {
+      res = await fetch('/api/ping', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+    } catch (err) {
+      res = null;
+    }
+    if (conn.stopped) return;
+    if (res !== null && res.status === 401) {
+      stopWatching();
+      showOnline();
+      if (onUnauthorized) onUnauthorized();
+      return;
+    }
+    if (res === null || !res.ok) {
+      // Nothing answers, or something that is not this harness answers, such as a start in progress.
+      if (!conn.offline) {
+        conn.offline = true;
+        showOffline();
+      }
+      schedule(RETRY_MS);
+      return;
+    }
+    const wasOffline = conn.offline;
+    conn.offline = false;
+    schedule(PING_MS);
+    if (wasOffline) {
+      showOnline();
+      if (conn.onBack) conn.onBack();
+    }
+  }
+
+  /** Starts the watch of the connection. onBack is called when the harness answers again after it did not. */
+  function watchConnection(onBack) {
+    conn.onBack = onBack || null;
+    if (conn.watching) return;
+    conn.watching = true;
+    conn.stopped = false;
+    schedule(PING_MS);
+  }
+
+  function stopWatching() {
+    conn.stopped = true;
+    if (conn.timer !== null) clearTimeout(conn.timer);
+    conn.timer = null;
   }
 
   function pad(n) {
@@ -244,6 +342,11 @@ export const COMMON_JS = `'use strict';
     qr: qr,
     download: download,
     setUnauthorized: function (fn) { onUnauthorized = fn; },
+    connectionLine: connectionLine,
+    watchConnection: watchConnection,
+    stopWatching: stopWatching,
+    offline: function () { return conn.offline; },
+    isLocalPageLink: function (href) { return LOCAL_PAGE_LINK.test(String(href)); },
   };
 })();
 `;

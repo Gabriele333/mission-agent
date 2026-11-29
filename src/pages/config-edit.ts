@@ -35,6 +35,7 @@ export const CONFIG_FIELDS = [
   'triage_switch_confidence',
   'retries_after_failure',
   'keep_chat_process_ready',
+  'open_dashboard_at_start',
 ] as const;
 
 export type ConfigField = (typeof CONFIG_FIELDS)[number];

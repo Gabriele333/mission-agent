@@ -31,7 +31,15 @@ import {
   TELEGRAM_BOT_TOKEN,
 } from '../secrets/index.js';
 import { shellQuote } from '../shell.js';
-import { createLocalServer, isServerAlive, readServerFile, type LocalServer } from '../server/index.js';
+import {
+  createLocalServer,
+  createPageSessions,
+  isServerAlive,
+  pageUrl,
+  readServerFile,
+  type LocalServer,
+  type PageSessions,
+} from '../server/index.js';
 import {
   checkBot,
   createTelegramSurface,
@@ -155,7 +163,29 @@ export interface HarnessOptions {
   signIn?: Pick<SignInDeps, 'spawn' | 'program' | 'timeoutMs' | 'hostEnv'>;
   /** How long a read of the tools of an MCP server may take. Default 30 seconds. For tests. */
   mcpReadTimeoutMs?: number;
+  /**
+   * Opens an address in the browser, for the open of the dashboard at a start (§J.3). Only the
+   * `start` command passes the real one. Without it the harness opens nothing, so a harness built
+   * in a test or a script never opens a browser.
+   */
+  openPage?: (url: string) => Promise<void>;
+  /** False turns the open at this start off, as `start --no-open` does. Default true. */
+  openAtStart?: boolean;
+  /**
+   * Why a run of the maintenance program keeps the harness from opening a page, such as an update
+   * that holds the lock (chapter 7.5). Read once, at the beginning of the start. Undefined: none.
+   */
+  maintenanceBusy?: () => string | undefined;
+  /** How long a start waits for an open page to ask for data. Default 5 seconds. */
+  openWaitMs?: number;
 }
+
+/** What the open of the dashboard at a start did (§J.3). */
+export type OpenAtStart =
+  | { outcome: 'opened'; url: string }
+  | { outcome: 'page-open' }
+  | { outcome: 'skipped'; reason: string }
+  | { outcome: 'failed'; reason: string };
 
 /** A timer run that was missed while the harness was stopped (§B.2), as the scheduler reported it at the start. */
 export interface MissedTimerRun {
@@ -191,6 +221,8 @@ export interface Harness {
   readonly store: Store;
   readonly registry: WatchingMissionRegistry;
   readonly server: LocalServer;
+  /** The page sessions of the local server (§J.3). They survive a restart. */
+  readonly pageSessions: PageSessions;
   readonly dispatcher: Dispatcher;
   readonly approvals: ApprovalQueue;
   readonly terminal: TerminalSurface;
@@ -199,6 +231,8 @@ export interface Harness {
   status(): HarnessStatus;
   /** The function the scheduler's `onEvent` calls (§B.2). */
   handleEvent(missionId: MissionId, event: TriggerEvent): void;
+  /** What the open of the dashboard at the last start did. Resolves after its wait (§J.3). */
+  openAtStart(): Promise<OpenAtStart>;
   /** The credentials the harness requires now (§A.5). */
   requiredCredentials(): string[];
   /** Reads one credential again after `secret set` or `secret delete`. */
@@ -318,10 +352,16 @@ const CRASH_TEXT =
 
 /** A check for a newer release is due when the last one that got an answer is this old. */
 const RELEASE_CHECK_EVERY_MS = 24 * 60 * 60_000;
+/** How long a start waits for an open page before it opens the dashboard (§J.3). */
+export const OPEN_WAIT_MS = 5000;
+/** After a crash, the harness opens no page when it opened one less than this time before (§J.3). */
+export const REOPEN_AFTER_CRASH_MS = 60 * 60_000;
 
 export const STATUS_PATH = '/api/status';
 export const SECRETS_REQUIRED_PATH = '/api/secrets/required';
 export const SECRETS_REFRESH_PATH = '/api/secrets/refresh';
+/** Ends every page session (§J.3). The button in Admin, Agent and the command use it. */
+export const END_PAGE_SESSIONS_PATH = '/api/pages/sessions/end';
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -414,8 +454,22 @@ export function createHarness(options: HarnessOptions): Harness {
 
   // ------------------------------------------------------------ surfaces (§F.1)
 
+  const pageSessions = createPageSessions({
+    root: paths.root,
+    storage: { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v), delete: (k) => store.deleteState(k) },
+    now,
+  });
+  /** Called on each request of a page with a page session, and on each page that gets in with the token. */
+  let onPageVisit: (() => void) | undefined;
   const server = createLocalServer({
     paths,
+    // The port of the last start, so a page that is open goes on after a restart (§J.3).
+    preferredPort: () => {
+      const n = Number(store.getState(STATE_KEYS.serverPort));
+      return Number.isInteger(n) && n > 0 ? n : undefined;
+    },
+    sessions: pageSessions,
+    onPageVisit: () => onPageVisit?.(),
     onError: (err, where) => log(`The local server failed at ${where}: ${errorText(err)}`),
   });
   /** The name the user sees for a mission (§B.1). */
@@ -992,6 +1046,18 @@ export function createHarness(options: HarnessOptions): Harness {
 
   server.route('GET', STATUS_PATH, (_req, res) => res.json(status()));
   server.route('GET', SECRETS_REQUIRED_PATH, (_req, res) => res.json({ ids: requiredIds() }));
+  server.route('POST', END_PAGE_SESSIONS_PATH, (req, res) => {
+    const from = (req.body as { from?: unknown } | undefined)?.from === 'settings' ? 'settings' : 'command';
+    const ended = pageSessions.endAll();
+    recordChange({
+      source: from,
+      section: 'admin',
+      action: 'end-page-sessions',
+      target: 'pages',
+      summary: `Ended every page session (${ended}). Each open page must be opened again with the settings or dashboard command.`,
+    });
+    res.json({ ok: true, ended });
+  });
   server.route('POST', SECRETS_REFRESH_PATH, async (req, res) => {
     const id = (req.body as { id?: unknown } | undefined)?.id;
     if (!isCredentialId(id)) return res.text('The body must be {"id": "credential:<owner>.<name>"}.', 400);
@@ -1215,9 +1281,17 @@ export function createHarness(options: HarnessOptions): Harness {
     if (info !== undefined && (await isServerAlive(info))) throw new HarnessAlreadyRunningError(paths.root, info.pid);
 
     const startTime = now();
+    // Read before anything starts: an update holds the lock until its harness answers (chapter 7.5).
+    let busyReason: string | undefined;
+    try {
+      busyReason = options.maintenanceBusy?.();
+    } catch (err) {
+      busyReason = `the lock of the maintenance program could not be read: ${errorText(err)}`;
+    }
     const startRecord = recordStart(store, startTime);
     try {
       await startInner(startRecord);
+      openResult = openAtStartLater(startRecord, busyReason);
     } catch (err) {
       // A start that failed is not a crash of a running harness.
       store.deleteState(STATE_KEYS.running);
@@ -1276,7 +1350,17 @@ export function createHarness(options: HarnessOptions): Harness {
     const blocker = await computeBlocker();
 
     await terminal.start(surfaceHost);
+    // A page that asks for data from now on counts as an open page (§J.3).
+    pageSeen = false;
+    onPageVisit = () => {
+      pageSeen = true;
+    };
     await server.start();
+    try {
+      if (server.port !== undefined) store.setState(STATE_KEYS.serverPort, String(server.port));
+    } catch (err) {
+      log(`The port of the local server could not be kept: ${errorText(err)}`);
+    }
     running = true;
     startedAt = now().toISOString();
     try {
@@ -1350,6 +1434,76 @@ export function createHarness(options: HarnessOptions): Harness {
     }
   }
 
+  // ------------------------------------------------------------ the open of the dashboard at a start (§J.3)
+
+  let pageSeen = false;
+  let openResult: Promise<OpenAtStart> = Promise.resolve({ outcome: 'skipped', reason: 'the harness has not started' });
+  let openTimer: ReturnType<typeof setTimeout> | undefined;
+  let endOpenWait: (() => void) | undefined;
+
+  /** Why the harness opens nothing at this start, or undefined when it may open the dashboard. */
+  function openSkipReason(startRecord: ReturnType<typeof recordStart>, busyReason: string | undefined): string | undefined {
+    if (options.openPage === undefined) return 'no opener was given';
+    if (options.openAtStart === false) return 'the start command has --no-open';
+    if (loaded === undefined) return 'the first setup is not done: agent.yaml is missing or invalid';
+    if (!cfg().openDashboardAtStart) return 'open_dashboard_at_start is false in agent.yaml';
+    const blocker = dispatcher.pauseRecord().blocker;
+    if (blocker?.kind === 'config' || blocker?.kind === 'login') return 'the first setup is not done: the model login does not work';
+    if (busyReason !== undefined) return busyReason;
+    if (startRecord.crashed) {
+      const last = Date.parse(store.getState(STATE_KEYS.pagesOpenedAt) ?? '');
+      if (Number.isFinite(last) && now().getTime() - last < REOPEN_AFTER_CRASH_MS) {
+        return 'the harness did not stop cleanly, and it opened the dashboard less than an hour ago';
+      }
+    }
+    return undefined;
+  }
+
+  async function openAtStartLater(startRecord: ReturnType<typeof recordStart>, busyReason: string | undefined): Promise<OpenAtStart> {
+    const reason = openSkipReason(startRecord, busyReason);
+    if (reason !== undefined) {
+      // A harness built without an opener says nothing: tests and scripts open nothing by design.
+      if (options.openPage !== undefined) log(`The dashboard was not opened at the start: ${reason}.`);
+      return { outcome: 'skipped', reason };
+    }
+    if (!pageSeen) {
+      await new Promise<void>((resolve) => {
+        endOpenWait = resolve;
+        onPageVisit = () => {
+          pageSeen = true;
+          resolve();
+        };
+        openTimer = setTimeout(resolve, options.openWaitMs ?? OPEN_WAIT_MS);
+        openTimer.unref();
+      });
+      if (openTimer !== undefined) clearTimeout(openTimer);
+      endOpenWait = undefined;
+    }
+    onPageVisit = undefined;
+    if (!running) return { outcome: 'skipped', reason: 'the harness stopped during the wait' };
+    if (pageSeen) {
+      log('A page of the agent is open, so the harness opened no new one.');
+      return { outcome: 'page-open' };
+    }
+    const info = readServerFile(paths);
+    if (info === undefined) return { outcome: 'failed', reason: 'state/server could not be read' };
+    const url = pageUrl(info, '/dashboard');
+    try {
+      await (options.openPage as (url: string) => Promise<void>)(url);
+    } catch (err) {
+      const why = errorText(err);
+      log(`The dashboard could not be opened at the start: ${why}`);
+      return { outcome: 'failed', reason: why };
+    }
+    try {
+      store.setState(STATE_KEYS.pagesOpenedAt, now().toISOString());
+    } catch {
+      // Only the rule after a crash reads it.
+    }
+    log('Opened the dashboard in the browser.');
+    return { outcome: 'opened', url };
+  }
+
   let storeOpen = true;
   function closeStore(): void {
     if (!storeOpen) return;
@@ -1361,6 +1515,9 @@ export function createHarness(options: HarnessOptions): Harness {
     // A harness whose start failed still holds the database open.
     if (!running) return closeStore();
     running = false;
+    if (openTimer !== undefined) clearTimeout(openTimer);
+    endOpenWait?.();
+    onPageVisit = undefined;
     pairAbort?.abort();
     signIn.stop();
     if (aliveTimer !== undefined) clearInterval(aliveTimer);
@@ -1457,12 +1614,14 @@ export function createHarness(options: HarnessOptions): Harness {
     store,
     registry,
     server,
+    pageSessions,
     dispatcher,
     approvals,
     terminal,
     start,
     stop,
     status,
+    openAtStart: () => openResult,
     handleEvent: (missionId, event) => dispatcher.onEvent(missionId, event),
     requiredCredentials: requiredIds,
     refreshSecret,

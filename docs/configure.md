@@ -15,12 +15,12 @@ mission-agent settings --root ~/agents/ada
 `mission-agent setup` does the same. The page opens in the browser. It has a side bar with six sections and a group named Admin:
 
 - Missions: add, edit, freeze, archive, share, transfer and remove missions.
-- Memory: core memory, and the notes of each mission with their index lines. Add, edit, archive, restore, move, download and delete a note, and clear the memory of a mission.
+- Memory: a map of what every mission knows, what the model of a mission sees at the start of a run, a search over all of it, and the editor. In the editor you change core memory, and add, edit, archive, restore, move, download and delete a note, and clear the memory of a mission.
 - Tools: every tool, with its operations, credentials, missions and state. Add your own tool from a folder or a shared file, give a tool to missions, set its credentials, and share, transfer, archive or remove an own tool. See [Own tools](tools.md).
 - Integrations: the model login, Telegram and the credentials.
 - Cost center: the cost by mission, by model and by day, and a download of the runs.
 - Audit: the runs, the approvals, the record of changes, the log, and how fast and how reliable each mission is.
-- Admin, Agent: the agent name, the default surface, the core text, the paragraph about notes, how to reach the agent, and pause and resume.
+- Admin, Agent: the agent name, the default surface, the core text, the paragraph about notes, how to reach the agent, pause and resume, whether the dashboard opens at a start, and a button that ends every page session.
 - Admin, Models and limits: the models, the efforts, every limit, and `keep_chat_process_ready`.
 - Admin, Computer: the service and the checks of the computer.
 - Admin, Version: the installed version, and the buttons to check for an update and install it.
@@ -55,6 +55,7 @@ The keys you are most likely to change:
 | `run_limits` | The limits of one run: `max_steps`, `max_cost_usd`, `max_minutes`. | 50, 2, 30 |
 | `approval_wait_hours` | How long an action waits for your approval before it is cancelled. | 24 |
 | `keep_chat_process_ready` | Keeps one process started for the chat mission, so its next answer comes a few tenths of a second sooner. It holds one more process in memory, about 250 MB. Set it to `false` to save the memory. | `true` |
+| `open_dashboard_at_start` | Opens the dashboard in the browser when the harness starts and no page of the agent is open. `mission-agent start --no-open` skips it for one start. | `true` |
 
 The other keys are in the [design](design.md), §A.1. If the file becomes invalid, the harness keeps the last valid values and tells you the error.
 
@@ -175,7 +176,16 @@ Share writes a mission to one file, `<name>.mission.json`, that another agent ca
 
 Each mission keeps notes in `missions/<id>/memory/`, and one index, `MEMORY.md`, with one line for each note. The model reads the index at the start of each run, and a note when it needs it. Core memory, `core/memory.md`, holds facts that every mission reads. It has at most 50 lines of 200 characters.
 
-In the Memory section you read and change both. A note keeps its index line: when you add, archive, move or delete a note, the page changes its line too. An archived note goes to `archive/memory/<id>/`, where no run can read it. The page refuses a change to the memory of a mission while that mission has a run in progress, because the model may be writing the same files.
+The Memory section has four tabs:
+
+- Map shows core memory at the top, with its lines, and one card for each mission with its notes. Each note shows its title, its index line, its size and when it last changed, and links to its page. The view shows how full core memory and each index are.
+- What the model sees shows, for one mission, core memory and the index as a run loads them. A line past a limit is marked as not loaded: the model does not see it. The index is loaded up to 200 lines or 25 KB. The notes are files that the model opens when it needs them.
+- Search finds a text in core memory and in the notes of every mission. It takes plain text, not a pattern, and it is not case-sensitive. A tick box adds the archived notes. The text has 2 to 200 characters. The result shows at most 100 files and 5 lines of each.
+- Edit is where you change the memory.
+
+The Map, What the model sees and Search tabs only read. They write nothing to the record of changes.
+
+In the Edit tab you read and change both. A note keeps its index line: when you add, archive, move or delete a note, the page changes its line too. An archived note goes to `archive/memory/<id>/`, where no run can read it. The page refuses a change to the memory of a mission while that mission has a run in progress, because the model may be writing the same files.
 
 ## Check it
 
@@ -185,3 +195,15 @@ mission-agent dashboard --root ~/agents/ada
 ```
 
 `status` says whether the harness runs and why it is paused. The dashboard shows the missions, the runs, the cost and the waiting approvals. It changes nothing. Each part links to the section of the Settings page where you change it.
+
+The harness opens the dashboard by itself when it starts, unless a page of the agent is already open. It waits 5 seconds for an open page to ask for data first. It opens nothing before the first setup is done, after a start that an update or a repair made, or when it runs in an SSH session. Turn it off with `open_dashboard_at_start: false`, or for one start with `mission-agent start --no-open`.
+
+A page that you open gets a page session. The session is kept in a cookie and survives a restart of the harness, so an open page goes on by itself after a restart. While the harness does not answer, the page says so and tries again every few seconds. The harness keeps the same port from one start to the next. A session ends after 30 days without use. To end every session at once, press "End every page session" in Admin, Agent, or run:
+
+```
+mission-agent end-page-sessions --root ~/agents/ada
+```
+
+Then open a page again with `mission-agent dashboard` or `mission-agent settings`.
+
+One browser shows one dashboard page. When you open a newer one, the older one stops reading data and tries to close.

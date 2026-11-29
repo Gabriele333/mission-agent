@@ -226,7 +226,8 @@ export function listMemory(paths: Paths, id: MissionId): Result<MemoryListing> {
   const notes: NoteInfo[] = [];
   const otherFiles: string[] = [];
   const used = new Set<number>();
-  for (const name of readdirSync(dir).sort()) {
+  // Numbers in a name count as numbers, so a2.md comes before a10.md.
+  for (const name of readdirSync(dir).sort(byName)) {
     if (name === INDEX_FILE) continue;
     const st = lstatSync(join(dir, name));
     if (!st.isFile() || st.isSymbolicLink() || noteNameProblem(name) !== undefined) {
@@ -421,4 +422,9 @@ export function coreProblem(text: unknown, limits: Pick<MemoryLimitValues, 'core
 export function coreText(text: string): string {
   const lines = indexLines(text.replace(/\s+$/, ''));
   return lines.length === 0 ? '' : `${lines.join('\n')}\n`;
+}
+
+/** The order of file names in every list: by text, with the numbers in a name read as numbers. */
+export function byName(a: string, b: string): number {
+  return a.localeCompare(b, 'en', { numeric: true });
 }

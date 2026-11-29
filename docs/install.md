@@ -122,7 +122,7 @@ With `--guide`, the check goes through each problem with you. It can open System
 mission-agent start --root ~/agents/ada
 ```
 
-This runs the harness until Ctrl+C. The first time it starts paused, because nothing is configured. Leave it running, and configure it from a second terminal: see [Configure](configure.md).
+This runs the harness until Ctrl+C. Once the first setup is done, it opens the dashboard in the browser, unless a page of the agent is already open. Add `--no-open` to skip that. The first time it starts paused, because nothing is configured. Leave it running, and configure it from a second terminal: see [Configure](configure.md).
 
 ## Remove it
 

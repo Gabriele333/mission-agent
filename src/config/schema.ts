@@ -26,6 +26,8 @@
  *   triage_effort               Effort of the chat mission and the scope check. Default low.
  *   keep_chat_process_ready     true or false. Keeps one SDK process ready for the next run of the
  *                               chat mission. It holds one more process in memory. Default true.
+ *   open_dashboard_at_start     true or false. Opens the dashboard at a start of the harness when no
+ *                               page of the agent is open. Default true.
  */
 import { z } from 'zod';
 import type { AgentConfig, Effort } from '../types.js';
@@ -65,6 +67,7 @@ export const agentFileSchema = z.strictObject({
   triage_model: text.optional(),
   triage_effort: effort.optional(),
   keep_chat_process_ready: z.boolean().optional(),
+  open_dashboard_at_start: z.boolean().optional(),
 });
 
 export type AgentFile = z.infer<typeof agentFileSchema>;
@@ -96,6 +99,7 @@ export function toAgentConfig(file: AgentFile): AgentConfig {
     triageModel: file.triage_model ?? d.triageModel,
     triageEffort: file.triage_effort ?? d.triageEffort,
     keepChatProcessReady: file.keep_chat_process_ready ?? d.keepChatProcessReady,
+    openDashboardAtStart: file.open_dashboard_at_start ?? d.openDashboardAtStart,
   };
   if (file.telegram_user_id !== undefined) config.telegramUserId = file.telegram_user_id;
   return config;
@@ -128,6 +132,7 @@ export function toAgentFile(config: AgentConfig): AgentFile {
     triage_model: config.triageModel,
     triage_effort: config.triageEffort,
     keep_chat_process_ready: config.keepChatProcessReady,
+    open_dashboard_at_start: config.openDashboardAtStart,
   };
   if (file.telegram_user_id === undefined) delete file.telegram_user_id;
   return file;
@@ -155,4 +160,5 @@ export const KEY_COMMENTS: Record<keyof AgentFile, string> = {
   triage_model: 'Model of the chat mission and the scope check.',
   triage_effort: 'Effort of the chat mission and the scope check.',
   keep_chat_process_ready: 'true or false. Keeps one process ready for the chat mission, which holds more memory.',
+  open_dashboard_at_start: 'true or false. Opens the dashboard at a start when no page of the agent is open.',
 };

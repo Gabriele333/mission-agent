@@ -139,4 +139,24 @@ describe('the progress server', () => {
     for (let i = 0; i < 100 && repairs === 0; i++) await new Promise((r) => setTimeout(r, 20));
     expect(repairs).toBe(1);
   });
+  it('moves on to the dashboard in the same tab after a success, and stays without a dashboard', async () => {
+    server = await startProgressServer(layout);
+    const { base, token } = parts(server.url);
+    server.begin('update', 'Update to version 0.2.7', UPDATE_PARTS);
+    server.end({ state: 'done', result: 'Version 0.2.7 is installed.', oldRuns: null, canRepair: false, dashboard: 'http://127.0.0.1:4999/dashboard?token=abc' });
+    const went: string[] = [];
+    const location = { assign: (u: string) => void went.push(u), href: '', pathname: '/' };
+    const page = await runPageScript({ base, token }, [COMMON_JS, PROGRESS_JS], { location, MA_TIMING: { moveMs: 50 } });
+    await page.waitForText('This tab opens the dashboard in a few seconds.');
+    for (let i = 0; i < 100 && went.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(went).toEqual(['http://127.0.0.1:4999/dashboard?token=abc']);
+
+    server.begin('update', 'Update to version 0.2.7', UPDATE_PARTS);
+    server.end({ state: 'done', result: 'Done.', oldRuns: null, canRepair: false, dashboard: null });
+    const other: string[] = [];
+    const again = await runPageScript({ base, token }, [COMMON_JS, PROGRESS_JS], { location: { assign: (u: string) => void other.push(u), href: '', pathname: '/' }, MA_TIMING: { moveMs: 20 } });
+    await again.waitForText('The update is finished.');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(other).toEqual([]);
+  });
 });

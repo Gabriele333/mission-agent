@@ -38,6 +38,7 @@ const config: AgentConfig = {
   triageModel: 'claude-haiku-5-5',
   triageEffort: 'low',
   keepChatProcessReady: true,
+  openDashboardAtStart: true,
 };
 
 function tool(id: string | undefined, ops: [string, string, 'read' | 'change'][], reservedFor?: string[]): ToolDefinition {

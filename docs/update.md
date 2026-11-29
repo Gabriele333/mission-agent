@@ -14,7 +14,7 @@ The dashboard shows the same in its Version part: the installed version, the new
 
 There are two ways. Both do the same steps.
 
-On the dashboard, press "Install version X". A progress page opens. It shows each step, what the update printed, and the result. When the update is finished, it links to the dashboard of the new version.
+On the dashboard, press "Install version X". A progress page opens. It shows each step, what the update printed, and the result. When the update is finished, it links to the dashboard of the new version, and opens it in the same tab after a few seconds.
 
 In a terminal:
 
@@ -105,6 +105,23 @@ Version 0.2.6 lets you connect an MCP server in Integrations, in the Settings pa
 A connection is a file in a new folder, `mcp-servers/`, in the root folder. The harness creates the folder only for the first connection. An agent without it works as before. The database does not change. You do not need to do anything.
 
 To go back to version 0.2.5, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.5 does not read `mcp-servers/`. A mission that lists a connected server, such as `tool:mcp_notes`, does not load there, and its error says that the tool does not exist.
+
+## From version 0.2.6
+
+Version 0.2.7 adds three views to the Memory section of the Settings page: a map of what every mission knows, what the model of a mission sees at the start of a run, and a search. The editor of the memory is now the Edit tab. See [Memory](configure.md#memory).
+
+The dashboard now works as one page that stays open:
+
+- The harness keeps the same port from one start to the next. When that port is taken, it takes a free one.
+- A page that you open gets a page session in a cookie. The session survives a restart of the harness, so an open page goes on by itself. While the harness does not answer, the page says so and tries again.
+- The harness opens the dashboard when it starts and no page of the agent is open. It opens nothing after the start that the update itself makes. To turn this off, set `open_dashboard_at_start: false` in Admin, Agent, or start with `mission-agent start --no-open`.
+- A newer dashboard page in the same browser makes the older one stop.
+
+A dashboard tab of version 0.2.6 that is open during the update cannot reach the new harness. It holds the access token of the old start, and the old kind of cookie. Close it once after the update. The progress page opens the new dashboard.
+
+The database gains only rows in its `state` table: the port, the page sessions as hashes, and the time the dashboard was last opened. Its structure does not change. You do not need to do anything.
+
+To go back to version 0.2.6, use the copy of the root folder that the update made, or keep the root folder as it is. When you saved a setting in Admin after the update, `agent.yaml` holds the key `open_dashboard_at_start`, which version 0.2.6 refuses. Remove that line from `agent.yaml`. Version 0.2.6 ignores the new rows in the `state` table.
 
 ## Repair
 

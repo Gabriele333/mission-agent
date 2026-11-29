@@ -13,6 +13,9 @@ export const PROGRESS_JS = `'use strict';
   let busy = false;
   let lastState = null;
   let missed = 0;
+  // After a success, the page moves on to the dashboard of the new harness in this tab, so the user sees one page (chapter 7.5).
+  const MOVE_AFTER_MS = (window.MA_TIMING && window.MA_TIMING.moveMs) || 3000;
+  let moving = false;
 
   const statusLine = el('p', { className: 'muted small status-line', attrs: { 'aria-live': 'polite' } });
   const head = el('div');
@@ -62,6 +65,7 @@ export const PROGRESS_JS = `'use strict';
       items.push(el('div', { className: 'wait' }, el('div', { className: 'wait-title' }, [el('span', { className: 'spinner', attrs: { 'aria-hidden': 'true' } }), d.operation === 'repair' ? 'The repair runs. Keep this page open.' : 'The update runs. Keep this page open.'])));
     } else if (d.state === 'done') {
       items.push(el('div', { className: 'banner ok' }, [el('strong', { text: d.operation === 'repair' ? 'The repair is finished. ' : 'The update is finished. ' }), d.result]));
+      if (d.dashboard && MA.isLocalPageLink(d.dashboard)) items.push(el('p', { className: 'muted', text: 'This tab opens the dashboard in a few seconds.' }));
       items.push(dashboardLink(d));
     } else if (d.state === 'refused') {
       items.push(el('div', { className: 'banner warn' }, [el('strong', { text: 'Nothing was changed. ' }), d.result]));
@@ -118,8 +122,18 @@ export const PROGRESS_JS = `'use strict';
     refresh();
   }
 
+  function moveOn(d) {
+    if (moving || d.state !== 'done' || !d.dashboard || !MA.isLocalPageLink(d.dashboard)) return;
+    moving = true;
+    setTimeout(function () {
+      stopped = true;
+      window.location.assign(d.dashboard);
+    }, MOVE_AFTER_MS);
+  }
+
   function render(d) {
     lastState = d;
+    moveOn(d);
     document.title = (d.operation === 'repair' ? 'Repair' : 'Update') + (d.title ? ' · ' + d.title : '');
     MA.replace(head, [el('h1', { className: 'page-title', text: d.title || (d.operation === 'repair' ? 'Repair' : 'Update') })]);
     renderSteps(d);

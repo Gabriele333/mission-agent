@@ -53,6 +53,8 @@ export interface AgentConfig {
    * start of a process (§3.3). It holds one more process in memory.
    */
   keepChatProcessReady: boolean;
+  /** Opens the dashboard at a start of the harness when no page of the agent is open (§J.3). */
+  openDashboardAtStart: boolean;
 }
 
 /** The agent configuration plus the two text files that belong to it (§A.1, §A.2). */
@@ -500,7 +502,7 @@ export interface ApprovalLogRow {
 }
 
 /** Where a change came from: the Settings page or the mission admin. */
-export type ChangeSource = 'settings' | 'mission-admin';
+export type ChangeSource = 'settings' | 'mission-admin' | 'command';
 
 /** One change, as the caller gives it. The store sets the id and the time. */
 export interface ChangeInput {

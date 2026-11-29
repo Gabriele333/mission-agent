@@ -31,7 +31,7 @@ window.MAS = window.MAS || { sections: {} };
 
   MA.setUnauthorized(function () {
     stopped = true;
-    MA.replace(app, el('div', { className: 'page' }, el('div', { className: 'banner bad', attrs: { role: 'alert' }, text: 'This page can no longer reach the harness. It may have restarted with a new access token. Run "mission-agent settings" again.' })));
+    MA.replace(app, el('div', { className: 'page' }, el('div', { className: 'banner bad', attrs: { role: 'alert' }, text: 'This page can no longer reach the agent, because its page session has ended. Open it again with "mission-agent settings".' })));
   });
 
   // ------------------------------------------------------------ loading
@@ -39,6 +39,8 @@ window.MAS = window.MAS || { sections: {} };
   async function reload() {
     const r = await MA.api('GET', '/api/setup/state');
     if (stopped) return;
+    // Nothing answered: the page keeps what it shows, under the line that says the agent is not answering.
+    if (r.status === 0 && data) return;
     if (!r.ok) {
       MA.replace(app, el('div', { className: 'page' }, el('div', { className: 'banner bad', attrs: { role: 'alert' }, text: MA.errorText(r) })));
       return;
@@ -1276,6 +1278,34 @@ window.MAS = window.MAS || { sections: {} };
     ], h.paused ? { kind: 'warn', text: 'paused' } : { kind: 'ok', text: 'running' });
   }
 
+  /** The open of the dashboard at a start, and the end of every page session (§J.3). */
+  function pagesPart() {
+    const end = el('button', { type: 'button', className: 'danger', text: 'End every page session', on: { click: async function () {
+      if (!window.confirm('End every page session? Each open page of the agent stops, this one too. You open a page again with the settings or dashboard command.')) return;
+      end.disabled = true;
+      const r = await MA.api('POST', '/api/pages/sessions/end', { from: 'settings' });
+      if (!r.ok) {
+        end.disabled = false;
+        note('pages', 'bad', MA.errorText(r));
+        render();
+        return;
+      }
+      stopped = true;
+      MA.stopWatching();
+      const n = r.data && typeof r.data.ended === 'number' ? r.data.ended : 0;
+      MA.replace(app, el('div', { className: 'page' }, el('div', { className: 'banner ok', attrs: { role: 'status' }, text: 'Ended ' + n + (n === 1 ? ' page session' : ' page sessions') + ', the one of this page too. Open the Settings page again with "mission-agent settings".' })));
+    } } });
+    return card('part-pages', 'Pages', [
+      noteNode('pages'),
+      configForm([
+        field('open_dashboard_at_start', 'Open the dashboard when the agent starts', 'boolean', { help: 'When the agent starts and no page of it is open, it opens the dashboard once. It opens nothing during the first setup and after an update. "mission-agent start --no-open" turns it off for one start.' }),
+      ], 'Save'),
+      el('h3', { text: 'Page sessions' }),
+      el('p', { className: 'help', text: 'A page that you open with the settings or dashboard command gets a page session. The page keeps working when the agent restarts. A session ends after 30 days without use. End every session when a browser that you no longer use has one. The command "mission-agent end-page-sessions" does the same.' }),
+      end,
+    ]);
+  }
+
   // ------------------------------------------------------------ the side bar and the sections (chapter 5)
 
   // The order of the side bar. Each item is a page, and its id is its address after /settings/.
@@ -1331,7 +1361,7 @@ window.MAS = window.MAS || { sections: {} };
       title: 'Agent',
       description: 'The name of the agent, where it writes to you, its core system prompt, and how to reach it. A new value applies from the next run.',
       draw: function () {
-        return [agentPart(), reachPart(), pausePart(),
+        return [agentPart(), reachPart(), pausePart(), pagesPart(),
           el('p', { className: 'muted small', text: 'The data wipe is not on this page. It is a command in a terminal, which asks twice.' })];
       },
     },
@@ -1500,7 +1530,7 @@ window.MAS = window.MAS || { sections: {} };
 
   function render() {
     if (stopped || !data) return;
-    const top = [statusBar()].concat(banners());
+    const top = [MA.connectionLine(), statusBar()].concat(banners());
     let content;
     if (wizard !== null) {
       content = top.concat([el('h1', { className: 'page-title', text: 'First setup' }), progress(), carriedLine(), wizardStep()]);
@@ -1546,7 +1576,16 @@ window.MAS = window.MAS || { sections: {} };
     await loadSystem();
     await loadVersion();
     // The page keeps the checks of the computer current while it is open.
-    setInterval(loadSystem, 60000);
+    setInterval(function () { if (!MA.offline()) loadSystem(); }, 60000);
+    // When the agent answers again after a stop, the page reads its state again and draws the section again.
+    MA.watchConnection(async function () {
+      mounted = null;
+      mcpCard = null;
+      await reload();
+      await loadService();
+      await loadSystem();
+      await loadVersion();
+    });
   }
 
   window.MAS.start = start;

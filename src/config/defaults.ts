@@ -62,5 +62,6 @@ export function defaultConfig(agentName: string): AgentConfig {
     triageModel: 'claude-haiku-5-5',
     triageEffort: 'low',
     keepChatProcessReady: true,
+    openDashboardAtStart: true,
   };
 }
