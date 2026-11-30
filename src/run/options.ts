@@ -33,6 +33,8 @@ export interface BuildRunOptionsInput {
   /** Paths with the real path of the root, so the SDK compares the same spelling as the gate. */
   paths: Paths;
   provisions: ToolProvision[];
+  /** The SDK names of the operations that are off for the mission (§D.3). They go to `disallowedTools`. */
+  hiddenTools?: string[];
   /** The session to resume. */
   resume?: string;
   /** The value of `credential:model.api_key`. Used only with the `api_key` login. */
@@ -101,7 +103,7 @@ export function buildRunOptions(input: BuildRunOptionsInput): BuiltRun {
       },
     },
     tools,
-    disallowedTools: [...DENIED_SDK_TOOLS],
+    disallowedTools: [...DENIED_SDK_TOOLS, ...(input.hiddenTools ?? []).filter((n) => !(DENIED_SDK_TOOLS as readonly string[]).includes(n))],
     mcpServers,
     strictMcpConfig: true,
     // Without it the SDK may start in auto mode, where a classifier answers instead of the user.

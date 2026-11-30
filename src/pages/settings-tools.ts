@@ -3,14 +3,15 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } fr
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import type { Harness } from '../harness/index.js';
-import { CODE_ONLY_SYSTEM_IDS, displayName } from '../manifest/ids.js';
+import { displayName } from '../manifest/ids.js';
 import { programVersion } from '../program.js';
 import type { RouteHandler, RouteRequest, RouteResponse } from '../server/index.js';
 import { serviceStatus, type ServiceOptions } from '../service/index.js';
 import { checkToolFolder, isToolName, toolFolderNames, toolName, type ToolDeclaration } from '../tools/own/index.js';
 import { mcpToolId } from '../tools/mcp/index.js';
 import { brokenSummary, connectionSummary } from './settings-mcp.js';
-import { manifestsOnDisk, missionChoices, missionsListing, removeToolFromFile, unlistTool } from './tool-missions.js';
+import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile, unlistTool } from './tool-missions.js';
+import { AccessError, applyAccess, newChangingAllows, operationsFor, parseChanges } from './tool-access.js';
 
 export { manifestsOnDisk, removeToolFromFile };
 import { fingerprintOf, MAX_TOOL_BYTES, MAX_TOOL_FILES, MAX_TOOL_PATH_CHARS, readToolFolder } from '../tools/own/folder.js';
@@ -20,10 +21,11 @@ import type { PageRoute } from './setup-routes.js';
 import { buildToolFile, installTool, MAX_TOOL_SHARE_FILE_BYTES, MAX_TOOL_SHARE_ZIP_BYTES, previewFolder, readToolFile, type IdCheck } from './tool-file.js';
 
 /**
- * The routes of the Tools section of the Settings page (chapter 5.4). The user acts in person,
- * behind the token of the local server. Every change to the folder of an own tool waits for the
- * next start of the harness (chapter 7.6). A change of the missions that list a tool goes through
- * the registry, as in the Missions section. Each change writes one row of the record of changes.
+ * The routes of the tools in the Library group of the Settings page (chapter 5.4). The user acts in
+ * person, behind the token of the local server. Every change to the folder of an own tool waits for
+ * the next start of the harness (chapter 7.6). A change of the access of a mission to a tool goes
+ * through the registry, as in the Missions section, and applies at once. Each change writes one row
+ * of the record of changes.
  */
 
 export interface ToolRoutesOptions {
@@ -68,7 +70,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     folder: 'tools' | 'archive' | null;
   }
 
-  /** Every own tool that the harness knows of: loaded, broken, in `tools/` or archived. */
+  /** Every own tool that the harness knows of: loaded, broken, in `library/tools/` or archived. */
   function ownEntries(): OwnEntry[] {
     const state = h.ownTools();
     const out = new Map<string, OwnEntry>();
@@ -150,6 +152,9 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
 
   const missionsUsing = (id: string) => missionsListing(h, id);
 
+  /** The operations that the declaration of an own tool gives, for a tool that the catalog does not have now. */
+  const declaredOps = (e: OwnEntry | undefined) => (e?.declaration?.operations ?? []).map((o) => ({ action: o.action, effect: o.effect }));
+
   async function credentialsOf(ids: readonly string[]) {
     const out: { id: string; present: boolean }[] = [];
     for (const id of ids) out.push({ id, present: await h.secrets.has(id).catch(() => false) });
@@ -173,7 +178,9 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
       operations: ops,
       credentials: await credentialsOf(creds),
       reservedFor: h.catalogs.tools.toolReservedFor(id) ?? null,
-      missions: missionsUsing(id),
+      // The missions with access to the tool, and every mission that lists it, for the archive and the deletion.
+      missions: missionsWithAccess(h, id),
+      listedBy: missionsUsing(id),
     };
   }
 
@@ -181,7 +188,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     const rows = [];
     for (const id of h.builtinToolIds()) rows.push(await row('builtin', id));
     for (const e of ownEntries()) rows.push(await row('own', e.id, e));
-    // A connected MCP server is a tool of its own kind. Its page is in Integrations (§5.4, §5.5).
+    // A connected MCP server is a tool of its own kind. Its page is under MCP servers in the Library (§5.4, §5.5).
     const st = h.mcp.state();
     for (const c of st.connections) {
       const x = await connectionSummary(h, c);
@@ -196,12 +203,13 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
         credentials: x.credentials.map((cr) => ({ id: cr.id, present: cr.present })),
         reservedFor: null,
         missions: x.missions,
+        listedBy: x.listedBy,
         transport: x.transport,
       });
     }
     for (const b of st.broken) {
       const x = brokenSummary(h, b);
-      rows.push({ kind: 'mcp' as const, id: x.id ?? b.name, name: b.name, description: null, state: 'broken', reason: x.error, operations: [], credentials: [], reservedFor: null, missions: x.missions, transport: null });
+      rows.push({ kind: 'mcp' as const, id: x.id ?? b.name, name: b.name, description: null, state: 'broken', reason: x.error, operations: [], credentials: [], reservedFor: null, missions: x.missions, listedBy: x.listedBy, transport: null });
     }
     return rows;
   }
@@ -244,6 +252,8 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
       tools: await allRows(),
       restart: await restartInfo(),
       limits: { files: MAX_TOOL_FILES, bytes: MAX_TOOL_BYTES, pathChars: MAX_TOOL_PATH_CHARS, fileBytes: MAX_TOOL_SHARE_FILE_BYTES },
+      // What the move to library/tools/ at the start left in the old folder (§E.2.3).
+      clashes: h.libraryClashes().filter((c) => c.folder === 'tools').map((c) => c.message),
     });
   };
 
@@ -253,15 +263,22 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     const builtin = h.builtinToolIds().includes(id);
     const entry = builtin ? undefined : ownEntries().find((e) => e.name === name);
     if (!builtin && entry === undefined) return fail(res, 404, `There is no tool named ${name}.`);
-    const missions = missionChoices(h, id);
+    const access = accessListing(h, id, declaredOps(entry));
     res.json({
       tool: await row(builtin ? 'builtin' : 'own', id, entry),
       declarationText: entry?.folder === 'tools' ? readText(join(paths.toolDir(name), 'tool.json')) : entry?.folder === 'archive' ? readText(join(paths.archivedToolsDir, name, 'tool.json')) : null,
       files: entry?.folder === null || entry === undefined ? [] : listFiles(entry),
-      missions,
+      access: { ...access, note: access.ready ? null : notReadyNote(entry) },
       restart: await restartInfo(),
     });
   };
+
+  /** Why the access of the missions to a tool cannot be changed now. */
+  function notReadyNote(e: OwnEntry | undefined): string {
+    if (e?.state === 'broken') return 'The tool is broken, so no mission can be given it. Correct its files, then restart the agent.';
+    if (e?.state === 'archived') return 'The tool is archived. Restore it to give it to missions.';
+    return 'The tool is not loaded yet. You can give it to missions after the restart that loads it.';
+  }
 
   function readText(file: string): string | null {
     try {
@@ -335,41 +352,50 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
 
   // ------------------------------------------------------------ manage
 
-  const postMissions: RouteHandler = async (req, res) => {
+  /**
+   * Sets the access of one mission to one tool (chapter 5.4): Off, Ask or Allowed for each operation.
+   * The first operation that is switched on adds the tool to the manifest, and the last one that is
+   * switched off removes it with its gates. Allowed for an operation that changes something needs
+   * "confirmAllow": the first request answers 409 with the list of those operations.
+   */
+  const postAccess: RouteHandler = async (req, res) => {
     const name = req.params.name ?? '';
     const id = `tool:${name}`;
-    const builtin = h.builtinToolIds().includes(id);
-    const connection = h.mcp.state().connections.some((c) => mcpToolId(c.name) === id);
-    if (!builtin && !connection && !ownEntries().some((e) => e.name === name && e.state !== 'archived')) return fail(res, 404, `There is no tool named ${name} that missions can list.`);
-    const list = bodyObject(req.body)?.missions;
-    if (!Array.isArray(list) || !list.every((x) => typeof x === 'string')) return fail(res, 400, 'The body must be {"missions": ["<mission id>", ...]}.');
-    const wanted = new Set(list as string[]);
-    const changes: string[] = [];
-    const problems: string[] = [];
-    for (const m of h.registry.list()) {
-      const has = m.tools.includes(id);
-      const want = wanted.has(m.id);
-      if (has === want) continue;
-      if (CODE_ONLY_SYSTEM_IDS.includes(m.id) || h.registry.textOf(m.id) === undefined) {
-        problems.push(`${displayName(m)}: its manifest is part of the program.`);
-        continue;
-      }
-      try {
-        const next = h.registry.edit(m.id, { tools: want ? [...m.tools, id] : m.tools.filter((t) => t !== id) }, { systemFile: true });
-        changes.push(`${want ? 'added to' : 'removed from'} ${displayName(next)}`);
-        h.recordChange({ source: 'settings', section: connection ? 'integrations' : 'tools', action: want ? 'assign' : 'unassign', target: m.id, summary: `${want ? 'Added' : 'Removed'} ${id} ${want ? 'to' : 'from'} the tools of ${displayName(next)}. Now version ${next.version}.` });
-      } catch (err) {
-        const detail = (err as { problems?: string[] }).problems;
-        problems.push(`${displayName(m)}: ${detail !== undefined ? detail.join(' ') : errorText(err)}`);
-      }
+    const connection = h.mcp.state().connections.find((c) => mcpToolId(c.name) === id);
+    const body = bodyObject(req.body);
+    if (body === undefined) return fail(res, 400, 'The body must be a JSON object.');
+    if (h.catalogs.tools.get(id) === undefined) {
+      if (connection !== undefined) return fail(res, 409, connection.enabled ? `The tools of the server ${connection.name} are not available now. Read them again, then set the access.` : `The server ${connection.name} is disabled. Enable it to change the access of the missions.`);
+      const own = isToolName(name) ? ownEntries().find((e) => e.name === name) : undefined;
+      if (own !== undefined) return fail(res, 409, notReadyNote(own));
+      return fail(res, 404, `There is no tool named ${name} that missions can be given.`);
     }
-    for (const want of wanted) if (!h.registry.get(want)) problems.push(`${want}: there is no mission with this id that is loaded.`);
-    if (changes.length > 0) await h.missions.changed().catch(() => undefined);
-    if (problems.length > 0) return fail(res, 400, changes.length > 0 ? 'Some missions were changed, and some were not.' : 'No mission was changed.', { problems, changes });
-    res.json({ ok: true, changes });
+    if (typeof body.missionId !== 'string') return fail(res, 400, 'The body must give "missionId", the id of a mission.');
+    const m = h.registry.get(body.missionId);
+    if (m === undefined) return fail(res, 404, `There is no loaded mission with the id ${body.missionId}.`);
+    let changes;
+    try {
+      changes = parseChanges(body.changes);
+    } catch (err) {
+      return fail(res, 400, errorText(err));
+    }
+    const allows = newChangingAllows(h, m, id, changes);
+    if (allows.length > 0 && body.confirmAllow !== true) {
+      return fail(res, 409, `With Allowed, ${displayName(m)} runs these operations without asking you, and each one changes something: ${allows.join(', ')}. Confirm to save.`, { needsConfirm: true, allows });
+    }
+    try {
+      const done = await applyAccess(h, m.id, id, changes, connection !== undefined ? 'integrations' : 'tools');
+      const ops = h.catalogs.tools.get(id)?.operations ?? [];
+      res.json({ ok: true, changes: done.changes, added: done.added, removed: done.removed, operations: operationsFor(h, done.manifest, id, ops) });
+    } catch (err) {
+      const detail = err instanceof AccessError ? err.problems : (err as { problems?: string[] }).problems;
+      const text = err instanceof AccessError ? errorText(err) : `The access of ${displayName(m)} was not changed: ${errorText(err)}`;
+      return fail(res, 400, text, { problems: detail ?? [] });
+    }
   };
 
-  const postArchive: RouteHandler = (req, res) => {
+  /** Archives an own tool. The missions that list it lose their access first, with the gates of its operations. */
+  const postArchive: RouteHandler = async (req, res) => {
     const e = ownOf(req, res);
     if (e === undefined) return;
     if (e.folder !== 'tools') return fail(res, 409, `The tool ${e.id} is archived already.`);
@@ -377,26 +403,32 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     if (bodyObject(req.body)?.confirm !== true) {
       return fail(res, 409, 'Confirm the archive first.', { needsConfirm: true, missions: using });
     }
-    mkdirSync(paths.archivedToolsDir, { recursive: true });
     const target = join(paths.archivedToolsDir, e.name);
     if (existsSync(target)) return fail(res, 409, `archive/tools/${e.name} exists already. Remove it by hand first.`);
+    let unlisted: string[] = [];
+    if (using.length > 0) {
+      const r = await unlist(e.id, declaredOps(e));
+      if (r.problems.length > 0) return fail(res, 409, 'The tool was not archived, because a mission could not be changed.', { problems: r.problems });
+      unlisted = r.done;
+    }
+    mkdirSync(paths.archivedToolsDir, { recursive: true });
     renameSync(paths.toolDir(e.name), target);
-    record('archive', e.id, `Archived the own tool ${e.id}. ${using.length} mission(s) list it and stop loading after the next start.`);
-    res.json({ ok: true, restart: true, missions: using });
+    record('archive', e.id, `Archived the own tool ${e.id}.${unlisted.length > 0 ? ` Removed it from ${unlisted.join(', ')} first.` : ''}`);
+    res.json({ ok: true, restart: true, missions: using, unlisted });
   };
 
   const postRestore: RouteHandler = (req, res) => {
     const e = ownOf(req, res);
     if (e === undefined) return;
     if (e.folder !== 'archive') return fail(res, 409, `The tool ${e.id} is not archived.`);
-    if (existsSync(paths.toolDir(e.name))) return fail(res, 409, `tools/${e.name} exists already. Nothing was restored.`);
+    if (existsSync(paths.toolDir(e.name))) return fail(res, 409, `library/tools/${e.name} exists already. Nothing was restored.`);
     mkdirSync(paths.toolsDir, { recursive: true });
     renameSync(join(paths.archivedToolsDir, e.name), paths.toolDir(e.name));
     record('restore', e.id, `Restored the own tool ${e.id} from the archive. It loads at the next start.`);
     res.json({ ok: true, restart: true });
   };
 
-  const unlist = (id: string) => unlistTool(h, id, 'tools');
+  const unlist = (id: string, fallback: { action: string; effect: 'read' | 'change' }[]) => unlistTool(h, id, 'tools', fallback);
 
   /** Removes the folder of an own tool, after the missions that list it, when the user chose that. */
   async function removeTool(e: OwnEntry, alsoFromMissions: boolean, res: RouteResponse): Promise<{ unlisted: string[] } | undefined> {
@@ -407,7 +439,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     }
     let unlisted: string[] = [];
     if (using.length > 0) {
-      const r = await unlist(e.id);
+      const r = await unlist(e.id, declaredOps(e));
       if (r.problems.length > 0) {
         fail(res, 409, 'The tool was not deleted, because a mission could not be changed.', { problems: r.problems });
         return undefined;
@@ -493,7 +525,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     { method: 'POST', path: '/api/settings/tools/import', handler: postImport, maxBodyBytes: TOOL_IMPORT_BODY_BYTES, rawBody: TOOL_IMPORT_RAW_BODY },
     { method: 'POST', path: '/api/settings/restart', handler: postRestart },
     { method: 'GET', path: '/api/settings/tools/:name', handler: getOne },
-    { method: 'POST', path: '/api/settings/tools/:name/missions', handler: postMissions },
+    { method: 'POST', path: '/api/settings/tools/:name/access', handler: postAccess },
     { method: 'POST', path: '/api/settings/tools/:name/archive', handler: postArchive },
     { method: 'POST', path: '/api/settings/tools/:name/restore', handler: postRestore },
     { method: 'POST', path: '/api/settings/tools/:name/remove', handler: postRemove },

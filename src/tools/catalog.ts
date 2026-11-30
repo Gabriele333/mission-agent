@@ -108,6 +108,7 @@ export function createCodeCatalog(
   return {
     ...(toolProblem !== undefined ? { toolProblem } : {}),
     toolIds: () => tools.toolIds(),
+    toolOperations: (toolId) => tools.get(toolId)?.operations.map((o) => ({ action: o.action, effect: o.effect })),
     triggerIds: () => triggers.ids(),
     actionIds: () => tools.actionIds(),
     toolReservedFor: (toolId) => tools.toolReservedFor(toolId),

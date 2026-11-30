@@ -29,8 +29,15 @@ export { shareBytes, writeSharedFiles, type BuiltShare, type Result, type Shared
  */
 
 export const SHARE_FORMAT = 'mission-agent.mission';
-/** Version 3 is a zip file (0.2.8). Version 2 can hold own tools (0.2.5). Version 1 holds none. Both are JSON, and are still read. */
-export const SHARE_FORMAT_VERSION = 3;
+/**
+ * Version 4 (0.2.10) is a zip file whose manifest may have `format: 2`, the access rule of §D.3.
+ * Version 3 is the same zip file from 0.2.8 and 0.2.9, with a legacy manifest. Version 2 can hold
+ * own tools (0.2.5), and version 1 holds none. Both are JSON. Versions 1 to 3 are still read, and
+ * the import converts their manifest first.
+ */
+export const SHARE_FORMAT_VERSION = 4;
+/** The older versions of the zip form that are still read. */
+export const OLDER_SHARE_ZIP_VERSIONS = [3] as const;
 /** The most bytes that the files in a shared file add up to: 64 MB. */
 export const MAX_SHARED_CONTENT_BYTES = 64 * 1024 * 1024;
 /**
@@ -81,10 +88,8 @@ export interface ReadShare {
   formatVersion: number;
   programVersion: string;
   createdAt: string;
-  /** The manifest text after every `gate:allow` was removed. */
+  /** The manifest text as the file holds it. The import decides the access (§5.2). */
   manifestText: string;
-  /** The action of each `gate:allow` that was removed. */
-  removedAllows: string[];
   /** Every file of the mission's folder but the manifest and the tools, with its decoded content. */
   files: DecodedFile[];
   /** The own tools in the file. */
@@ -145,7 +150,7 @@ function walk(dir: string, base: string, out: string[], skipped: string[]): void
   }
 }
 
-/** The own tools of a manifest whose folder is in `tools/`: the ones a shared mission can carry. */
+/** The own tools of a manifest whose folder is in `library/tools/`: the ones a shared mission can carry. */
 export function ownToolsOf(paths: Paths, manifest: Pick<Manifest, 'tools'>): { id: string; name: string }[] {
   const out: { id: string; name: string }[] = [];
   for (const id of manifest.tools) {
@@ -203,6 +208,7 @@ export function shareList(paths: Paths, id: string, choice: ShareChoice, tools: 
 const MISSION_KIND: ShareKind = {
   format: SHARE_FORMAT,
   zipVersion: SHARE_FORMAT_VERSION,
+  olderZipVersions: OLDER_SHARE_ZIP_VERSIONS,
   jsonVersions: [1, 2],
   label: 'a shared mission',
   maxContentBytes: MAX_SHARED_CONTENT_BYTES,
@@ -262,24 +268,6 @@ export function buildShareFile(
   return buildZipBundle(MISSION_KIND, head, files, `${manifest.name}.mission.zip`, 'Leave out the data, or remove large files from it.', skipped, now);
 }
 
-/** Removes every `gate:allow` of a manifest text. Returns the new text and the actions it named. */
-export function withoutAllows(text: string): Result<{ text: string; removed: string[] }> {
-  const doc = YAML.parseDocument(text);
-  if (doc.errors.length > 0) return { ok: false, error: `The manifest in the file is not valid YAML: ${doc.errors[0]?.message.split('\n')[0] ?? ''}` };
-  if (!YAML.isMap(doc.contents)) return { ok: false, error: 'The manifest in the file is not a mapping of keys to values.' };
-  const gates = doc.contents.get('gates', true);
-  const removed: string[] = [];
-  if (YAML.isSeq(gates)) {
-    gates.items = gates.items.filter((item) => {
-      const rule = YAML.isMap(item) ? (item.toJSON() as Record<string, unknown>) : undefined;
-      if (rule?.use !== 'gate:allow') return true;
-      removed.push(typeof rule.for === 'string' ? rule.for : '(no action)');
-      return false;
-    });
-  }
-  return { ok: true, value: { text: removed.length > 0 ? doc.toString() : text, removed } };
-}
-
 /** Sets top-level keys of a manifest text, keeping its comments. */
 export function setManifestKeys(text: string, values: Record<string, string | number>): string {
   const doc = YAML.parseDocument(text);
@@ -291,7 +279,7 @@ export function setManifestKeys(text: string, values: Record<string, string | nu
 /**
  * Reads a shared mission: the bytes of a zip file, or the text or the parsed value of the older
  * JSON form. The route that takes the file limits its body. Nothing is written. Versions 1 and 2
- * of the JSON form and version 3, the zip file, are read.
+ * of the JSON form and versions 3 and 4, the zip file, are read.
  */
 export function readShareFile(input: unknown): Result<ReadShare> {
   if (typeof input === 'string' && Buffer.byteLength(input) <= MAX_SHARE_FILE_BYTES) {
@@ -317,8 +305,10 @@ export function readShareFile(input: unknown): Result<ReadShare> {
   for (const t of tools) if (!t.files.some((f) => f.path === 'tool.json')) return { ok: false, error: `The tool ${t.id} in the file has no tool.json.` };
   const manifest = files.find((d) => d.path === 'manifest.yaml');
   if (manifest === undefined) return { ok: false, error: 'The file holds no manifest.yaml.' };
-  const stripped = withoutAllows(manifest.content.toString('utf8'));
-  if (!stripped.ok) return stripped;
+  const manifestText = manifest.content.toString('utf8');
+  const doc = YAML.parseDocument(manifestText);
+  if (doc.errors.length > 0) return { ok: false, error: `The manifest in the file is not valid YAML: ${doc.errors[0]?.message.split('\n')[0] ?? ''}` };
+  if (!YAML.isMap(doc.contents)) return { ok: false, error: 'The manifest in the file is not a mapping of keys to values.' };
   return {
     ok: true,
     value: {
@@ -327,8 +317,7 @@ export function readShareFile(input: unknown): Result<ReadShare> {
       formatVersion: version,
       programVersion: typeof head.program_version === 'string' ? head.program_version : 'unknown',
       createdAt: typeof head.created_at === 'string' ? head.created_at : '',
-      manifestText: stripped.value.text,
-      removedAllows: stripped.value.removed,
+      manifestText,
       // The overview note is not added: the harness writes the note of the new mission itself.
       files: files.filter((d) => d.path !== 'manifest.yaml' && !d.path.startsWith('tools/') && d.path !== overviewNotePath(head)),
       tools,

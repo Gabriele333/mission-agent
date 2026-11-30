@@ -1,15 +1,17 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { findLibraryMission, readLibrary } from '../library/index.js';
+import { accessLines, actionLabel, convertLegacy, toolAccess, ACCESS_WORDS, type OperationsOf } from '../manifest/access.js';
 import type { Paths } from '../paths.js';
 import { libraryDir as programLibraryDir } from '../program.js';
-import { visibleLine } from '../safety/index.js';
+import { alwaysAsks, visibleLine } from '../safety/index.js';
 import { REGISTRY_ACTION_IDS } from '../tools/index.js';
-import type { ApprovalRequest, Manifest, MissionRegistry, Store } from '../types.js';
+import type { ApprovalRequest, GateRule, Manifest, MissionRegistry, Store } from '../types.js';
 
 /**
  * The text the harness adds to an approval request of the mission admin (§4.2, §4.2.1):
- * what an edit changes, what a deletion removes, and which credentials a new mission lacks (§A.5).
+ * what an edit changes, what a deletion removes, which credentials a new mission lacks (§A.5), and
+ * the access of a mission to each operation of its tools (§D.3).
  */
 
 export interface ApprovalDetailsContext {
@@ -19,6 +21,8 @@ export interface ApprovalDetailsContext {
   pendingApprovals(): ApprovalRequest[];
   credentialIdsOf(manifest: Pick<Manifest, 'tools' | 'triggers'>): string[];
   hasSecret(id: string): Promise<boolean>;
+  /** The operations of a tool of the catalog. Without it, the access is not listed. */
+  operationsOf?: OperationsOf;
   /** The folder of the mission library. Default: the one that comes with the program. */
   libraryDir?: () => string;
 }
@@ -68,6 +72,38 @@ function asList<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
+/** The gates of an input that is not validated yet: only the entries with a kind and an action. */
+function gatesOf(value: unknown): GateRule[] {
+  return asList<unknown>(value).filter(
+    (g): g is GateRule => g !== null && typeof g === 'object' && typeof (g as GateRule).use === 'string' && typeof (g as GateRule).for === 'string',
+  );
+}
+
+/** The access of each listed tool, each operation with its state (§D.3). */
+function accessText(m: Pick<Manifest, 'tools' | 'gates'>, ctx: ApprovalDetailsContext): string[] {
+  if (ctx.operationsOf === undefined) return [];
+  if (m.tools.length === 0) return ['Access: no tool, so only the message tool, the delete tool and the file tools.'];
+  return ['Access of each tool. Allowed runs with no approval, Ask waits for your approval, Off never runs:', ...accessLines(m, ctx.operationsOf, alwaysAsks, { withOff: true }).map((l) => `- ${visibleLine(l)}`)];
+}
+
+/** What an edit changes in the access, such as `tool:gmail, send (action:email.send): Off to Ask` (§D.3). */
+function accessChanges(before: Manifest, after: Pick<Manifest, 'tools' | 'gates'>, ops: OperationsOf): string[] {
+  const lines: string[] = [];
+  for (const toolId of [...new Set([...before.tools, ...after.tools])]) {
+    const known = ops(toolId);
+    if (known === undefined) continue;
+    const now = new Map(toolAccess(before, toolId, known, alwaysAsks).map((o) => [o.action, o]));
+    for (const o of toolAccess(after, toolId, known, alwaysAsks)) {
+      const b = now.get(o.action);
+      if (b === undefined) continue;
+      const name = `${toolId}, ${actionLabel(o.action)} (${o.action})`;
+      if (b.state !== o.state) lines.push(`- ${visibleLine(name)}: ${ACCESS_WORDS[b.state]} to ${ACCESS_WORDS[o.state]}`);
+      else if (o.state === 'ask' && b.note !== o.note) lines.push(`- ${visibleLine(name)}: Ask, with the note ${o.note === undefined ? 'removed' : `"${visibleLine(o.note)}"`}`);
+    }
+  }
+  return lines;
+}
+
 /**
  * A mission of the mission library is added by its name, so the input does not hold its
  * manifest. The details hold it, as JSON, so the user approves the whole manifest (§4.2).
@@ -88,6 +124,7 @@ async function libraryDetails(ref: string, ctx: ApprovalDetailsContext): Promise
     JSON.stringify(m, null, 2),
   ];
   if (found.skills.length > 0) lines.push(`It also brings these skills: ${found.skills.join(', ')}.`);
+  if (ctx.operationsOf !== undefined) lines.push(...accessText(convertLegacy(m, ctx.operationsOf).manifest, ctx));
   if (ctx.registry.get(m.id) !== undefined) lines.push('This agent already has this mission. Adding it will fail.');
   lines.push(missingText(await missingOf(m, ctx)));
   return lines.join('\n');
@@ -98,8 +135,9 @@ async function createDetails(input: Record<string, unknown>, ctx: ApprovalDetail
   const draft = (input.manifest ?? {}) as Record<string, unknown>;
   // The draft is not validated yet, so its name may hold a line break or a control character.
   const name = typeof draft.name === 'string' ? visibleLine(draft.name) : '(no name)';
-  const missing = await missingOf({ tools: asList<string>(draft.tools), triggers: asList(draft.triggers) }, ctx);
-  return [`Creates the mission ${name} with the manifest below.`, missingText(missing)].join('\n');
+  const tools = asList<unknown>(draft.tools).filter((t): t is string => typeof t === 'string');
+  const missing = await missingOf({ tools, triggers: asList(draft.triggers) }, ctx);
+  return [`Creates the mission ${name} with the manifest below.`, ...accessText({ tools, gates: gatesOf(draft.gates) }, ctx), missingText(missing)].join('\n');
 }
 
 /** A value as the user reads it: a text as it is, anything else as JSON. */
@@ -134,6 +172,13 @@ async function editDetails(input: Record<string, unknown>, ctx: ApprovalDetailsC
     lines.push(`- ${label}`, '  now:', indent(show(now)), '  new:', indent(show(after)));
   }
   const tools = changes.tools !== undefined && changes.tools !== null ? asList<string>(changes.tools) : current.tools;
+  if (ctx.operationsOf !== undefined && (changes.tools !== undefined || changes.gates !== undefined)) {
+    const before = convertLegacy(current, ctx.operationsOf).manifest;
+    const after = { tools: tools.filter((t) => typeof t === 'string'), gates: changes.gates !== undefined && changes.gates !== null ? gatesOf(changes.gates) : before.gates };
+    const changed = accessChanges(before, after, ctx.operationsOf);
+    lines.push(changed.length > 0 ? 'What changes in the access:' : 'The access of every operation stays the same.', ...changed);
+    lines.push(...accessText(after, ctx));
+  }
   const triggers = changes.triggers !== undefined && changes.triggers !== null ? asList(changes.triggers) : current.triggers;
   lines.push(missingText(await missingOf({ tools, triggers: triggers as Manifest['triggers'] }, ctx)));
   return lines.join('\n');

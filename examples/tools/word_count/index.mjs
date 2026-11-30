@@ -9,13 +9,13 @@ import { join } from 'node:path';
 
 const KEY = 'credential:word_count.key';
 
-/** A read operation: it changes nothing, so it runs with no approval. */
+/** A read operation: it changes nothing. A mission can let it run with no approval. */
 export async function count_words(input) {
   const words = String(input.text).trim().split(/\s+/).filter((w) => w !== '');
   return `The text has ${words.length} words.`;
 }
 
-/** A change operation: it writes a file, so the user approves each call. */
+/** A change operation: it writes a file. A mission usually sets it to Ask, so the user approves each call. */
 export async function save_count(input, context) {
   if (!Number.isInteger(input.count) || input.count < 0) {
     return { text: 'count must be a whole number of 0 or more.', isError: true };

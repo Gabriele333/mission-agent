@@ -61,7 +61,7 @@ const gateSchema = z
     for: z.string().describe('The action id the gate applies to, such as "action:email.send".'),
     note: z.string().optional().describe('Optional. The sentence shown to the user in the approval request.'),
   })
-  .describe('One gate: it changes the default approval rule for one action.');
+  .describe('One gate: it gives the mission access to one action of its tools, or states that the action is off.');
 
 const limitsSchema = z
   .strictObject({
@@ -80,7 +80,12 @@ const fields = {
     .strictObject({ instructions: z.string().describe('What the mission is, what it is for, and what a good result is.') })
     .describe('What the model of the mission reads on every run.'),
   signals: z.array(z.string()).describe('Signal ids. No signal is available yet: give an empty list.'),
-  gates: z.array(gateSchema).describe('Gates. Leave empty to keep the default rule: a reading action runs, a changing action waits for approval.'),
+  gates: z
+    .array(gateSchema)
+    .describe(
+      'Gates. Each operation of a listed tool is off unless a gate gives access: gate:allow runs it with no approval, ' +
+        'gate:require_approval waits for the user\'s approval. Give gate:allow only to an action that reads, unless the user asked for more.',
+    ),
   model: z.string().describe('A model id, or "default" for the harness default.'),
   effort: z.enum(EFFORTS as [Effort, ...Effort[]]).describe('The effort of the model.'),
   limits: limitsSchema,
@@ -263,21 +268,24 @@ export function listCatalog(deps: MissionRegistryToolDeps): ToolResult {
       tools,
       toolsNote:
         'List tools by id. A tool with reservedFor can only be listed by those missions. ' +
-        'effect "read" only reads; "change" changes something outside the agent. Gates name the action ids.',
+        'Each operation has an action id and a mark: "read" only reads, "change" changes something outside the agent. ' +
+        'An operation is off unless a gate names its action id. Listing a tool gives no access by itself.',
       alwaysOnActions: alwaysOn,
       alwaysOnNote:
-        'Every mission has the message tool, the delete tool and the file tools without listing them. ' +
-        'Their actions can still be named in gates.',
+        'Every mission has the message tool, the delete tool and the file tools without listing them, with no gate. ' +
+        'A gate on one of their actions still holds.',
       triggers,
       triggersNote:
         'withoutParameters is "valid" when the trigger needs no parameter. Otherwise it says which parameters the trigger needs. ' +
         'Parameters are extra keys next to "use", such as {"use": "trigger:cron", "at": "0 7 * * *"}.',
       gateKinds: {
-        'gate:allow': 'A changing action runs without asking.',
-        'gate:require_approval': 'The action waits for the user\'s approval. A note is shown in the request.',
-        'gate:deny': 'The action never runs.',
+        'gate:allow': 'Allowed: the action runs with no approval.',
+        'gate:require_approval': 'Ask: the action waits for the user\'s approval. A note is shown in the request.',
+        'gate:deny': 'Off: the action never runs. A note can say why.',
       },
-      defaultRule: 'With no gate, a reading action runs and a changing action waits for the user\'s approval.',
+      accessRule:
+        'With no gate, an operation is off. A shell command and an action of the mission registry always wait for approval when they are on. ' +
+        'A tool that the manifest does not list is off for every operation.',
       signals: [],
       signalsNote: 'No signal is available yet. Give an empty list.',
       rules: {

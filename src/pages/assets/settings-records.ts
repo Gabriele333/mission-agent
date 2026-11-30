@@ -9,6 +9,8 @@ export const SETTINGS_RECORDS_JS = `'use strict';
   const el = MA.el;
   const SVG = 'http://www.w3.org/2000/svg';
   let shell = null;
+  // Where a change of the record came from, in words.
+  const SOURCES = { settings: 'Settings page', 'mission-admin': 'Mission admin', command: 'Command line', harness: 'The harness' };
 
   function badge(text, kind) {
     return el('span', { className: 'badge ' + (kind || ''), text: text });
@@ -283,7 +285,7 @@ export const SETTINGS_RECORDS_JS = `'use strict';
     if (!c.ok) MA.replace(changesBox, el('p', { className: 'error', text: MA.errorText(c) }));
     else {
       MA.replace(changesBox, c.data.changes.length === 0 ? el('p', { className: 'muted', text: 'No change is recorded yet.' }) : table([{ text: 'Time' }, { text: 'From' }, { text: 'Section' }, { text: 'Action' }, { text: 'Target' }, { text: 'Summary' }], c.data.changes.map(function (x) {
-        return el('tr', null, [td(MA.time(x.at)), td(x.source === 'settings' ? 'Settings page' : 'Mission admin'), td(x.section), td(x.action), td(el('code', { text: x.target })), td(el('div', { className: 'cell-text', text: x.summary }))]);
+        return el('tr', null, [td(MA.time(x.at)), td(SOURCES[x.source] || x.source), td(x.section), td(x.action), td(el('code', { text: x.target })), td(el('div', { className: 'cell-text', text: x.summary }))]);
       })));
     }
 

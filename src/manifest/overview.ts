@@ -1,4 +1,5 @@
 import type { Manifest, MissionStatus } from '../types.js';
+import { ACCESS_WORDS, convertLegacy, toolAccess, type OperationsOf } from './access.js';
 
 /**
  * The overview note of a mission (§E.2.3): a Markdown file at the top of the mission's folder,
@@ -36,10 +37,27 @@ export interface OverviewInput {
   folder: string;
   /** The names of the skill folders in `skills/`. */
   skills: string[];
+  /** The operations of each tool, so the note lists the access of each one (§D.3). Without it, the note lists the tool ids only. */
+  operationsOf?: OperationsOf;
+  /** True for an action that asks whenever it is on, such as a shell command. */
+  alwaysAsks?: (action: string) => boolean;
+}
+
+/** One line per tool, with its operations that are on and their state (§D.3). */
+function toolLines(m: Manifest, operationsOf: OperationsOf | undefined, alwaysAsks: (action: string) => boolean): string[] {
+  if (operationsOf === undefined) return m.tools.map((t) => `\`${t}\``);
+  const access = convertLegacy(m, operationsOf).manifest;
+  return m.tools.map((t) => {
+    const ops = operationsOf(t);
+    if (ops === undefined) return `\`${t}\`: not loaded, so no operation runs.`;
+    const on = toolAccess(access, t, ops, alwaysAsks).filter((o) => o.state !== 'off');
+    if (on.length === 0) return `\`${t}\`: every operation is off.`;
+    return `\`${t}\`: ${on.map((o) => `\`${o.action}\` ${ACCESS_WORDS[o.state]}${o.note === undefined ? '' : ` (note: ${o.note})`}`).join(', ')}.`;
+  });
 }
 
 /** The text of the overview note. It depends only on its input, so it is written only when the manifest or the folder changes. */
-export function overviewNoteText({ manifest: m, folder, skills }: OverviewInput): string {
+export function overviewNoteText({ manifest: m, folder, skills, operationsOf, alwaysAsks }: OverviewInput): string {
   const triggers = m.triggers.map(triggerText);
   const header = [
     '---',
@@ -76,11 +94,12 @@ export function overviewNoteText({ manifest: m, folder, skills }: OverviewInput)
     '',
     '## Tools',
     '',
-    ...list(m.tools.map((t) => `\`${t}\``), 'No tool besides the ones every mission has.'),
+    ...(operationsOf === undefined ? [] : ['Each tool with its operations that are on: Allowed runs with no approval, and Ask waits for the approval of the user. Every other operation is off.', '']),
+    ...list(toolLines(m, operationsOf, alwaysAsks ?? (() => false)), 'No tool besides the ones every mission has.'),
     '',
     '## Gates',
     '',
-    ...list(gates, 'No gate. An action that changes something asks for approval.'),
+    ...list(gates, 'No gate. Every operation of a tool is off.'),
     '',
     '## Signals',
     '',

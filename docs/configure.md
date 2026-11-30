@@ -12,12 +12,13 @@ The harness must be running. Then:
 mission-agent settings --root ~/agents/ada
 ```
 
-`mission-agent setup` does the same. The page opens in the browser. It has a side bar with six sections and a group named Admin:
+`mission-agent setup` does the same. The page opens in the browser. It has a side bar with four sections and two groups, Library and Admin:
 
-- Missions: add, edit, freeze, archive, share, transfer and remove missions.
+- Missions: add, edit, freeze, archive, share, transfer and remove missions, and set the access of each mission to the tools.
 - Memory: a map of what every mission knows, what the model of a mission sees at the start of a run, a search over all of it, and the editor. In the editor you change core memory, and add, edit, archive, restore, move, download and delete a note, and clear the memory of a mission.
-- Tools: every tool, with its operations, credentials, missions and state. Add your own tool from a folder or a shared file, give a tool to missions, set its credentials, and share, transfer, archive or remove an own tool. See [Own tools](tools.md).
-- Integrations: the model login, Telegram and the credentials.
+- Library, Tools: your own tools and the tools that come with the harness, with their operations, credentials, missions and state. Add your own tool from a folder or a shared file, set which missions may use which operations, set its credentials, and share, transfer, archive or remove an own tool. See [Own tools](tools.md).
+- Library, MCP servers: the MCP servers that you connected. See [MCP servers](#mcp-servers).
+- Library, Integrations: the model login, Telegram and the credentials.
 - Cost center: the cost by mission, by model and by day, and a download of the runs.
 - Audit: the runs, the approvals, the record of changes, the log, and how fast and how reliable each mission is.
 - Admin, Agent: the agent name, the default surface, the core text, the paragraph about notes, how to reach the agent, pause and resume, whether the dashboard opens at a start, and a button that ends every page session.
@@ -128,7 +129,7 @@ The Telegram part has only been tested with a fake Telegram service so far.
 
 ## MCP servers
 
-An MCP server is a program that offers tools in the format of the Model Context Protocol. You can connect one in Integrations, in the Settings page, under "MCP servers". Only you can do this, in person. No model can connect, change or remove a server, the mission admin included.
+An MCP server is a program that offers tools in the format of the Model Context Protocol. You can connect one on the page Library, MCP servers, in the Settings page. Only you can do this, in person. No model can connect, change or remove a server, the mission admin included.
 
 Press "+ New" and choose how the agent reaches it:
 
@@ -143,21 +144,21 @@ Read the three warnings on the page before you connect a server:
 
 - A command server runs with the access of your own account. The path rules of the missions do not apply to it.
 - An address server receives everything that the model sends to its tools.
-- The names, descriptions and answers of a server reach the model, and can be written to mislead it. The approval request for each call is your check.
+- The names, descriptions and answers of a server reach the model, and can be written to mislead it. For a tool set to Ask, the approval request for each call is your check.
 
 When no credential is missing, the agent starts the server once and reads its tools: their names, descriptions and input shapes. No model takes part in this. "Read the tools again" does it again later. The page of the server has five parts:
 
-- Tools: the stored list. Every tool starts marked `change`, so each call asks for your approval. Mark a tool `read` and its calls run at once. The page shows when the server says that a tool only reads, but the agent never applies that by itself. A `gate:allow` in a mission works as for any action. A tool that the server adds later can be called only after you read the tools again.
+- Tools: the stored list. Every tool starts marked `change`. Mark a tool `read` when it changes nothing. The mark does not decide whether a call runs: the access of each mission does (see [Access](#access)). The shortcut "All reads on" uses the mark, and the page warns you before you let a `change` tool run with no approval. The page shows when the server says that a tool only reads, but the agent never applies that by itself. A tool that the server adds later can be called only after you read the tools again.
 - Credentials: whether each value is present. Set, replace or delete it.
-- Missions: the missions that may use the server, chosen as in the Tools section.
+- Access: which missions may use which tools of the server, and how. See [Access](#access).
 - Edit: change the command, its arguments and its variables, or the address and its headers. A change of the command, its arguments or the address sets every mark back to `change`.
 - Delete: type the name of the server. The page refuses while a mission lists it, unless you choose to remove it from those missions too.
 
 You can also disable a server and enable it again, on its page or from the menu of its row. A mission that lists a disabled server does not start a run.
 
-A change applies at once, with no restart. The next run uses it, and a run in progress uses the new list and marks from its next call. A server that cannot start in a run leaves the run without its tools, and the page of the server shows the error.
+A change applies at once, with no restart. The next run uses it, and a run in progress uses the new list from its next call. A server that cannot start in a run leaves the run without its tools, and the page of the server shows the error.
 
-Each connection is a file in `mcp-servers/` in the root folder. A mission that you share holds the id of the server, such as `tool:mcp_notes`, but never the connection. When you add such a mission, the page names the servers that are missing here. The mission loads once you connect each of them under the same name.
+Each connection is a file in `library/mcp-servers/` in the root folder. A mission that you share holds the id of the server, such as `tool:mcp_notes`, but never the connection. When you add such a mission, the page names the servers that are missing here. Their tools stay off for the mission. Connect each server under the same name, then give the mission access to it.
 
 ## Missions
 
@@ -170,13 +171,27 @@ A new agent has three missions: the chat mission, the general agent and the miss
 
 The list shows the system missions first, then your missions by name. A dot before each name shows its status: green for active, amber for frozen, grey for archived. Point at the dot, or move to it with the Tab key, to read the status, the version and the last run. A shield marks a system mission. "+ New" adds a mission.
 
-Each row ends with a menu of three dots. It holds Edit, Share, Transfer, Freeze or Unfreeze, Archive or Restore, and Delete. An archived mission does nothing, and keeps its folder, memory and data until you restore it. Delete asks you to type the name of the mission. The page of a mission shows the same facts in one line under its name, and has the tabs Edit, Edit as text, Share and transfer, and Delete.
+Each row ends with a menu of three dots. It holds Edit, Share, Transfer, Freeze or Unfreeze, Archive or Restore, and Delete. An archived mission does nothing, and keeps its folder, memory and data until you restore it. Delete asks you to type the name of the mission. The page of a mission shows the same facts in one line under its name, and has the tabs Edit, Access, Edit as text, Share and transfer, and Delete. Edit holds the name, the description, the instructions, the triggers, the model and the effort. Access holds the tools and what the mission may do with them (see [Access](#access)). Edit as text shows the whole manifest.
 
 Each mission has its own folder, `missions/<name>/`, named after the mission. The system missions keep their folders, such as `missions/sys-general/`. When you rename a mission, its folder moves to the new name, its chat command changes, and its conversation, memory and data are kept. If the mission has a run in progress, the folder moves when the run ends. If a folder of the new name exists already, nothing moves, and the Missions section says so. A name is refused when its folder exists, or when it is one of `index`, `readme`, `claude`, `core`, `manifest`, `memory`, `data` or `skills`.
 
 Share writes a mission to one zip file, `<name>.mission.zip`, that another agent can add. The manifest always goes in. You tick the other parts: the skills, the memory, the data and the own tools it uses. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder, and the zip file may have 70 MB. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then deletes the mission here once you confirm that the file is saved.
 
-When you add a mission from a file, the page shows each part of the file with a box, and adds only the parts you tick. An import always adds a new mission. When the name is taken, the page asks for another one. The page removes every `gate:allow` and says so. Read the memory and skills of a file from someone else first: the model will read them. An own tool in the file is code. The page names it and asks you to type its id before it adds the code. A tool whose id your agent already has is kept as it is. Without the tools, a mission that needs a tool your agent does not have cannot be added, and the page says so. The page still reads a `.mission.json` file from version 0.2.7 or earlier.
+When you add a mission from a file, the page shows each part of the file with a box, and adds only the parts you tick. An import always adds a new mission. When the name is taken, the page asks for another one. The new mission arrives with every operation off. For each tool, the page shows the access that the file asks for, with a box "Give the access the file asks for", which is not ticked. When you tick it, the mission gets that access, except that an operation that changes something asks instead of running with no approval. Read the memory and skills of a file from someone else first: the model will read them. An own tool in the file is code. The page names it and asks you to type its id before it adds the code. A tool whose id your agent already has is kept as it is. A tool that your agent does not have, and that the file does not hold, stays off for the mission, and the page names it. The page still reads the files of earlier versions, such as a `.mission.json` file from version 0.2.7 or earlier.
+
+## Access
+
+Each operation of a tool, such as sending a mail or reading a calendar, has one of three states for each mission:
+
+- Off: the mission cannot use it. This is where every operation starts.
+- Ask: each call waits for your approval in the chat.
+- Allowed: it runs with no approval.
+
+You set the access in two places in the Settings page. The Access tab of a mission lists every tool, grouped by kind, with a control for each operation. The page of a tool or of an MCP server has an Access part, with one row for each mission. Each tool has three shortcuts: "All reads on" lets the operations that only read run and turns the others off, "All on, changes ask" also turns on the operations that change something and makes them ask, and "All off" turns every operation off. An operation in Ask can have a note, which the approval request shows. The page warns you before you let an operation that changes something run with no approval.
+
+A shell command and a change of a mission through the mission admin always ask when they are on. A change of access applies at once, also to the next action of a run in progress. When the model tries an operation that is off, it is told that the mission has no access, and that you can switch it on in the Settings page.
+
+In `manifest.yaml`, the access is in `gates`. `gate:allow` is Allowed, `gate:require_approval` is Ask, and `gate:deny` or no gate is Off. A tool that is not in `tools` is off for every operation. The first line of the file is `format: 2`. The mission admin follows the same rule when it writes a mission: it turns on only the operations the mission needs, lets an operation that only reads run, and makes an operation that changes something ask, unless you tell it otherwise.
 
 ## Memory
 
@@ -199,7 +214,7 @@ You can open the root folder as a folder of notes in a Markdown notes app. The f
 
 - Hide the folders `state` and `backups` in the app. They hold the database, the sessions and copies that the harness makes, and the app has nothing to show there.
 - `missions/INDEX.md` lists every mission, with a link to its overview note, its id and its status.
-- Each mission folder has an overview note named after the mission, such as `missions/news/news.md`. The harness writes it from `manifest.yaml`. It shows the instructions, the timers, the tools, the gates, the model and links to the memory. Do not edit it: the harness writes it again when the manifest changes, and at each start.
+- Each mission folder has an overview note named after the mission, such as `missions/news/news.md`. The harness writes it from `manifest.yaml`. It shows the instructions, the timers, the tools with each operation that is on, the gates, the model and links to the memory. Do not edit it: the harness writes it again when the manifest changes, and at each start.
 - You can edit the notes in `memory/` and the files in `data/` freely. The model reads them at the next run. Keep the index line of a note in `MEMORY.md` when you rename the note.
 - Rename a mission only in the Settings page. If you rename a mission folder in the app, the harness moves it back to the name in the manifest.
 

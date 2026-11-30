@@ -27,7 +27,7 @@ export const DASHBOARD_JS = `'use strict';
     runs: ['audit', 'Audit'],
     cost: ['cost', 'Cost center'],
     memory: ['memory', 'Memory'],
-    code: ['integrations', 'Integrations'],
+    code: ['library/tools', 'Library'],
   };
 
   function heading(key, title) {

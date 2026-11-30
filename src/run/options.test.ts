@@ -145,6 +145,11 @@ describe('tool list', () => {
   it('denies the subagent tools by name as well', () => {
     expect(buildRunOptions(input()).options.disallowedTools).toEqual(['Task', 'Agent', 'PowerShell']);
   });
+
+  it('adds the SDK names of the operations that are off, once each (§D.3)', () => {
+    const built = buildRunOptions({ ...input(), hiddenTools: ['mcp__gmail__send', 'WebFetch', 'Agent'] });
+    expect(built.options.disallowedTools).toEqual(['Task', 'Agent', 'PowerShell', 'mcp__gmail__send', 'WebFetch']);
+  });
 });
 
 describe('folders, plugins, settings', () => {

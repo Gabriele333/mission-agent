@@ -1,8 +1,8 @@
 /**
- * The browser code of the MCP servers in the Integrations section of the Settings page (§5.5). It
- * draws the card with the list, the form that connects a server, and the page of one connection.
- * Each row has a dot for the state and a menu of actions, built with the parts of the shell
- * (MAS.ui). The Tools section uses the same dot and menu. Every change is a POST to the harness. No model takes part. Every name and description that a
+ * The browser code of the MCP servers page of the Library group of the Settings page (§5.5). It
+ * draws the list, the form that connects a server, and the page of one connection with the access
+ * of each mission. Each row has a dot for the state and a menu of actions, built with the parts of
+ * the shell (MAS.ui). Every change is a POST to the harness. No model takes part. Every name and description that a
  * server gave is text from outside: it is set with `textContent` through `MA.el`, never as markup.
  * The text below is JavaScript, not TypeScript, and has no backtick.
  */
@@ -16,7 +16,7 @@ export const SETTINGS_MCP_JS = `'use strict';
   // The three warnings of chapter 5.5. The page shows them where the user connects or edits a server.
   const WARN_COMMAND = 'A command server is a program that runs on this computer with the access of your own account. The path rules of the missions do not apply to it. It can read and change every file that you can.';
   const WARN_ADDRESS = 'An address server receives everything that the model sends to its tools. That can include text from your files, your messages and your memory.';
-  const WARN_TEXT = 'The names, descriptions and answers of a server reach the model. A server can write them to mislead the model. The approval request for each call is your check: read what the call does before you allow it.';
+  const WARN_TEXT = 'The names, descriptions and answers of a server reach the model. A server can write them to mislead the model. With Ask, the approval request for each call is your check: read what the call does before you allow it.';
   const NO_SIGN_IN = 'A server that needs a sign-in in a browser (OAuth) is not supported in this version. Use a server that takes a key in a header or a variable.';
 
   function say(kind, text) {
@@ -56,8 +56,24 @@ export const SETTINGS_MCP_JS = `'use strict';
 
   const td = ui.td;
 
+  const LIST = '/settings/library/mcp';
+
   function pageOf(name) {
-    return '/settings/integrations/mcp/' + name;
+    return LIST + '/' + name;
+  }
+
+  /** The missions that list a server, for the deletion. Older answers have only "missions". */
+  function listedBy(x) {
+    return x.listedBy || x.missions || [];
+  }
+
+  /** The warning about what the move to library/mcp-servers/ left in the old folder. */
+  function clashNode(list) {
+    if (!list || list.length === 0) return null;
+    return el('div', { className: 'banner warn', attrs: { role: 'status' } }, [
+      el('strong', { text: 'Some files were not moved to library/mcp-servers/. ' }),
+      el('ul', null, list.map(function (t) { return el('li', { text: t }); })),
+    ]);
   }
 
   function kindText(transport) {
@@ -90,7 +106,7 @@ export const SETTINGS_MCP_JS = `'use strict';
   /**
    * The dot of a server: green when it is enabled and works, amber when it is enabled and its tools
    * are not read yet, red when it is enabled with a problem or its file is broken, grey when it is
-   * disabled. x is a server of this section or a row of the Tools section: { name, state, error or reason }.
+   * disabled. x is a server of this page: { name, state, error or reason }.
    */
   function serverDot(x) {
     const problem = x.error || x.reason || '';
@@ -102,7 +118,7 @@ export const SETTINGS_MCP_JS = `'use strict';
   }
 
   async function setEnabled(x, enabled, after) {
-    const missions = x.missions || [];
+    const missions = listedBy(x);
     if (!enabled && missions.length > 0) {
       const yes = await ui.confirmDialog('Disable ' + x.name + '?', 'These missions do not start a run until you enable it: ' + missions.map(function (m) { return m.name; }).join(', ') + '.', 'Disable', false);
       if (!yes) return;
@@ -115,16 +131,16 @@ export const SETTINGS_MCP_JS = `'use strict';
 
   /** The dialog that deletes a server after the user types its name. gone(text) runs after the deletion. */
   function openDelete(x, gone) {
-    const missions = x.missions || [];
+    const missions = listedBy(x);
     const also = el('input', { id: 'dialog-mcp-also', type: 'checkbox' });
     ui.typedNameDialog({
       title: 'Delete ' + x.name,
       body: [
-        el('p', { text: 'Deleting the server deletes its file in mcp-servers/. The values of its credentials stay in the Keychain until you delete them. To keep it without using it, disable it instead.' }),
+        el('p', { text: 'Deleting the server deletes its file in library/mcp-servers/. The values of its credentials stay in the Keychain until you delete them. To keep it without using it, disable it instead.' }),
         missions.length > 0
           ? el('div', null, [
             el('p', { text: 'These missions list the server: ' + missions.map(function (m) { return m.name; }).join(', ') + '. The deletion is refused while they list it.' }),
-            el('p', { className: 'check-box' }, [el('label', { htmlFor: 'dialog-mcp-also' }, [also, ' Also remove it from these missions'])]),
+            el('p', { className: 'check-box' }, [el('label', { htmlFor: 'dialog-mcp-also' }, [also, ' Also remove it and its gates from these missions'])]),
           ])
           : null,
       ],
@@ -153,11 +169,11 @@ export const SETTINGS_MCP_JS = `'use strict';
     return ui.rowMenu(x.name, items);
   }
 
-  // ------------------------------------------------------------ the card in Integrations
+  // ------------------------------------------------------------ the list
 
-  /** Fills the card of the MCP servers. The node stays while the page reloads its state. */
-  async function drawCard(node) {
-    const plus = function () { return ui.newButton('MCP server', '/settings/integrations/mcp'); };
+  /** Draws the list of the MCP servers in a card. */
+  async function drawList(node) {
+    const plus = function () { return ui.newButton('MCP server', LIST + '/new'); };
     MA.replace(node, shell.card('part-mcp', 'MCP servers', [el('p', { className: 'muted', text: 'Loading.' })], { action: plus() }));
     const r = await MA.api('GET', '/api/settings/mcp');
     if (!r.ok) {
@@ -165,7 +181,7 @@ export const SETTINGS_MCP_JS = `'use strict';
       return;
     }
     const all = r.data.servers.concat(r.data.broken);
-    const redraw = function () { drawCard(node); };
+    const redraw = function () { drawList(node); };
     const rows = all.map(function (x) {
       return el('tr', null, [
         ui.nameCell(serverDot(x), shell.link(pageOf(x.name), x.name, 'strong-link')),
@@ -176,12 +192,12 @@ export const SETTINGS_MCP_JS = `'use strict';
       ]);
     });
     const bad = all.filter(function (x) { return x.state === 'error' || x.state === 'broken'; }).length;
-    MA.replace(node, shell.card('part-mcp', 'MCP servers', [
+    MA.replace(node, [clashNode(r.data.clashes), shell.card('part-mcp', 'MCP servers', [
       messageNode(),
-      el('p', { className: 'help', text: 'An MCP server gives missions more tools. You connect it by a command that this computer runs, or by an address. Each call of its tools asks for your approval, until you mark a tool as read or a gate of the mission allows it.' }),
+      el('p', { className: 'help', text: 'An MCP server gives missions more tools. You connect it by a command that this computer runs, or by an address. No mission can use a server until you set its access in the page of the server: Off, Ask or Allowed for each of its tools.' }),
       all.length === 0 ? el('p', { className: 'muted', text: 'No server is connected.' })
         : ui.listTable([{ text: 'Server' }, { text: 'Kind' }, { text: 'Tools', num: true }, { text: 'Missions' }, { menu: true }], rows),
-    ], { kind: all.length === 0 ? '' : bad > 0 ? 'bad' : 'ok', text: all.length === 0 ? '' : bad > 0 ? bad + ' with a problem' : all.length + ' connected', action: plus() }));
+    ], { kind: all.length === 0 ? '' : bad > 0 ? 'bad' : 'ok', text: all.length === 0 ? '' : bad > 0 ? bad + ' with a problem' : all.length + ' connected', action: plus() })]);
   }
 
   // ------------------------------------------------------------ the form
@@ -246,12 +262,12 @@ export const SETTINGS_MCP_JS = `'use strict';
       }
       const d = r.data;
       if (d.missing.length > 0) say('warn', 'The server ' + d.name + ' is connected. Enter the values of its credentials, then read its tools.');
-      else if (d.read && d.read.ok) say('ok', 'The server ' + d.name + ' is connected. The agent read ' + d.read.count + ' tool(s). Each one is marked change, so each call asks for your approval.');
+      else if (d.read && d.read.ok) say('ok', 'The server ' + d.name + ' is connected. The agent read ' + d.read.count + ' tool(s). No mission can use them until you set the access in Access.');
       else say('bad', 'The server ' + d.name + ' is connected, but its tools could not be read: ' + (d.read ? d.read.error : ''));
       shell.go(pageOf(d.name) + (d.missing.length > 0 ? '/credentials' : '/tools'));
     } } });
     MA.replace(node, [
-      el('p', null, shell.link('/settings/integrations', 'Back to Integrations', 'quiet-link')),
+      el('p', null, shell.link(LIST, 'Back to the MCP servers', 'quiet-link')),
       shell.card('mcp-connect', 'Connect an MCP server', [
         warnings(),
         el('div', { className: 'field' }, [el('label', { htmlFor: 'mcp-name', text: 'A name for the connection' }), name,
@@ -272,12 +288,12 @@ export const SETTINGS_MCP_JS = `'use strict';
 
   // ------------------------------------------------------------ one connection
 
-  const TABS = [['tools', 'Tools'], ['credentials', 'Credentials'], ['missions', 'Missions'], ['edit', 'Edit'], ['delete', 'Delete']];
+  const TABS = [['tools', 'Tools'], ['credentials', 'Credentials'], ['access', 'Access'], ['edit', 'Edit'], ['delete', 'Delete']];
 
   async function drawServer(node, name, tab) {
     MA.replace(node, el('p', { className: 'muted', text: 'Loading.' }));
     const r = await MA.api('GET', '/api/settings/mcp/' + encodeURIComponent(name));
-    const back = el('p', null, shell.link('/settings/integrations', 'Back to Integrations', 'quiet-link'));
+    const back = el('p', null, shell.link(LIST, 'Back to the MCP servers', 'quiet-link'));
     if (!r.ok) {
       MA.replace(node, [back, el('p', { className: 'error', text: MA.errorText(r) })]);
       return;
@@ -289,8 +305,8 @@ export const SETTINGS_MCP_JS = `'use strict';
     const d = r.data;
     const s = d.server;
     const tabs = TABS.filter(function (x) { return x[0] !== 'credentials' || s.credentials.length > 0; });
-    // The address of the tab of 0.2.7 and earlier still opens it.
-    const asked = tab === 'remove' ? 'delete' : tab;
+    // The addresses of the tabs of earlier versions still open them: remove of 0.2.7, missions of 0.2.9.
+    const asked = tab === 'remove' ? 'delete' : tab === 'missions' ? 'access' : tab;
     const current = tabs.some(function (x) { return x[0] === asked; }) ? asked : 'tools';
     const redraw = function (next) { drawServer(node, name, next || current); };
     const st = stateOf(s.state);
@@ -312,7 +328,7 @@ export const SETTINGS_MCP_JS = `'use strict';
         ? el('li', null, ['The command ', el('code', { text: [s.command].concat(s.args).join(' ') })])
         : el('li', null, ['The address ', el('code', { text: s.url })]),
       el('li', { text: s.toolsReadAt ? 'The tools were last read ' + MA.time(s.toolsReadAt) + '.' : 'The tools were never read.' }),
-      el('li', null, ['Missions that list it: ', missionsText(s.missions)]),
+      el('li', null, ['Missions with access: ', missionsText(s.missions)]),
     ];
     const head = [
       back,
@@ -333,19 +349,19 @@ export const SETTINGS_MCP_JS = `'use strict';
     MA.replace(node, head.concat([body]));
     if (current === 'tools') drawTools(body, s, redraw);
     if (current === 'credentials') drawCredentials(body, s, redraw);
-    if (current === 'missions') drawMissions(body, s, d.missions, redraw);
+    if (current === 'access') drawAccess(body, s, d.access, redraw);
     if (current === 'edit') drawEdit(body, s, redraw);
     if (current === 'delete') drawDelete(body, s);
   }
 
   function drawBroken(node, back, b) {
     MA.replace(node, [back, shell.card('mcp-server', b.name, [
-      el('p', { text: 'The file mcp-servers/' + b.name + '.json cannot be used:' }),
+      el('p', { text: 'The file library/mcp-servers/' + b.name + '.json cannot be used:' }),
       el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: b.error })),
       el('p', null, ['Missions that list it: ', missionsText(b.missions)]),
       el('p', { className: 'help', text: 'Correct the file by hand, or delete it. The agent reads it again when this page connects, changes or deletes a server.' }),
       el('button', { type: 'button', className: 'danger', text: 'Delete the file', on: { click: function () {
-        openDelete({ name: b.name, state: 'broken', missions: b.missions }, function () { shell.go('/settings/integrations'); });
+        openDelete({ name: b.name, state: 'broken', missions: b.missions, listedBy: b.listedBy }, function () { shell.go(LIST); });
       } } }),
     ], { kind: 'bad', text: 'broken' })]);
   }
@@ -397,7 +413,7 @@ export const SETTINGS_MCP_JS = `'use strict';
       redraw('tools');
     } } });
     MA.replace(body, shell.card('mcp-tools', 'Tools', [
-      el('p', { className: 'help', text: 'The tools from the last read. A mission can call only these. A call of a tool that is marked change asks for your approval. A call of a tool that is marked read runs at once. The hint of the server is shown, but the agent never applies it by itself. A gate of a mission, such as gate:allow, works as for any action.' }),
+      el('p', { className: 'help', text: 'The tools from the last read. A mission can call only these, and only the ones that are not Off for it in Access. A mark says whether a tool only reads or changes something. It is a label: it does not let a call run without asking. The shortcuts in Access use it, such as All reads on. The hint of the server is shown, but the agent never applies it by itself.' }),
       el('p', { className: 'help', text: WARN_TEXT }),
       ui.listTable([{ text: 'Tool' }, { text: 'Action' }, { text: 'Hint of the server' }, { text: 'Mark' }], rows),
       result,
@@ -450,32 +466,16 @@ export const SETTINGS_MCP_JS = `'use strict';
     ]));
   }
 
-  function drawMissions(body, s, missions, redraw) {
-    const boxes = missions.map(function (m, i) {
-      return { m: m, box: el('input', { id: 'mcp-mission-' + i, type: 'checkbox', checked: m.lists, disabled: !m.editable }) };
-    });
-    const result = el('div');
-    const save = el('button', { type: 'button', text: 'Save', on: { click: async function () {
-      save.disabled = true;
-      const ids = boxes.filter(function (b) { return b.box.checked; }).map(function (b) { return b.m.id; });
-      // The same route as the Tools section.
-      const r = await MA.api('POST', '/api/settings/tools/mcp_' + s.name + '/missions', { missions: ids });
-      save.disabled = false;
-      if (!r.ok) {
-        MA.replace(result, errorNode(r));
-        return;
-      }
-      say('ok', r.data.changes.length === 0 ? 'Nothing changed.' : 'Saved: ' + r.data.changes.join(', ') + '. A change applies from the next run of each mission.');
-      redraw('missions');
-    } } });
-    MA.replace(body, shell.card('mcp-missions', 'Missions', [
-      el('p', { className: 'help', text: 'The missions that may use the tools of the server. The page changes their manifests with the same checks as the mission form.' }),
-      boxes.map(function (b) {
-        return el('p', { className: 'check-box' }, [el('label', { htmlFor: b.box.id }, [b.box, ' ' + b.m.name + (b.m.why ? ': ' + b.m.why : '')])]);
-      }),
-      result,
-      el('div', { className: 'actions' }, save),
-    ]));
+  function drawAccess(body, s, access, redraw) {
+    MA.replace(body, shell.card('mcp-access', 'Access', ui.accessPart({
+      prefix: 'mcp-access-',
+      tool: 'mcp_' + s.name,
+      access: access,
+      done: function (kind, text, list) {
+        say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
+        redraw('access');
+      },
+    })));
   }
 
   function drawEdit(body, s, redraw) {
@@ -510,30 +510,32 @@ export const SETTINGS_MCP_JS = `'use strict';
 
   function drawDelete(body, s) {
     MA.replace(body, shell.card('mcp-delete', 'Delete', [
-      el('p', { text: 'Deleting the server deletes its file in mcp-servers/. The values of its credentials stay in the Keychain until you delete them. To keep it without using it, disable it instead.' }),
-      s.missions.length > 0 ? el('p', { text: 'These missions list the server: ' + s.missions.map(function (m) { return m.name; }).join(', ') + '.' }) : null,
+      el('p', { text: 'Deleting the server deletes its file in library/mcp-servers/. The values of its credentials stay in the Keychain until you delete them. To keep it without using it, disable it instead.' }),
+      listedBy(s).length > 0 ? el('p', { text: 'These missions list the server: ' + listedBy(s).map(function (m) { return m.name; }).join(', ') + '.' }) : null,
       el('button', { type: 'button', className: 'danger', text: 'Delete the server', on: { click: function () {
-        openDelete(s, function () { shell.go('/settings/integrations'); });
+        openDelete(s, function () { shell.go(LIST); });
       } } }),
     ]));
   }
 
-  window.MAS.mcp = {
-    /** The card in Integrations. */
-    card: function (node, s) {
-      shell = s;
-      drawCard(node);
-    },
-    /** A page under /settings/integrations/mcp. rest is empty for the form, or holds the name and the part. */
+  // A page of the Library group: /settings/library/mcp. /settings/integrations/mcp of earlier versions opens it too.
+  window.MAS.sections['library/mcp'] = {
+    title: 'MCP servers',
+    description: 'The MCP servers that you connect, each one a tool that missions can be given. A change applies at once, with no restart.',
+    /** rest is empty for the list, "new" for the form, or the name and the part of one server. */
     mount: function (node, rest, s) {
       shell = s;
-      if (rest.length === 0 || rest[0] === '') drawConnect(node, 'command');
+      if (rest.length === 0 || rest[0] === '') drawList(node);
+      else if (rest[0] === 'new') drawConnect(node, 'command');
       else drawServer(node, rest[0], rest[1] || 'tools');
     },
+  };
+
+  window.MAS.mcp = {
     /** The message that the next drawing shows, such as after a change in another part of the page. */
     say: say,
     messageNode: messageNode,
-    /** The dot and the menu of a server, for the list in Tools. */
+    /** The dot and the menu of a server. */
     serverDot: serverDot,
     serverMenu: function (x, s, after, gone) {
       shell = s;

@@ -25,6 +25,7 @@ beforeEach(() => {
     // Every trigger:cron subscription needs a made-up credential in this test.
     credentialIdsOf: (m) => (m.triggers.some((t) => t.use === 'trigger:cron') ? ['credential:clock.key'] : []),
     hasSecret: async (cid) => !missing.has(cid),
+    operationsOf: (toolId) => h.tools.get(toolId)?.operations,
   };
   id = h.registry.create({
     name: 'news',
@@ -150,5 +151,53 @@ describe('approval details (§4.2, §4.2.1)', () => {
     expect(unknown).toBe('The mission library has no mission "no<U+000A>such". Adding it will fail.');
     const noLibrary = await approvalDetails(req('action:registry.create', { library_mission: 'x' }), { ...ctx, libraryDir: () => join(h.root, 'none') });
     expect(noLibrary).toContain('The mission library cannot be read');
+  });
+
+  it('lists the access of each operation of a new mission (§D.3)', async () => {
+    const text =
+      (await approvalDetails(
+        req('action:registry.create', {
+          manifest: {
+            name: 'daily',
+            triggers: [{ use: 'trigger:chat' }],
+            tools: ['tool:web_search', 'tool:shell'],
+            gates: [
+              { use: 'gate:allow', for: 'action:web.search' },
+              { use: 'gate:require_approval', for: 'action:shell.run', note: 'only ls' },
+            ],
+          },
+        }),
+        ctx,
+      )) ?? '';
+    expect(text).toContain('Access of each tool. Allowed runs with no approval, Ask waits for your approval, Off never runs:');
+    expect(text).toContain('- tool:web_search: action:web.search Allowed');
+    expect(text).toContain('- tool:shell: action:shell.run Ask (note: only ls)');
+    const none = (await approvalDetails(req('action:registry.create', { manifest: { name: 'x', triggers: [], tools: ['tool:web_fetch'], gates: [] } }), ctx)) ?? '';
+    expect(none).toContain('- tool:web_fetch: action:web.fetch Off');
+  });
+
+  it('lists what an edit changes in the access, operation by operation (§D.3)', async () => {
+    h.registry.edit(id, { tools: ['tool:web_search'], gates: [{ use: 'gate:allow', for: 'action:web.search' }] });
+    const text =
+      (await approvalDetails(
+        req('action:registry.edit', {
+          mission: 'news',
+          changes: {
+            tools: ['tool:web_search', 'tool:web_fetch'],
+            gates: [
+              { use: 'gate:require_approval', for: 'action:web.search' },
+              { use: 'gate:require_approval', for: 'action:web.fetch' },
+            ],
+          },
+        }),
+        ctx,
+      )) ?? '';
+    expect(text).toContain('What changes in the access:');
+    expect(text).toContain('- tool:web_search, search (action:web.search): Allowed to Ask');
+    expect(text).toContain('- tool:web_fetch, fetch (action:web.fetch): Off to Ask');
+    const same = (await approvalDetails(req('action:registry.edit', { mission: 'news', changes: { gates: [{ use: 'gate:allow', for: 'action:web.search' }] } }), ctx)) ?? '';
+    expect(same).toContain('The access of every operation stays the same.');
+    const removed = (await approvalDetails(req('action:registry.edit', { mission: 'news', changes: { tools: [], gates: [] } }), ctx)) ?? '';
+    expect(removed).toContain('- tool:web_search, search (action:web.search): Allowed to Off');
   });
 });

@@ -36,6 +36,8 @@ export interface ShareKind {
   format: string;
   /** The version of the zip form, which Share writes. */
   zipVersion: number;
+  /** Older versions of the zip form that this program still reads. */
+  olderZipVersions?: readonly number[];
   /** The versions of the older JSON form that this program reads. */
   jsonVersions: readonly number[];
   /** For the messages: "a shared mission". */
@@ -201,10 +203,10 @@ export function readZipBundle(kind: ShareKind, bytes: Buffer): Result<ReadBundle
   const f = data as Record<string, unknown>;
   if (f.format !== kind.format) return { ok: false, error: `The file is not ${kind.label}: its format is not ${kind.format}.` };
   const version = f.format_version;
-  if (version !== kind.zipVersion) {
+  if (typeof version !== 'number' || !zipVersions(kind).includes(version)) {
     return {
       ok: false,
-      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${kind.zipVersion} as a zip file. A newer program may read it.`,
+      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${zipVersions(kind).join(' and ')} as a zip file. A newer program may read it.`,
     };
   }
   const head: Record<string, unknown> = { ...f };
@@ -253,6 +255,11 @@ export function readZipBundle(kind: ShareKind, bytes: Buffer): Result<ReadBundle
     decoded.push({ path: e.name, size: content.value.length, content: Buffer.from(content.value) });
   }
   return { ok: true, value: { version, head, files: decoded } };
+}
+
+/** The versions of the zip form that this program reads, oldest first. */
+function zipVersions(kind: ShareKind): number[] {
+  return [...(kind.olderZipVersions ?? []), kind.zipVersion];
 }
 
 /** Why a path is inside another path that is a file, or undefined. A file and a folder of the same name cannot both be written. */
@@ -309,7 +316,7 @@ export function readBundle(kind: ShareKind, raw: unknown): Result<ReadBundle> {
     const known = kind.jsonVersions.join(' and ');
     return {
       ok: false,
-      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${known} of the JSON form, and version ${kind.zipVersion} as a zip file. A newer program may read it.`,
+      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${known} of the JSON form, and version ${zipVersions(kind).join(' and ')} as a zip file. A newer program may read it.`,
     };
   }
   const early: Record<string, unknown> = { ...f };

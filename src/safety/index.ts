@@ -1,5 +1,7 @@
 export {
+  alwaysAsks,
   createGate,
+  offMessage,
   DENIED_SDK_TOOLS,
   FILE_TOOL_NAMES,
   REGISTRY_ACTIONS,

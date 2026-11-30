@@ -311,8 +311,10 @@ describe('create', () => {
     expect(statSync(paths.skillsDir(m.id)).isDirectory()).toBe(true);
     const text = readManifestText(m.id);
     expect(Object.keys(YAML.parse(text) as object)).toEqual([
-      'id', 'name', 'description', 'version', 'status', 'triggers', 'tools', 'context', 'signals', 'gates',
+      'format', 'id', 'name', 'description', 'version', 'status', 'triggers', 'tools', 'context', 'signals', 'gates',
     ]);
+    // A new mission follows the access rule of this version (§D.3).
+    expect(m.format).toBe(2);
     expect(registry.get(m.id)).toEqual(m);
     expect(calls).toBeGreaterThan(0);
     expect(readFileSync(paths.missionsIndexFile, 'utf8')).toContain(`- [news-curator](news-curator/news-curator.md): ${m.id}, active`);
@@ -526,7 +528,8 @@ describe('watch', () => {
 
 describe('install: a mission that comes with its own id and files', () => {
   const ID = 'm_4t8kx2n7w9qd';
-  const TEXT = `id: ${ID}            # the id of the published mission
+  const TEXT = `format: 2
+id: ${ID}            # the id of the published mission
 name: morning-news
 description: Sends a short summary of the news every morning
 version: 1
@@ -543,7 +546,9 @@ context:
     You are my news editor.
 
 signals: []
-gates: []
+gates:
+  - use: gate:allow
+    for: action:web.search
 `;
   let source: string;
 
@@ -588,7 +593,7 @@ gates: []
       [TEXT.replace('tool:web_search', 'tool:nope'), ManifestValidationError],
       [TEXT.replace(ID, 'sys-general'), SystemMissionError],
       [TEXT.replace(ID, 'm_short'), ManifestValidationError],
-      [TEXT.replace('gates: []', 'gates:\n  - use: gate:allow\n    for: action:web.search'), /must have no gate:allow/],
+      [TEXT.replace('tool:web_search', 'tool:gmail').replace('action:web.search', 'action:email.send'), /must have no gate:allow for an operation that changes something/],
       ['name: [', ManifestValidationError],
     ];
     for (const [text, error] of bad) {
@@ -613,5 +618,91 @@ gates: []
     } finally {
       rmSync(outside, { force: true });
     }
+  });
+});
+
+describe('a legacy manifest converted to format 2 (§D.3)', () => {
+  /** The example without its format line: a manifest of version 0.2.9, with gmail and web search and no gate for archive. */
+  const LEGACY = EXAMPLE_YAML.split('\n')
+    .filter((l) => !l.startsWith('format:'))
+    .join('\n')
+    .replace('  - tool:calendar\n', '  - tool:calendar\n  - tool:web_search                     # it only reads\n')
+    .replace(/  - use: gate:allow {2,}# archiving changes my mailbox\n    for: action:email.archive\n/, '');
+
+  function converting(onConverted: (id: string, source: string, added: unknown[]) => void, convertFiles = true): WatchingMissionRegistry {
+    return createMissionRegistry({
+      paths,
+      catalog: fakeCatalog(),
+      config: () => defaultConfig('Ada'),
+      codeManifests: CODE_MANIFESTS,
+      memory: { get: (k) => memory.get(k), set: (k, v) => void memory.set(k, v) },
+      convertFiles,
+      onConverted: (m, source, added) => onConverted(m.id, source, added),
+    });
+  }
+
+  it('writes the file once, with format: 2, the old defaults as gates, the comments and the same version', () => {
+    writeMission(EXAMPLE_ID, LEGACY);
+    const calls: unknown[][] = [];
+    const reg = converting((...a) => void calls.push(a));
+    reg.reload();
+    expect(reg.errors()).toEqual([]);
+    const text = readManifestText(EXAMPLE_ID);
+    expect(text.startsWith('format: 2\n')).toBe(true);
+    // Every line of the old file is still there, comments and alignment included.
+    for (const line of LEGACY.split('\n')) expect(text).toContain(line);
+    expect(text).toContain('  - use: gate:require_approval\n    for: action:email.archive\n  - use: gate:allow\n    for: action:web.search\n');
+    expect(versionInFile(EXAMPLE_ID)).toBe(3);
+    const m = reg.get(EXAMPLE_ID);
+    expect(m?.format).toBe(2);
+    expect(m?.version).toBe(3);
+    expect(calls).toEqual([
+      [EXAMPLE_ID, expect.stringContaining('manifest.yaml'), [
+        { use: 'gate:require_approval', for: 'action:email.archive' },
+        { use: 'gate:allow', for: 'action:web.search' },
+      ]],
+    ]);
+    // A second scan and a new registry do not write the file again, and do not raise the version.
+    reg.reload();
+    converting((...a) => void calls.push(a)).reload();
+    expect(calls).toHaveLength(1);
+    expect(readManifestText(EXAMPLE_ID)).toBe(text);
+    expect(versionInFile(EXAMPLE_ID)).toBe(3);
+  });
+
+  it('converts in memory only in a registry of the command line, and leaves the file as it is', () => {
+    writeMission(EXAMPLE_ID, LEGACY);
+    const calls: unknown[] = [];
+    const reg = converting(() => void calls.push(1), false);
+    reg.reload();
+    expect(reg.get(EXAMPLE_ID)?.format).toBe(2);
+    expect(reg.get(EXAMPLE_ID)?.gates).toContainEqual({ use: 'gate:allow', for: 'action:web.search' });
+    expect(readManifestText(EXAMPLE_ID)).toBe(LEGACY);
+    expect(calls).toEqual([]);
+  });
+
+  it('converts a legacy manifest that could not load at the first scan when it loads', () => {
+    writeMission(EXAMPLE_ID, LEGACY.replace('  - tool:gmail\n', '  - tool:gmail\n  - tool:unknown_thing\n'));
+    const calls: unknown[] = [];
+    const reg = converting(() => void calls.push(1));
+    reg.reload();
+    expect(reg.get(EXAMPLE_ID)).toBeUndefined();
+    expect(readManifestText(EXAMPLE_ID).startsWith('format:')).toBe(false);
+    // The user fixes the file by hand. The next scan loads it and converts it then.
+    writeFileSync(paths.manifestFile(EXAMPLE_ID), LEGACY);
+    reg.reload();
+    expect(reg.get(EXAMPLE_ID)?.format).toBe(2);
+    expect(readManifestText(EXAMPLE_ID).startsWith('format: 2\n')).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('converts the text of an edit and the manifest of an install that have no format', () => {
+    registry.reload();
+    const created = registry.create(draft({ gates: [{ use: 'gate:allow', for: 'action:web.search' }] }));
+    expect(created.format).toBe(2);
+    const legacyText = readManifestText(created.id).replace(/^format: 2\n/m, '');
+    const edited = registry.editText(created.id, legacyText);
+    expect(edited.format).toBe(2);
+    expect(edited.gates).toContainEqual({ use: 'gate:allow', for: 'action:web.fetch' });
   });
 });

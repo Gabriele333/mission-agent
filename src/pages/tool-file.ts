@@ -16,7 +16,7 @@ import {
 
 /**
  * The files of an own tool in the Settings page (chapter 5.4): the shared file of a tool, and the
- * copy of a tool into `tools/`, from a folder or from a shared file. The page shows what will be
+ * copy of a tool into `library/tools/`, from a folder or from a shared file. The page shows what will be
  * copied first, and the copy refuses when the files changed since.
  */
 
@@ -126,7 +126,7 @@ export function readToolFile(raw: unknown, check: IdCheck): Result<{ preview: To
   };
 }
 
-/** Builds the shared zip file of an own tool in `tools/<name>`. */
+/** Builds the shared zip file of an own tool in `library/tools/<name>`. */
 export function buildToolFile(dir: string, declaration: ToolDeclaration, programVersion: string, now: Date = new Date()): Result<BuiltShare> {
   const read = readToolFolder(dir);
   if (!read.ok) return { ok: false, error: read.problem };
@@ -140,7 +140,7 @@ export function buildToolFile(dir: string, declaration: ToolDeclaration, program
 }
 
 /**
- * Copies a tool into `tools/<name>`: first into a new folder in `state/`, then moved there in one
+ * Copies a tool into `library/tools/<name>`: first into a new folder in `state/`, then moved there in one
  * step, so a failed copy leaves no half folder. The source is either a folder or the files of a
  * shared tool. Refuses when the files do not match the fingerprint that the page showed.
  */
@@ -152,7 +152,7 @@ export function installTool(
 ): Result<{ files: number }> {
   if (!isToolName(name)) return { ok: false, error: `${name} is not the name of a tool.` };
   const target = paths.toolDir(name);
-  if (existsSync(target)) return { ok: false, error: `The folder tools/${name} already exists. Nothing was copied.` };
+  if (existsSync(target)) return { ok: false, error: `The folder library/tools/${name} already exists. Nothing was copied.` };
   mkdirSync(paths.stateDir, { recursive: true });
   const stage = mkdtempSync(join(paths.stateDir, 'tool-'));
   const staged = join(stage, name);

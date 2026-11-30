@@ -61,7 +61,10 @@ function draft(overrides: Partial<ManifestDraft> = {}): ManifestDraft {
     tools: ['tool:web_search'],
     context: { instructions: 'You curate my news.\nDone well means: five good links.\n' },
     signals: ['signal:message.rated'],
-    gates: [{ use: 'gate:require_approval', for: 'action:email.send', note: 'ask me first' }],
+    gates: [
+      { use: 'gate:allow', for: 'action:web.search' },
+      { use: 'gate:require_approval', for: 'action:email.send', note: 'ask me first' },
+    ],
     ...overrides,
   };
 }
@@ -495,10 +498,13 @@ describe('the overview note (§E.2.3)', () => {
         '',
         '## Tools',
         '',
-        '- `tool:web_search`',
+        'Each tool with its operations that are on: Allowed runs with no approval, and Ask waits for the approval of the user. Every other operation is off.',
+        '',
+        '- `tool:web_search`: `action:web.search` Allowed.',
         '',
         '## Gates',
         '',
+        '- `action:web.search` runs with no approval.',
         '- `action:email.send` asks for approval. Note: ask me first',
         '',
         '## Signals',

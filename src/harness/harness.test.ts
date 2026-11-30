@@ -462,7 +462,7 @@ describe('approvals hold no secret value (§A.5, §G)', () => {
       tools: ['tool:shell'],
       context: { instructions: 'Test.' },
       signals: [],
-      gates: [],
+      gates: [{ use: 'gate:require_approval', for: 'action:shell.run' }],
     });
     await h.settle();
     const stream = await chatStream(h);
@@ -594,6 +594,26 @@ describe('the check for a newer release (chapter 7.4)', () => {
 describe('own tools (chapter 7.6)', () => {
   const WORD_KEY = 'credential:word_count.key';
 
+  it('moves tools/ of an earlier version into library/ before it loads the own tools, and keeps a clash (§E.2.3)', async () => {
+    agentYaml();
+    const paths = pathsFor(root);
+    copyExampleTool(paths.legacyToolsDir);
+    const h = make({ secrets: createMemorySecretStore({ [WORD_KEY]: 'k' }) });
+    await h.start();
+    expect(logs).toContain('Moved tools/ to library/tools/.');
+    expect(existsSync(join(paths.toolsDir, 'word_count', 'tool.json'))).toBe(true);
+    expect(h.ownTools().loaded.map((t) => t.id)).toEqual(['tool:word_count']);
+    expect(h.libraryClashes()).toEqual([]);
+    await h.stop();
+    // An entry of the old folder whose name library/ has already stays, and the Settings page shows it.
+    copyExampleTool(paths.legacyToolsDir);
+    const again = make({ secrets: createMemorySecretStore({ [WORD_KEY]: 'k' }) });
+    await again.start();
+    expect(again.libraryClashes()).toEqual([expect.objectContaining({ folder: 'tools', name: 'word_count' })]);
+    expect(again.ownTools().loaded.map((t) => t.id)).toEqual(['tool:word_count']);
+    expect(existsSync(join(paths.legacyToolsDir, 'word_count'))).toBe(true);
+  });
+
   it('starts with a broken tool, tells the user, and keeps the mission that lists it from loading', async () => {
     agentYaml();
     const paths = pathsFor(root);
@@ -611,7 +631,7 @@ describe('own tools (chapter 7.6)', () => {
     expect(h.ownTools().loaded.map((t) => t.id)).toEqual(['tool:word_count']);
     expect(h.ownTools().broken).toEqual([expect.objectContaining({ name: 'broken', reason: 'The module index.mjs could not be loaded: cannot start' })]);
     expect(h.catalogs.tools.toolIds()).toContain('tool:word_count');
-    expect(logs.some((l) => l.includes('Refused the own tool in tools/broken'))).toBe(true);
+    expect(logs.some((l) => l.includes('Refused the own tool in library/tools/broken'))).toBe(true);
     expect(h.registry.get(id)).toBeUndefined();
     expect(h.registry.errors().map((e) => e.message).join('\n')).toContain('tools[0] "tool:broken" is not loaded: the tool is broken: The module index.mjs could not be loaded');
   });
@@ -643,7 +663,10 @@ describe('own tools (chapter 7.6)', () => {
       tools: ['tool:word_count'],
       context: { instructions: 'Count words.' },
       signals: [],
-      gates: [],
+      gates: [
+        { use: 'gate:allow', for: 'action:text.count' },
+        { use: 'gate:require_approval', for: 'action:text.save_count' },
+      ],
     });
     await h.settle();
     const stream = await chatStream(h);
@@ -677,7 +700,10 @@ describe('own tools (chapter 7.6)', () => {
       tools: ['tool:word_count'],
       context: { instructions: 'Count words.' },
       signals: [],
-      gates: [],
+      gates: [
+        { use: 'gate:allow', for: 'action:text.count' },
+        { use: 'gate:require_approval', for: 'action:text.save_count' },
+      ],
     });
     await h.settle();
     h.handleEvent(m.id, { triggerId: 'trigger:cron', key: 'k1', time: new Date().toISOString(), summary: 'The timer fired.', data: {} });

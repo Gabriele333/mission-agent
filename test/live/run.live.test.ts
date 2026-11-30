@@ -97,8 +97,21 @@ const toolCatalog: ToolCatalog = {
 
 const codeCatalog: CodeCatalog = {
   toolIds: () => ['tool:web_search', 'tool:web_fetch', 'tool:mission_registry'],
+  // No listed tool has an operation in this test. The registry actions are named by the gates of the mission admin.
+  toolOperations: () => [],
   triggerIds: () => ['trigger:chat'],
-  actionIds: () => ['action:flag.set', 'action:registry.create', 'action:registry.edit', 'action:registry.freeze', 'action:registry.delete'],
+  actionIds: () => [
+    'action:flag.set',
+    'action:registry.create',
+    'action:registry.edit',
+    'action:registry.freeze',
+    'action:registry.delete',
+    'action:registry.list',
+    'action:registry.read',
+    'action:catalog.list',
+    'action:library.list',
+    'action:library.read',
+  ],
   toolReservedFor: (id) => (id === 'tool:mission_registry' ? ['sys-mission-admin'] : undefined),
   validateTriggerParams: () => null,
 };

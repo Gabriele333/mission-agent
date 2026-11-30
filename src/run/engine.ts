@@ -2,6 +2,7 @@ import type { CanUseTool, HookCallback, HookJSONOutput, Options, PermissionResul
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
+import { convertLegacy, operationState } from '../manifest/access.js';
 import { pathsFor, type Paths } from '../paths.js';
 import { MissingCredentialError, MODEL_API_KEY, type SecretCache } from '../secrets/index.js';
 import {
@@ -335,6 +336,23 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     return tools;
   }
 
+  /**
+   * The names that the SDK gives the operations that are off for the mission, in a tool that the
+   * manifest lists (§D.3). The run leaves them out of the tools the model sees. The gate still
+   * refuses each of them, also when the access changes during the run.
+   */
+  function offToolNames(given: Manifest): string[] {
+    const operationsOf = (id: string) => deps.tools.get(id)?.operations;
+    const manifest = convertLegacy(given, operationsOf).manifest;
+    const out = new Set<string>();
+    for (const id of manifest.tools) {
+      for (const op of deps.tools.get(id)?.operations ?? []) {
+        if (operationState(manifest, id, op.action) === 'off') out.add(op.sdkToolName);
+      }
+    }
+    return [...out].sort();
+  }
+
   /** A digest of the credentials that the tools of a mission get, so a changed value is noticed. It holds no value. */
   function credentialDigest(manifest: Manifest): string {
     const hash = createHash('sha256');
@@ -395,7 +413,10 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     const configDir = configDirFor(deps.paths, deps.sdkConfigDir);
     const asks = new Map<string, { toolName: string; input: Record<string, unknown>; decision: GateDecision }>();
 
-    /** The gate with the mission's current manifest, so a freeze during the run takes effect at once. */
+    /**
+     * The gate with the mission's current manifest, read from the registry for each call, so a
+     * freeze or an operation switched off during the run takes effect at the next call (§D.3).
+     */
     const checkGate = (call: ToolCall): GateDecision => {
       const current = deps.registry.get(missionId);
       if (current === undefined) return { decision: 'deny', message: 'The tool call is refused: the mission no longer exists.' };
@@ -442,6 +463,12 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
         if (entry.stopReason !== undefined && answer.kind === 'approved') {
           return { behavior: 'deny', message: 'The run was stopped, so the action did not run.' };
         }
+        if (answer.kind === 'approved') {
+          // The access may have changed while the call waited, such as an operation that the user
+          // switched off. The current manifest decides (§D.3).
+          const again = checkGate({ toolName, input, toolUseId: opts.toolUseID });
+          if (again.decision === 'deny') return { behavior: 'deny', message: again.message };
+        }
         return permissionFor(answer, decision.action, input);
       } catch (err) {
         return { behavior: 'deny', message: `The action is refused: the approval step failed (${errorText(err)}).` };
@@ -460,6 +487,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
         loaded: a.loaded,
         paths: runPaths,
         provisions: a.provisions,
+        hiddenTools: offToolNames(manifest),
         ...(a.sessionId !== undefined ? { resume: a.sessionId } : {}),
         ...(a.apiKey !== undefined ? { modelApiKey: a.apiKey } : {}),
         sdkConfigDir: configDir,
@@ -865,6 +893,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
       loaded,
       paths: runPaths,
       provisions,
+      hiddenTools: offToolNames(manifest),
       ...(plan.sessionId !== undefined ? { resume: plan.sessionId } : {}),
       ...(apiKey !== undefined ? { modelApiKey: apiKey } : {}),
       sdkConfigDir: configDir,

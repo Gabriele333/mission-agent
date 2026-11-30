@@ -4,6 +4,19 @@ import { EFFORTS } from '../config/index.js';
 import type { Harness } from '../harness/index.js';
 import { findLibraryMission, readLibrary } from '../library/library.js';
 import {
+  accessLines,
+  actionLabel,
+  convertLegacy,
+  gateState,
+  isChangingAction,
+  isLegacyManifest,
+  operationState,
+  strictestGate,
+  type AccessChange,
+  type AccessState,
+  type OperationsOf,
+} from '../manifest/access.js';
+import {
   CODE_ONLY_SYSTEM_IDS,
   displayName,
   generateMissionId,
@@ -18,7 +31,8 @@ import {
 import { programVersion } from '../program.js';
 import type { RouteHandler, RouteRequest, RouteResponse } from '../server/index.js';
 import { CHAT_TRIGGER_ID, CRON_TRIGGER_ID } from '../triggers/index.js';
-import type { Manifest, ManifestDraft, MissionId, MissionStatus } from '../types.js';
+import { alwaysAsks } from '../safety/index.js';
+import type { Manifest, ManifestDraft, MissionId, MissionStatus, ToolOperation } from '../types.js';
 import { nextTimerRun } from './dashboard-data.js';
 import { bodyObject, errorText, fail } from './http.js';
 import {
@@ -46,6 +60,7 @@ import { checkDeclaration, toolName } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
 import type { PageRoute } from './setup-routes.js';
 import { sendBuiltShare } from './share-file.js';
+import { AccessError, accessLocked, applyAccess, newChangingAllows, offeredTo, operationsFor, operationsOf, parseChanges } from './tool-access.js';
 
 /**
  * The routes of the Missions section of the Settings page (§5.2). The user acts in person, behind
@@ -72,6 +87,18 @@ export const IMPORT_RAW_BODY = { types: ['application/zip'], maxBytes: MAX_SHARE
 
 const STATUSES: MissionStatus[] = ['active', 'frozen', 'archived'];
 
+type ToolKind = 'builtin' | 'own' | 'mcp';
+/** The order of the groups of the Access tab. */
+const KIND_ORDER: readonly ToolKind[] = ['builtin', 'own', 'mcp'];
+
+/**
+ * The shortcuts of the Access tab for one tool: `reads` sets every reading operation to Allowed and
+ * every changing one to Off, `changes-ask` sets the reading ones to Allowed and the changing ones to
+ * Ask, and `off` sets every operation to Off.
+ */
+export const SHORTCUTS = ['reads', 'changes-ask', 'off'] as const;
+type Shortcut = (typeof SHORTCUTS)[number];
+
 /**
  * The order of the list (§5.2): the system missions first, in a fixed order, then the others by
  * their display name. Case does not count, and a number in a name is read as a number.
@@ -89,17 +116,31 @@ function startOfMonth(now: Date): Date {
   return new Date(now.getFullYear(), now.getMonth(), 1);
 }
 
-/** The actions of the `gate:allow` rules in `next` that `before` does not have. */
-export function addedAllows(before: Pick<Manifest, 'gates'> | undefined, next: { gates?: unknown }): string[] {
-  const had = new Set((before?.gates ?? []).filter((g) => g.use === 'gate:allow').map((g) => g.for));
-  const list = Array.isArray(next.gates) ? (next.gates as { use?: unknown; for?: unknown }[]) : [];
-  return list.filter((g) => g?.use === 'gate:allow' && typeof g.for === 'string' && !had.has(g.for)).map((g) => g.for as string);
+/**
+ * The actions that `next` allows with no approval, that change something, and that `before` does not
+ * allow. A legacy manifest is converted first, as the registry converts it, so an operation that only
+ * reads and gets `gate:allow` from the old default is not named. An action that no listed tool
+ * declares counts as changing (§D.3).
+ */
+export function changingAllows(before: Manifest, next: Manifest, ops: OperationsOf): string[] {
+  const b = convertLegacy(before, ops).manifest;
+  const n = convertLegacy(next, ops).manifest;
+  const out = new Set<string>();
+  for (const g of n.gates) {
+    if (g.use !== 'gate:allow' || gateState(n.gates, g.for) !== 'allowed' || !isChangingAction(n, g.for, ops)) continue;
+    const had = gateState(b.gates, g.for) === 'allowed' && b.tools.some((t) => (ops(t) ?? []).some((o) => o.action === g.for));
+    if (!had) out.add(g.for);
+  }
+  return [...out];
 }
 
-/** The fields of a form of the page, as a draft of the registry. Null means "not set". */
+/**
+ * The fields of a form of the page, as a draft of the registry. Null means "not set". The form has
+ * no tools and no gates: the Access tab sets them (§5.2). A form that sends them is not followed.
+ */
 function draftOf(input: Record<string, unknown>): Partial<ManifestDraft> {
   const out: Record<string, unknown> = {};
-  for (const key of ['name', 'description', 'triggers', 'tools', 'gates', 'signals', 'model', 'effort', 'limits'] as const) {
+  for (const key of ['name', 'description', 'triggers', 'signals', 'model', 'effort', 'limits'] as const) {
     if (!(key in input)) continue;
     const v = input[key];
     out[key] = v === null || v === '' ? undefined : v;
@@ -269,18 +310,15 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const body = bodyObject(req.body);
     const input = bodyObject(body?.manifest);
     if (input === undefined) return fail(res, 400, 'The body must be {"manifest": {...}}.');
+    // A new mission starts with no tool. The user gives it access in the Access tab (§5.2).
     const draft = draftOf(input);
-    const allows = addedAllows(undefined, draft);
-    if (allows.length > 0 && body?.confirmAllow !== true) {
-      return fail(res, 409, 'The mission has gate:allow. Confirm it first.', { needsConfirm: true, allows });
-    }
     let created: Manifest;
     try {
-      created = h.registry.create({ signals: [], gates: [], tools: [], triggers: [], ...draft } as ManifestDraft);
+      created = h.registry.create({ signals: [], triggers: [], ...draft, tools: [], gates: [] } as ManifestDraft);
     } catch (err) {
       return registryFail(res, err, 'The mission');
     }
-    record('create', created.id, `Created the mission ${created.name}.${allows.length > 0 ? ` It has gate:allow for ${allows.join(', ')}.` : ''}`);
+    record('create', created.id, `Created the mission ${created.name}. It has no tools yet.`);
     const notice = await changed();
     res.json({ ok: true, mission: summaryOf(created), notice: notice ?? null });
   };
@@ -298,7 +336,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (found === undefined) return fail(res, 404, `The mission library has no mission "${name}".`);
     let added: Manifest;
     try {
-      added = h.registry.install(found.dir);
+      // A mission of the library comes as it is published. The registry refuses a gate:allow of a changing operation in it.
+      added = h.registry.install(found.dir, { access: { kind: 'keep' } });
     } catch (err) {
       return registryFail(res, err, 'The mission');
     }
@@ -316,11 +355,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const input = bodyObject(body?.manifest);
     if (input === undefined) return fail(res, 400, 'The body must be {"manifest": {...}}.');
     if (isSystemMissionId(m.id) && !editable(m.id)) return fail(res, 409, `${displayName(m)} is a system mission whose manifest is part of the program. It cannot be edited here.`);
+    // The patch has no tools and no gates, so the ones of the manifest stay as they are.
     const patch = draftOf(input);
-    const allows = addedAllows(m, patch);
-    if (allows.length > 0 && body?.confirmAllow !== true) {
-      return fail(res, 409, 'The change adds gate:allow. Confirm it first.', { needsConfirm: true, allows });
-    }
     let edited: Manifest;
     try {
       edited = h.registry.edit(m.id, patch, { systemFile: true });
@@ -328,7 +364,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       return registryFail(res, err, 'The change');
     }
     if (edited.version === m.version) return res.json({ ok: true, unchanged: true, mission: summaryOf(edited) });
-    record('edit', m.id, `Edited ${edited.name} with the form. Now version ${edited.version}.${allows.length > 0 ? ` Added gate:allow for ${allows.join(', ')}.` : ''}`);
+    record('edit', m.id, `Edited ${edited.name} with the form. Now version ${edited.version}.`);
     const notice = await changed();
     res.json({ ok: true, mission: summaryOf(edited), notice: notice ?? null });
   };
@@ -340,12 +376,12 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const text = body?.text;
     if (typeof text !== 'string') return fail(res, 400, 'The body must be {"text": "<the manifest as YAML>"}.');
     if (!editable(m.id) && isSystemMissionId(m.id)) return fail(res, 409, `${displayName(m)} is a system mission whose manifest is part of the program. It cannot be edited here.`);
-    // The registry checks the whole text. The page first learns whether it adds a gate:allow.
+    // The registry checks the whole text. The page first learns whether it allows a changing operation with no approval.
     const parsed = parseManifest(text, 'manifest.yaml');
     if (parsed.ok) {
-      const allows = addedAllows(m, parsed.manifest);
+      const allows = changingAllows(m, parsed.manifest, operationsOf(h));
       if (allows.length > 0 && body?.confirmAllow !== true) {
-        return fail(res, 409, 'The change adds gate:allow. Confirm it first.', { needsConfirm: true, allows });
+        return fail(res, 409, 'The change allows an operation that changes something, with no approval. Confirm it first.', { needsConfirm: true, allows });
       }
     }
     let edited: Manifest;
@@ -355,10 +391,132 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       return registryFail(res, err, 'The text');
     }
     if (edited.version === m.version) return res.json({ ok: true, unchanged: true, mission: summaryOf(edited) });
-    const allows = addedAllows(m, edited);
-    record('edit-text', m.id, `Edited ${edited.name} as text. Now version ${edited.version}.${allows.length > 0 ? ` Added gate:allow for ${allows.join(', ')}.` : ''}`);
+    const allows = changingAllows(m, edited, operationsOf(h));
+    record('edit-text', m.id, `Edited ${edited.name} as text. Now version ${edited.version}.${allows.length > 0 ? ` Allowed with no approval: ${allows.join(', ')}.` : ''}`);
     const notice = await changed();
     res.json({ ok: true, mission: summaryOf(edited), notice: notice ?? null });
+  };
+
+  // ------------------------------------------------------------ access
+
+  /** The kind of a tool of the library, for the groups of the Access tab. */
+  function kindOf(id: string): ToolKind {
+    if (h.builtinToolIds().includes(id)) return 'builtin';
+    return connectionNameOf(id) !== undefined ? 'mcp' : 'own';
+  }
+
+  /** The address of the page of a tool in the library. */
+  function linkOf(id: string, kind: ToolKind): string | null {
+    const name = kind === 'mcp' ? connectionNameOf(id) : toolName(id);
+    if (name === undefined) return null;
+    return kind === 'mcp' ? `/settings/library/mcp/${name}` : `/settings/library/tools/${name}`;
+  }
+
+  /**
+   * The access of a mission to every tool that it may be given, grouped by kind (§5.2). A tool that
+   * the manifest lists and that this agent does not have now, such as an own tool that waits for a
+   * restart, is named apart: every operation of it is off.
+   */
+  function accessOf(m: Manifest) {
+    const tools = h.catalogs.tools;
+    const converted = convertLegacy(m, operationsOf(h)).manifest;
+    const rows = tools
+      .toolIds()
+      .filter((id) => offeredTo(h, m, id))
+      .map((id) => {
+        const def = tools.get(id);
+        const kind = kindOf(id);
+        return {
+          id,
+          kind,
+          link: linkOf(id, kind),
+          listed: m.tools.includes(id),
+          locked: accessLocked(h, m, id),
+          blocked: def?.blocked ?? null,
+          operations: operationsFor(h, m, id, def?.operations ?? []).map((o) => ({
+            ...o,
+            // A gate:deny written by hand shows as Off. Its note stays until the operation is switched on.
+            denied: strictestGate(converted.gates, o.action)?.kind === 'gate:deny',
+          })),
+        };
+      })
+      .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const unknown = m.tools
+      .filter((id) => tools.get(id) === undefined)
+      .map((id) => {
+        const kind = kindOf(id);
+        return { id, kind, link: linkOf(id, kind) };
+      });
+    return {
+      locked: editable(m.id) ? null : 'This system mission is part of the program. The page shows its access and changes nothing of it.',
+      legacy: isLegacyManifest(m),
+      tools: rows,
+      unknown,
+    };
+  }
+
+  /** The changes of a shortcut of the Access tab for one tool. */
+  function shortcutChanges(ops: readonly ToolOperation[], shortcut: Shortcut): AccessChange[] {
+    const effects = new Map<string, 'read' | 'change'>();
+    for (const o of ops) if (effects.get(o.action) !== 'change') effects.set(o.action, o.effect);
+    return [...effects].map(([action, effect]) => {
+      if (shortcut === 'off') return { action, state: 'off' as const };
+      if (effect === 'read') return { action, state: 'allowed' as const };
+      return { action, state: shortcut === 'reads' ? ('off' as const) : ('ask' as const) };
+    });
+  }
+
+  const getAccess: RouteHandler = (req, res) => {
+    const m = missionOf(req, res);
+    if (m === undefined) return;
+    res.json({ mission: summaryOf(m), access: accessOf(m) });
+  };
+
+  const postAccess: RouteHandler = async (req, res) => {
+    const m = missionOf(req, res);
+    if (m === undefined) return;
+    const body = bodyObject(req.body);
+    const toolId = body?.toolId;
+    if (typeof toolId !== 'string' || toolId === '') {
+      return fail(res, 400, 'The body must be {"toolId": "tool:<name>", "changes": [{"action", "state"}]}, or {"toolId", "shortcut"}.');
+    }
+    const def = h.catalogs.tools.get(toolId);
+    if (def === undefined || !offeredTo(h, m, toolId)) return fail(res, 404, `There is no tool ${toolId} that ${displayName(m)} can be given now.`);
+    const locked = accessLocked(h, m, toolId);
+    if (locked !== null) return fail(res, 409, `${displayName(m)}: ${locked} Its access cannot be changed here.`);
+    let changes: AccessChange[];
+    try {
+      if (body?.shortcut !== undefined) {
+        if (!(SHORTCUTS as readonly unknown[]).includes(body.shortcut)) throw new AccessError(`The shortcut must be one of ${SHORTCUTS.join(', ')}.`);
+        changes = shortcutChanges(def.operations, body.shortcut as Shortcut);
+      } else {
+        changes = parseChanges(body?.changes);
+      }
+    } catch (err) {
+      if (err instanceof AccessError) return fail(res, 400, err.message, { problems: err.problems });
+      throw err;
+    }
+    const allows = newChangingAllows(h, m, toolId, changes);
+    if (allows.length > 0 && body?.confirmAllow !== true) {
+      return fail(res, 409, 'The change allows an operation that changes something, with no approval. Confirm it first.', { needsConfirm: true, allows });
+    }
+    let result: Awaited<ReturnType<typeof applyAccess>>;
+    try {
+      result = await applyAccess(h, m.id, toolId, changes, 'missions');
+    } catch (err) {
+      if (err instanceof AccessError) return fail(res, 400, err.message, { problems: err.problems });
+      return registryFail(res, err, 'The change of access');
+    }
+    const after = h.registry.get(m.id) ?? result.manifest;
+    res.json({
+      ok: true,
+      unchanged: result.manifest.version === m.version,
+      changes: result.changes,
+      added: result.added,
+      removed: result.removed,
+      mission: summaryOf(after),
+      access: accessOf(after),
+    });
   };
 
   // ------------------------------------------------------------ manage
@@ -514,30 +672,39 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
         existsSync(h.paths.toolDir(t.name)) ||
         existsSync(join(h.paths.archivedToolsDir, t.name));
       const problems = parsed.ok ? (parsed.declaration.id === t.id ? [] : [`Its tool.json declares ${parsed.declaration.id}.`]) : parsed.problems;
+      const operations: ToolOperation[] = parsed.ok ? parsed.declaration.operations.map((o) => ({ action: o.action, effect: o.effect })) : [];
       return {
         id: t.id,
         name: t.name,
         files: t.files.map((f) => ({ path: f.path, size: f.size })),
         exists,
         problems: exists ? [] : problems,
-        actions: parsed.ok ? parsed.declaration.operations.map((o) => o.action) : [],
+        actions: operations.map((o) => o.action),
+        operations,
         declarationText: decl?.content.toString('utf8') ?? null,
       };
     });
   }
 
+  type FileTool = ReturnType<typeof toolsOf>[number];
+
+  /** The keys of the manifest of a shared file, read loosely: the checks of the registry come at the import. */
+  function plainManifestOf(read: ReadShare): Record<string, unknown> {
+    try {
+      const plain: unknown = YAML.parse(read.manifestText);
+      return plain !== null && typeof plain === 'object' ? (plain as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+
   /**
    * The MCP servers that the shared mission lists and that are not connected here. A shared file
-   * never carries a connection (§5.2). The mission loads once the user connects each of them.
+   * never carries a connection (§5.2). A mission that keeps such a tool loads once the user connects
+   * each of them. Their actions come from the gates of the file, and count as changing.
    */
   function missingServersOf(read: ReadShare): { id: string; name: string; actions: string[] }[] {
-    let plain: unknown;
-    try {
-      plain = YAML.parse(read.manifestText);
-    } catch {
-      return [];
-    }
-    const obj = plain !== null && typeof plain === 'object' ? (plain as Record<string, unknown>) : {};
+    const obj = plainManifestOf(read);
     const tools = Array.isArray(obj.tools) ? obj.tools.filter((t): t is string => typeof t === 'string') : [];
     const gates = Array.isArray(obj.gates) ? obj.gates : [];
     const connected = new Set(h.mcp.state().connections.map((c) => c.name));
@@ -548,51 +715,97 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       const actions = gates
         .map((g) => (g !== null && typeof g === 'object' ? (g as Record<string, unknown>).for : undefined))
         .filter((a): a is string => typeof a === 'string' && a.startsWith(prefix));
-      return [{ id, name, actions }];
+      return [{ id, name, actions: [...new Set(actions)] }];
     });
   }
 
   /** The tool ids that the manifest of a shared file lists. */
   function listedToolsOf(read: ReadShare): string[] {
-    let plain: unknown;
-    try {
-      plain = YAML.parse(read.manifestText);
-    } catch {
-      return [];
-    }
-    const obj = plain !== null && typeof plain === 'object' ? (plain as Record<string, unknown>) : {};
+    const obj = plainManifestOf(read);
     const listed = Array.isArray(obj.tools) ? obj.tools.filter((t): t is string => typeof t === 'string') : [];
     return [...new Set(listed)];
   }
 
   /**
    * The own tools that the manifest lists, that the file does not hold, and whose folder is in
-   * tools/ here but is not loaded yet. The mission waits for the restart that loads them (§A.4).
+   * library/tools/ here but is not loaded yet. A mission that keeps one waits for the restart that loads it (§A.4).
    */
-  function waitingToolsOf(read: ReadShare): { id: string; actions: string[] }[] {
+  function waitingToolsOf(read: ReadShare): { id: string; actions: string[]; operations: ToolOperation[] }[] {
     const inFile = new Set(read.tools.map((t) => t.id));
     return listedToolsOf(read).flatMap((id) => {
       const name = toolName(id);
-      if (name === undefined || inFile.has(id) || h.catalogs.tools.get(id) !== undefined || h.builtinToolIds().includes(id)) return [];
+      if (name === undefined || connectionNameOf(id) !== undefined || inFile.has(id) || h.catalogs.tools.get(id) !== undefined || h.builtinToolIds().includes(id)) return [];
       if (!existsSync(join(h.paths.toolDir(name), 'tool.json'))) return [];
-      let actions: string[] = [];
+      let operations: ToolOperation[] = [];
       try {
         const parsed = checkDeclaration(JSON.parse(readFileSync(join(h.paths.toolDir(name), 'tool.json'), 'utf8')));
-        if (parsed.ok) actions = parsed.declaration.operations.map((o) => o.action);
+        if (parsed.ok) operations = parsed.declaration.operations.map((o) => ({ action: o.action, effect: o.effect }));
       } catch {
-        actions = [];
+        operations = [];
       }
-      return [{ id, actions }];
+      return [{ id, actions: operations.map((o) => o.action), operations }];
     });
   }
 
-  /** The tools that the manifest lists, that this agent does not have and that the file does not hold. */
-  function lackingToolsOf(read: ReadShare): string[] {
-    const inFile = new Set(read.tools.map((t) => t.id));
-    const waiting = new Set(waitingToolsOf(read).map((t) => t.id));
-    return listedToolsOf(read).filter(
-      (id) => h.catalogs.tools.get(id) === undefined && !h.builtinToolIds().includes(id) && connectionNameOf(id) === undefined && !inFile.has(id) && !waiting.has(id),
-    );
+  /**
+   * The operations of each tool for an import: the ones known here, then the ones of the own tools in
+   * the file, of the own tools that wait for a restart, and of the MCP servers that are not connected.
+   */
+  function importOperations(read: ReadShare, tools: readonly FileTool[]): OperationsOf {
+    const here = operationsOf(h);
+    const waiting = waitingToolsOf(read);
+    const servers = missingServersOf(read);
+    return (id) => {
+      const known = here(id);
+      if (known !== undefined) return known;
+      const inFile = tools.find((t) => t.id === id);
+      if (inFile !== undefined && inFile.operations.length > 0) return inFile.operations;
+      const w = waiting.find((x) => x.id === id);
+      if (w !== undefined) return w.operations;
+      const s = servers.find((x) => x.id === id);
+      if (s !== undefined) return s.actions.map((action) => ({ action, effect: 'change' as const }));
+      return undefined;
+    };
+  }
+
+  /** Where a tool that the shared mission lists comes from. */
+  function sourceOf(read: ReadShare, tools: readonly FileTool[], id: string): 'here' | 'in-file' | 'waiting' | 'not-connected' | 'missing' {
+    if (h.catalogs.tools.get(id) !== undefined) return 'here';
+    const inFile = tools.find((t) => t.id === id);
+    if (inFile !== undefined) return inFile.exists ? 'waiting' : 'in-file';
+    if (waitingToolsOf(read).some((x) => x.id === id)) return 'waiting';
+    if (missingServersOf(read).some((x) => x.id === id)) return 'not-connected';
+    return 'missing';
+  }
+
+  /**
+   * The access that the shared mission asks for: each tool it lists, with the state of each operation
+   * in the file and the state it gets here when the user ticks the tool. A legacy manifest gets its old
+   * defaults first (§D.3). Nothing is given without a tick: the mission arrives with every operation off.
+   */
+  function askedAccessOf(read: ReadShare, tools: readonly FileTool[]) {
+    const parsed = parseManifest(read.manifestText, 'manifest.yaml');
+    if (!parsed.ok) return { legacy: false, problems: parsed.errors, tools: [] };
+    const ops = importOperations(read, tools);
+    const m = convertLegacy(parsed.manifest, ops).manifest;
+    return {
+      legacy: isLegacyManifest(parsed.manifest),
+      problems: [] as string[],
+      tools: m.tools.map((id) => {
+        const declared = ops(id);
+        const seen = new Set<string>();
+        const operations = (declared ?? []).flatMap((o) => {
+          if (seen.has(o.action)) return [];
+          seen.add(o.action);
+          const inFile: AccessState = operationState(m, id, o.action, alwaysAsks(o.action));
+          // A gate:allow of a changing operation is lowered to Ask: the user decides it here (§5.2).
+          const whenTicked: AccessState = inFile === 'allowed' && o.effect === 'change' ? 'ask' : inFile;
+          const gate = strictestGate(m.gates, o.action);
+          return [{ action: o.action, label: actionLabel(o.action), effect: o.effect, inFile, whenTicked, note: gate?.kind === 'gate:require_approval' ? (gate.note ?? null) : null }];
+        });
+        return { id, kind: kindOf(id), source: sourceOf(read, tools, id), known: declared !== undefined, operations };
+      }),
+    };
   }
 
   /** Each layer of the file, with its number of files and its size. A layer that the file lacks is marked. */
@@ -633,17 +846,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       programVersion: read.programVersion,
       createdAt: read.createdAt,
       manifestText: read.manifestText,
-      removedAllows: read.removedAllows,
       files: [
         { path: 'manifest.yaml', size: Buffer.byteLength(read.manifestText) },
         ...read.files.map((f) => ({ path: f.path, size: f.size })),
         ...read.tools.flatMap((t) => t.files.map((f) => ({ path: `tools/${t.name}/${f.path}`, size: f.size }))),
       ],
       tools,
-      // Without the tools layer, these tools are not written, and the mission cannot be added (§A.4).
-      withoutTools: tools.filter((t) => !t.exists).map((t) => t.id),
-      // The manifest lists these tools, and neither this agent nor the file has them.
-      lackingTools: lackingToolsOf(read),
+      access: askedAccessOf(read, tools),
       missingServers: missingServersOf(read).map((x) => ({ id: x.id, name: x.name })),
       formatVersion: read.formatVersion,
       idTaken: takenId || !isValidMissionId(read.mission.id),
@@ -667,6 +876,15 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     return out;
   }
 
+  /** The tools that the user ticked to give the mission access, from the address. None by default. */
+  function accessAsked(req: RouteRequest, listed: readonly string[]): string[] | { error: string } {
+    const raw = req.query.get('access') ?? '';
+    const asked = [...new Set(raw.split(',').map((x) => x.trim()).filter((x) => x !== ''))];
+    const unknown = asked.filter((x) => !listed.includes(x));
+    if (unknown.length > 0) return { error: `The mission in the file does not list ${unknown.join(', ')}, so it cannot be given access to it.` };
+    return asked;
+  }
+
   const postImportPreview: RouteHandler = (req, res) => {
     const read = readShareFile(fileOf(req));
     if (!read.ok) return fail(res, 400, read.error);
@@ -679,14 +897,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const preview = previewOf(read.value);
     const layers = layersAsked(req, read.value);
     if ('error' in layers) return fail(res, 400, layers.error);
+    const ticked = accessAsked(req, listedToolsOf(read.value));
+    if ('error' in ticked) return fail(res, 400, ticked.error);
     const asked = req.query.get('name')?.trim() ?? '';
     const name = asked !== '' ? asked : preview.name;
     // An import always makes a new mission. It never replaces one.
     if (nameTaken(name)) {
       return fail(res, 409, `The name ${name} is taken by another mission here. Choose another name.`, { nameTaken: true });
-    }
-    if (preview.lackingTools.length > 0) {
-      return fail(res, 400, `The mission lists ${preview.lackingTools.join(', ')}, which this agent does not have and the file does not hold. Add the tool in Tools first.`, { lackingTools: preview.lackingTools });
     }
     // A taken id is never overwritten: the mission gets a new one.
     let id = read.value.mission.id;
@@ -695,12 +912,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       while (idTaken(id));
     }
     // Each own tool that is new here is code. The user types the ids of these tools to confirm (§5.2).
-    // Without the tools layer, no tool is written, and a mission that needs a new one is refused.
+    // Without the tools layer, no tool is written, and a tool that this agent lacks stays off.
     const tools = preview.tools;
     const fresh = layers.tools ? tools.filter((t) => !t.exists) : [];
-    if (!layers.tools && preview.withoutTools.length > 0) {
-      return fail(res, 400, `The mission lists ${preview.withoutTools.join(', ')}, which this agent does not have. Tick the tools to add them with the mission, or add them in Tools first.`, { withoutTools: preview.withoutTools });
-    }
     const broken = fresh.filter((t) => t.problems.length > 0);
     if (broken.length > 0) return fail(res, 400, `The tool ${broken[0]?.id} in the file cannot be added: ${broken[0]?.problems.join(' ')}`);
     const typed = (req.query.get('confirmTools') ?? '').split(',').map((x) => x.trim()).filter((x) => x !== '');
@@ -725,13 +939,14 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       }
       written.push(t.name);
     }
-    // A tool that is not loaded yet loads at the next start. The mission waits for it (§A.4).
+    // A tool that is not loaded yet loads at the next start. A mission that keeps it waits for it (§A.4).
+    const servers = missingServersOf(read.value).filter((x) => ticked.includes(x.id));
     const pendingTools = [
-      ...tools.filter((t) => (t.exists || layers.tools) && h.catalogs.tools.get(t.id) === undefined).map((t) => ({ id: t.id, actions: t.actions })),
+      ...tools.filter((t) => (t.exists || layers.tools) && h.catalogs.tools.get(t.id) === undefined).map((t) => ({ id: t.id, actions: t.actions, operations: t.operations })),
       // An own tool whose folder is here and waits for a restart, which the file does not hold.
       ...waitingToolsOf(read.value),
-      // An MCP server that is not connected here: the mission loads once the user connects it (§5.2).
-      ...missingServersOf(read.value).map((x) => ({ id: x.id, actions: x.actions })),
+      // An MCP server that is not connected here, and that the user ticked: the mission loads once the user connects it (§5.2).
+      ...servers.map((x) => ({ id: x.id, actions: x.actions })),
     ];
     const undoTools = () => {
       for (const n of written) rmSync(h.paths.toolDir(n), { recursive: true, force: true });
@@ -742,7 +957,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       const head = files.filter((f) => f.path === 'README.md' || f.path.startsWith('skills/'));
       writeSharedFiles(stage, [{ path: 'manifest.yaml', content: Buffer.from(text) }, ...head]);
       try {
-        added = h.registry.install(stage, { pendingTools });
+        // Nothing is given without a tick. A ticked tool keeps the access of the file, with a gate:allow of a changing operation lowered to Ask.
+        added = h.registry.install(stage, { pendingTools, access: ticked.length === 0 ? { kind: 'none' } : { kind: 'asked', tools: ticked } });
       } catch (err) {
         undoTools();
         return registryFail(res, err, 'The mission');
@@ -759,7 +975,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     } finally {
       rmSync(stage, { recursive: true, force: true });
     }
-    const allows = read.value.removedAllows;
+    const access = accessLines(added, importOperations(read.value, tools), alwaysAsks);
+    const waitingServers = servers.filter((x) => added.tools.includes(x.id)).map((x) => ({ id: x.id, name: x.name }));
+    const waitingOwn = pendingTools.filter((p) => connectionNameOf(p.id) === undefined).map((p) => p.id);
     const took = ['the manifest', ...LAYERS.filter((l) => layers[l]).map((l) => `the ${l}`)];
     const left = LAYERS.filter((l) => preview.layers[l].inFile && !layers[l]);
     record(
@@ -768,10 +986,10 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       `Added the mission ${added.name} from a shared file, with ${took.join(', ')}: ${files.length + 1} file(s).` +
         (left.length > 0 ? ` Left out ${left.map((l) => `the ${l}`).join(', ')}.` : '') +
         (id !== read.value.mission.id ? ` It got the new id ${id}.` : '') +
-        (allows.length > 0 ? ` Removed gate:allow for ${allows.join(', ')}.` : '') +
+        (access.length > 0 ? ` Access given: ${access.join('; ')}.` : ' It was given no access: every operation is off.') +
         (written.length > 0 ? ` Added the own tools ${fresh.map((t) => t.id).join(', ')}, which load at the next start.` : '') +
         (tools.some((t) => t.exists) ? ` Kept the tools that this agent has: ${tools.filter((t) => t.exists).map((t) => t.id).join(', ')}.` : '') +
-        (preview.missingServers.length > 0 ? ` It loads once these MCP servers are connected: ${preview.missingServers.map((x) => x.name).join(', ')}.` : ''),
+        (waitingServers.length > 0 ? ` It loads once these MCP servers are connected: ${waitingServers.map((x) => x.name).join(', ')}.` : ''),
     );
     for (const t of fresh) {
       h.recordChange({ source: 'settings', section: 'tools', action: 'add-from-mission-file', target: t.id, summary: `Added the own tool ${t.id} with the mission ${name}. It loads at the next start.` });
@@ -781,14 +999,15 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       ok: true,
       mission: summaryOf(added),
       layers,
-      removedAllows: allows,
+      access,
+      accessGiven: added.tools,
       newId: id !== read.value.mission.id,
       notice: notice ?? null,
       toolsAdded: fresh.map((t) => t.id),
       toolsKept: tools.filter((t) => t.exists).map((t) => t.id),
-      missingServers: preview.missingServers,
-      // Only an own tool waits for a restart. An MCP server loads when it is connected.
-      restart: pendingTools.length > preview.missingServers.length,
+      missingServers: waitingServers,
+      // An own tool that was written loads at the next start, and so does one that the mission keeps and that waits. An MCP server loads when it is connected.
+      restart: written.length > 0 || added.tools.some((t) => waitingOwn.includes(t)),
     });
   };
 
@@ -802,6 +1021,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     { method: 'GET', path: '/api/settings/missions/:id', handler: getOne },
     { method: 'POST', path: '/api/settings/missions/:id/edit', handler: postEdit },
     { method: 'POST', path: '/api/settings/missions/:id/text', handler: postText },
+    { method: 'GET', path: '/api/settings/missions/:id/access', handler: getAccess },
+    { method: 'POST', path: '/api/settings/missions/:id/access', handler: postAccess },
     { method: 'POST', path: '/api/settings/missions/:id/status', handler: postStatus },
     { method: 'POST', path: '/api/settings/missions/:id/stop', handler: postStop },
     { method: 'POST', path: '/api/settings/missions/:id/new-session', handler: postNewSession },

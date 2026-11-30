@@ -2,7 +2,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { formatIssues } from '../config/issues.js';
 import { EFFORTS } from '../config/schema.js';
-import type { Effort, GateKind, Manifest } from '../types.js';
+import { MANIFEST_FORMAT, type Effort, type GateKind, type Manifest } from '../types.js';
 import {
   ACTION_ID_RE,
   CORE_ID,
@@ -44,6 +44,7 @@ const positiveLimit = z.number().positive();
 
 /** The structure of a `manifest.yaml` file (§A.4). Rules that need the code catalog or the configuration are in validate.ts. */
 export const manifestSchema = z.strictObject({
+  format: z.literal(MANIFEST_FORMAT, { message: `must be ${MANIFEST_FORMAT}, the access rule of this version. Leave it out only in a manifest of an earlier version.` }).optional(),
   id: missionId,
   name: missionName,
   description: nonEmpty.refine((s) => !s.includes('\n'), { message: 'must be one line.' }),
@@ -101,6 +102,7 @@ export function checkManifestData(data: unknown): ParseResult {
   if (!result.success) return { ok: false, errors: formatIssues(result.error.issues, data) };
   const m = result.data;
   const manifest: Manifest = {
+    ...(m.format !== undefined ? { format: m.format } : {}),
     id: m.id,
     name: m.name,
     description: m.description,

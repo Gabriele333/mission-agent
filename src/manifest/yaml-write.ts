@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import YAML from 'yaml';
-import type { Manifest } from '../types.js';
+import type { GateRule, Manifest } from '../types.js';
+import { checkManifestData } from './schema.js';
 
 /** Keys that get an empty line before them, as in the example of §A.4. */
 const SECTION_KEYS = new Set(['triggers', 'tools', 'context', 'signals', 'gates', 'model', 'limits']);
@@ -8,6 +9,7 @@ const SECTION_KEYS = new Set(['triggers', 'tools', 'context', 'signals', 'gates'
 /** The manifest as a plain object, with the key order of the example in §A.4. */
 export function manifestToPlain(m: Manifest): Record<string, unknown> {
   const out: Record<string, unknown> = {
+    ...(m.format !== undefined ? { format: m.format } : {}),
     id: m.id,
     name: m.name,
     description: m.description,
@@ -87,8 +89,9 @@ export function bumpVersionText(text: string, version: number): string | null {
 
 /**
  * The text of a manifest file after a programmatic change. It keeps as much of the old text as it can:
- * the exact text when only scalar values change, the comments of untouched keys when the keys stay the same,
- * and a new file otherwise.
+ * the exact text when only scalar values change, and the comments of untouched keys otherwise. A key
+ * that is new is put in the place it has in the example of §A.4, and a key that is gone is removed.
+ * A new file is written only when the old text cannot be changed in place.
  */
 export function updateManifestText(oldText: string | undefined, m: Manifest): string {
   const plain = manifestToPlain(m);
@@ -97,24 +100,99 @@ export function updateManifestText(oldText: string | undefined, m: Manifest): st
   if (doc.errors.length > 0 || !YAML.isMap(doc.contents)) return serializeManifest(m);
   const old = doc.toJS() as Record<string, unknown>;
   const newKeys = Object.keys(plain);
-  if (!isDeepStrictEqual(Object.keys(old).sort(), [...newKeys].sort())) return serializeManifest(m);
+  const sameKeys = isDeepStrictEqual(Object.keys(old).sort(), [...newKeys].sort());
 
   const changed = newKeys.filter((k) => !isDeepStrictEqual(old[k], plain[k]));
-  if (changed.length === 0) return oldText;
+  if (sameKeys && changed.length === 0) return oldText;
 
-  const scalarChanges: Record<string, string | number> = {};
-  let allScalar = true;
-  for (const k of changed) {
-    const v = plain[k];
-    if (typeof v === 'string' || typeof v === 'number') scalarChanges[k] = v;
-    else allScalar = false;
-  }
-  if (allScalar) {
-    const spliced = replaceTopLevelScalars(oldText, scalarChanges);
-    if (spliced !== null) return spliced;
+  if (sameKeys) {
+    const scalarChanges: Record<string, string | number> = {};
+    let allScalar = true;
+    for (const k of changed) {
+      const v = plain[k];
+      if (typeof v === 'string' || typeof v === 'number') scalarChanges[k] = v;
+      else allScalar = false;
+    }
+    if (allScalar) {
+      const spliced = replaceTopLevelScalars(oldText, scalarChanges);
+      if (spliced !== null) return spliced;
+    }
   }
 
-  for (const k of changed) doc.set(k, createNode(doc, k, plain[k]));
+  const map = doc.contents as YAML.YAMLMap;
+  for (const k of Object.keys(old)) if (!(k in plain)) doc.delete(k);
+  for (const [i, k] of newKeys.entries()) {
+    if (k in old) {
+      if (changed.includes(k)) doc.set(k, createNode(doc, k, plain[k]));
+      continue;
+    }
+    const pair = doc.createPair(k, createNode(doc, k, plain[k]));
+    if (SECTION_KEYS.has(k) && YAML.isScalar(pair.key)) pair.key.spaceBefore = true;
+    // After the nearest key before it in the order of §A.4, or first.
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const idx = map.items.findIndex((p) => YAML.isScalar(p.key) && p.key.value === newKeys[j]);
+      if (idx !== -1) {
+        at = idx + 1;
+        break;
+      }
+    }
+    if (at === 0 && map.items.length > 0) {
+      // A comment before the first key belongs to the top of the file, so it stays at the top.
+      const first = map.items[0]?.key;
+      if (YAML.isNode(first) && first.commentBefore !== undefined && first.commentBefore !== null && YAML.isScalar(pair.key)) {
+        pair.key.commentBefore = first.commentBefore;
+        first.commentBefore = undefined;
+      }
+    }
+    map.items.splice(at, 0, pair as YAML.Pair<unknown, unknown>);
+  }
   const out = doc.toString({ lineWidth: 0 });
   return parsesTo(out, plain) ? out : serializeManifest(m);
+}
+
+/**
+ * The text of a legacy manifest converted to format 2 (§D.3): `format: 2` as a new first line, and
+ * the added gates after the last gate of the file. Every other line stays as the user wrote it,
+ * comments and alignment included. Falls back to `updateManifestText` when that is not possible.
+ */
+export function convertManifestText(oldText: string, m: Manifest, added: readonly GateRule[]): string {
+  const fallback = () => updateManifestText(oldText, m);
+  const doc = YAML.parseDocument(oldText);
+  if (doc.errors.length > 0 || !YAML.isMap(doc.contents)) return fallback();
+  const old = doc.toJS() as Record<string, unknown>;
+  if ('format' in old) return fallback();
+  const render = (ind: string) => added.map((g) => `${ind}- use: ${g.use}\n${ind}  for: ${g.for}\n`).join('');
+  let text = oldText.endsWith('\n') ? oldText : `${oldText}\n`;
+  if (added.length > 0) {
+    const gates = doc.contents.get('gates', true);
+    if (gates === undefined) {
+      text = `${text}\ngates:\n${render('  ')}`;
+    } else if (YAML.isSeq(gates) && gates.range) {
+      if (gates.flow === true || gates.items.length === 0) {
+        if (gates.items.length > 0) return fallback();
+        // `gates: []`, maybe with a comment after it: the list goes, and the items follow the line.
+        const [start, end] = gates.range;
+        const lineEnd = text.indexOf('\n', end);
+        const head = text.slice(0, start).replace(/[ \t]+$/, '') + text.slice(end, lineEnd);
+        text = `${head}\n${render('  ')}${text.slice(lineEnd + 1)}`;
+      } else {
+        const first = gates.items[0] as YAML.Node | undefined;
+        if (first?.range === undefined || first.range === null) return fallback();
+        const lineStart = text.lastIndexOf('\n', first.range[0]) + 1;
+        const dash = text.indexOf('-', lineStart);
+        if (dash === -1 || dash > first.range[0]) return fallback();
+        const ind = ' '.repeat(dash - lineStart);
+        const lineEnd = text.indexOf('\n', gates.range[1] - 1);
+        const at = lineEnd === -1 ? text.length : lineEnd + 1;
+        text = `${text.slice(0, at)}${render(ind)}${text.slice(at)}`;
+      }
+    } else {
+      return fallback();
+    }
+  }
+  text = `format: ${m.format ?? 2}\n${text}`;
+  // A list that the old file leaves out, such as `signals`, is empty in the manifest, so the check reads the text as a manifest.
+  const back = checkManifestData(YAML.parse(text));
+  return back.ok && isDeepStrictEqual(manifestToPlain(back.manifest), manifestToPlain(m)) ? text : fallback();
 }

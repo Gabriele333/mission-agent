@@ -10,6 +10,26 @@ export {
   RESERVED_MISSION_NAMES,
   SYSTEM_MISSION_IDS,
 } from './ids.js';
+export {
+  ACCESS_STATES,
+  ACCESS_WORDS,
+  accessLines,
+  actionLabel,
+  actionsOf,
+  convertLegacy,
+  gateState,
+  isChangingAction,
+  isLegacyManifest,
+  legacyDefaults,
+  operationState,
+  setToolAccess,
+  strictestGate,
+  toolAccess,
+  type AccessChange,
+  type AccessState,
+  type OperationAccess,
+  type OperationsOf,
+} from './access.js';
 export { isOverviewNoteOf, missionsIndexText, OVERVIEW_LINE, overviewNoteText } from './overview.js';
 export {
   createMissionRegistry,
@@ -17,7 +37,9 @@ export {
   MissionNotFoundError,
   SystemMissionError,
   type FolderMoves,
+  type InstallAccess,
   type MissionRegistryOptions,
+  type PendingTool,
   type WatchingMissionRegistry,
 } from './registry.js';
 export { GATE_KINDS, manifestSchema, parseManifest, type ParseResult } from './schema.js';

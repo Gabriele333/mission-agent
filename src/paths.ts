@@ -67,17 +67,26 @@ export interface Paths {
   sdkConfigDir: string;
   /** The port and the token of the local connection (§J.3). */
   serverFile: string;
-  /** The user's own tools, one folder per tool (chapter 7.6). It may not exist. */
+  /**
+   * What the agent owns and missions can be given: `library/` (§E.2.3). It holds `tools/` and
+   * `mcp-servers/`. No run can read it.
+   */
+  libraryDir: string;
+  /** The user's own tools, one folder per tool: `library/tools/` (chapter 7.6). It may not exist. */
   toolsDir: string;
+  /** Where the own tools were before version 0.2.10: `tools/`. The harness moves it at its start. */
+  legacyToolsDir: string;
   /** What the user archived in the Settings page. No run can read it (§E.2.3). */
   archiveDir: string;
   /** Archived own tools, which the harness does not load (chapter 5.4). */
   archivedToolsDir: string;
-  /** The folder of one own tool: `tools/<name>`. */
+  /** The folder of one own tool: `library/tools/<name>`. */
   toolDir(name: string): string;
-  /** The MCP servers that the user connected, one file each (§A.5). It may not exist. */
+  /** The MCP servers that the user connected, one file each: `library/mcp-servers/` (§A.5). It may not exist. */
   mcpServersDir: string;
-  /** The file of one connected MCP server: `mcp-servers/<name>.json`. */
+  /** Where the connected MCP servers were before version 0.2.10: `mcp-servers/`. The harness moves it at its start. */
+  legacyMcpServersDir: string;
+  /** The file of one connected MCP server: `library/mcp-servers/<name>.json`. */
   mcpServerFile(name: string): string;
   /** Where each user mission's folder is, by id. The mission registry fills it (§A.4). */
   missionFolders: MissionFolders;
@@ -114,7 +123,9 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
   // A system mission's id starts with `sys-`, and its folder never moves (§4).
   const folderName = (id: MissionId) => (id.startsWith('sys-') ? id : (missionFolders.get(id) ?? id));
   const missionDir = (id: MissionId) => join(missionsDir, folderName(id));
-  const toolsDir = join(r, 'tools');
+  const libraryDir = join(r, 'library');
+  const toolsDir = join(libraryDir, 'tools');
+  const mcpServersDir = join(libraryDir, 'mcp-servers');
   const archiveDir = join(r, 'archive');
   return {
     root: r,
@@ -131,12 +142,15 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
     dbFile: join(stateDir, 'agent.db'),
     sdkConfigDir: join(stateDir, 'claude'),
     serverFile: join(stateDir, 'server'),
+    libraryDir,
     toolsDir,
+    legacyToolsDir: join(r, 'tools'),
     archiveDir,
     archivedToolsDir: join(archiveDir, 'tools'),
     toolDir: (name) => join(toolsDir, name),
-    mcpServersDir: join(r, 'mcp-servers'),
-    mcpServerFile: (name) => join(r, 'mcp-servers', `${name}.json`),
+    mcpServersDir,
+    legacyMcpServersDir: join(r, 'mcp-servers'),
+    mcpServerFile: (name) => join(mcpServersDir, `${name}.json`),
     missionFolders,
     missionFolderName: folderName,
     newMissionDir: (name) => join(missionsDir, name),

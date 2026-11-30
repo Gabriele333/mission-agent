@@ -91,7 +91,16 @@ export interface GateRule {
   note?: string;
 }
 
+/** The value of `format` in a manifest that follows the access rule of version 0.2.10 (§D.3). */
+export const MANIFEST_FORMAT = 2;
+
 export interface Manifest {
+  /**
+   * 2 for the access rule of §D.3: an operation with no gate is off. A manifest without it is a
+   * legacy manifest, written before version 0.2.10. The registry converts a legacy manifest when it
+   * loads it, so that every operation keeps the access it had.
+   */
+  format?: typeof MANIFEST_FORMAT;
   id: MissionId;
   name: string;
   description: string;
@@ -133,9 +142,18 @@ export interface FolderNote {
   message: string;
 }
 
+/** One operation of a tool, as the access rule needs it (§D.3). */
+export interface ToolOperation {
+  /** An action id, such as `action:email.send`. */
+  action: string;
+  effect: 'read' | 'change';
+}
+
 /** The ids of the code that a manifest can refer to. The registry validates against it. */
 export interface CodeCatalog {
   toolIds(): string[];
+  /** The operations of a tool, in the order of its declaration. Undefined for a tool that does not exist. */
+  toolOperations(toolId: string): ToolOperation[] | undefined;
   triggerIds(): string[];
   actionIds(): string[];
   /** Mission ids that may list the tool. Undefined means any mission. */
@@ -181,8 +199,21 @@ export interface MissionRegistry {
    * Adds a mission that comes with its own id and files, such as one of the mission library.
    * `sourceDir` holds its `manifest.yaml`, and optionally a `README.md` and a `skills/` folder.
    */
-  /** `pendingTools`: own tools written to `tools/` that load at the next start (chapter 7.6). */
-  install(sourceDir: string, options?: { pendingTools?: readonly { id: string; actions: string[] }[] }): Manifest;
+  /**
+   * `pendingTools`: own tools written to `library/tools/` that load at the next start (chapter 7.6).
+   * `access`: `keep` installs the gates as the file has them, except that a `gate:allow` of a
+   * changing operation is refused. `none` removes every gate and every tool, so the mission
+   * arrives with every operation off. `asked` keeps the gates of the tools named in `tools`,
+   * with a `gate:allow` of a changing operation lowered to `gate:require_approval`, and removes
+   * the other tools and their gates (chapter 5.2).
+   */
+  install(
+    sourceDir: string,
+    options?: {
+      pendingTools?: readonly { id: string; actions: string[]; operations?: readonly ToolOperation[] }[];
+      access?: { kind: 'keep' } | { kind: 'none' } | { kind: 'asked'; tools: readonly string[] };
+    },
+  ): Manifest;
   edit(id: MissionId, patch: Partial<ManifestDraft>, options?: EditOptions): Manifest;
   /** Replaces the manifest with a whole YAML text, for the Settings page (§5.2). The id must stay the same. */
   editText(id: MissionId, text: string, options?: EditOptions): Manifest;
@@ -525,7 +556,8 @@ export interface ApprovalLogRow {
 }
 
 /** Where a change came from: the Settings page or the mission admin. */
-export type ChangeSource = 'settings' | 'mission-admin' | 'command';
+/** Where a change came from. `harness` is a change that the harness made itself, such as the conversion of a legacy manifest (§D.3). */
+export type ChangeSource = 'settings' | 'mission-admin' | 'command' | 'harness';
 
 /** One change, as the caller gives it. The store sets the id and the time. */
 export interface ChangeInput {

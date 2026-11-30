@@ -1,6 +1,6 @@
 # Own tools
 
-An own tool is a tool that you add to your agent yourself. It is code that the harness loads at its start, next to the tools that come with the program. A mission can then list it, like any other tool. The design is in [chapter 7.6](design.md#76-a-users-own-tools-and-triggers).
+An own tool is a tool that you add to your agent yourself. It is code that the harness loads at its start, next to the tools that come with the program. It lives in the folder `library/tools/` of the agent's root. A mission can then use it, like any other tool, once you give the mission access to its operations. The design is in [chapter 7.6](design.md#76-a-users-own-tools-and-triggers).
 
 **An own tool runs inside the harness, with the same access as the harness.** It can read and change the files of every mission, the database and the credentials. The harness does not isolate it. Add only code that you wrote or that you trust.
 
@@ -9,7 +9,9 @@ An own tool is a tool that you add to your agent yourself. It is code that the h
 There are two ways to give your missions a tool of your own.
 
 - Write an own tool when you write the code yourself, it is small, and it needs no program of its own. It runs inside the agent, and its declaration says which operations only read.
-- Connect an MCP server when a program that speaks MCP already does the job, or when the tool lives on another server. It runs as its own program or behind an address, not inside the agent. You connect it in Integrations, in the Settings page, with no code and no restart. Every one of its tools asks for your approval until you mark it as read. See [MCP servers](configure.md#mcp-servers).
+- Connect an MCP server when a program that speaks MCP already does the job, or when the tool lives on another server. It runs as its own program or behind an address, not inside the agent. You connect it on the page Library, MCP servers, in the Settings page, with no code and no restart. See [MCP servers](configure.md#mcp-servers).
+
+Either way, every operation of the tool is off for each mission until you turn it on. See [Access](configure.md#access).
 
 ## What a tool is
 
@@ -39,11 +41,11 @@ Each operation has these fields:
 |---|---|
 | `name` | The name of the function that the module exports. Lowercase letters, digits and underscores, at most 40 characters. |
 | `action` | The action id, such as `action:text.count`. A gate of a manifest names it. |
-| `effect` | `read` when the operation changes nothing outside the agent. `change` when it does. A `change` operation waits for your approval, unless a gate of the mission says otherwise. |
+| `effect` | `read` when the operation changes nothing outside the agent. `change` when it does. |
 | `description` | What the operation does. The model reads it to decide when to call the operation. |
 | `input` | Optional. One entry for each parameter: its `type` (`string`, `number`, `integer` or `boolean`), a `description`, and optionally `"optional": true` and, for a `string`, an `enum` of the allowed values. |
 
-Mark an operation `read` only when it changes nothing. The mark decides whether you are asked before it runs.
+Mark an operation `read` only when it changes nothing. The mark does not decide whether an operation runs: the access of each mission does. The Settings page uses the mark for the shortcut "All reads on", and warns before you let a `change` operation run with no approval. The mission admin also uses it: it lets a `read` operation run, and makes a `change` operation ask.
 
 ## The module
 
@@ -107,13 +109,13 @@ import { join } from 'node:path';
 
 const KEY = 'credential:word_count.key';
 
-/** A read operation: it changes nothing, so it runs with no approval. */
+/** A read operation: it changes nothing. A mission can let it run with no approval. */
 export async function count_words(input) {
   const words = String(input.text).trim().split(/\s+/).filter((w) => w !== '');
   return `The text has ${words.length} words.`;
 }
 
-/** A change operation: it writes a file, so the user approves each call. */
+/** A change operation: it writes a file. A mission usually sets it to Ask, so the user approves each call. */
 export async function save_count(input, context) {
   if (!Number.isInteger(input.count) || input.count < 0) {
     return { text: 'count must be a whole number of 0 or more.', isError: true };
@@ -132,14 +134,14 @@ export async function save_count(input, context) {
 
 ## Add a tool
 
-Open the Settings page with `mission-agent settings`, then Tools, then "+ New" in Own tools.
+Open the Settings page with `mission-agent settings`, then Library, Tools, then "+ New" in Own tools.
 
 1. Type the whole path of the folder, such as `~/tools/word_count`, and choose "Show what will be copied". The folder must be outside the root folder of the agent. The page shows the declaration, each problem in it, and the files.
-2. Read the warning. Type the id of the tool, then choose "Add this tool". The page copies the files to `tools/<name>/` in the root folder.
+2. Read the warning. Type the id of the tool, then choose "Add this tool". The page copies the files to `library/tools/<name>/` in the root folder.
 3. Restart the agent. The harness loads own tools only when it starts, so a new tool waits for the next start. When the agent runs as the service, the page has a button "Restart the agent". Otherwise stop it with Ctrl+C and start it again.
-4. In the page of the tool, give it to the missions that should use it, and enter the values of its credentials. A run of a mission whose tool has no value for a credential does not start.
+4. In the Access part of the page of the tool, turn on the operations that each mission should use, and enter the values of its credentials. A run of a mission whose tool has no value for a credential does not start.
 
-You can also copy the folder to `tools/<name>/` by hand and restart the agent.
+You can also copy the folder to `library/tools/<name>/` by hand and restart the agent.
 
 A tool from someone else comes as a shared zip file, `<name>.tool.zip`. Add it in the same place, from a shared file. The page still reads a `<name>.tool.json` file from version 0.2.7 or earlier.
 
@@ -158,6 +160,6 @@ Fix the folder, then restart the agent.
 
 ## Change, archive, share and delete
 
-The menu at the end of the row of an own tool shares it as a zip file, transfers it to another agent, archives it to `archive/tools/`, where the harness does not load it, and deletes it. Each of these waits for a restart. A tool that a mission lists can be deleted only together with its place in those missions. The dot before the name shows the state: green when loaded, amber when it waits for a restart, red when broken, grey when archived. The values of its credentials stay in the Keychain until you delete them.
+The menu at the end of the row of an own tool shares it as a zip file, transfers it to another agent, archives it to `archive/tools/`, where the harness does not load it, and deletes it. Each of these waits for a restart. A tool that a mission lists can be deleted only together with its place and its access in those missions. The dot before the name shows the state: green when loaded, amber when it waits for a restart, red when broken, grey when archived. The values of its credentials stay in the Keychain until you delete them.
 
-To change the code of a tool, change the files in `tools/<name>/` and restart the agent. The Settings page has no code editor. No model can add or change a tool, the mission admin included.
+To change the code of a tool, change the files in `library/tools/<name>/` and restart the agent. The Settings page has no code editor. No model can add or change a tool, the mission admin included.

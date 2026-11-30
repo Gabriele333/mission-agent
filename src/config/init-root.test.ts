@@ -48,6 +48,7 @@ describe('initRootFolder', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.manifest).toMatchObject({
+      format: 2,
       id: 'sys-general',
       name: 'sys-general',
       version: 1,
@@ -55,7 +56,11 @@ describe('initRootFolder', () => {
       triggers: [{ use: 'trigger:chat' }],
       tools: ['tool:web_search', 'tool:web_fetch'],
       signals: [],
-      gates: [],
+      // The two web tools only read, so they run with no approval, as before version 0.2.10 (§D.3).
+      gates: [
+        { use: 'gate:allow', for: 'action:web.search' },
+        { use: 'gate:allow', for: 'action:web.fetch' },
+      ],
       model: 'default',
     });
     expect(text).not.toContain('promotion_stage');

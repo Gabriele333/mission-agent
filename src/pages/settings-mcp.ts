@@ -24,10 +24,10 @@ import {
 import { isToolName, toolFolderNames } from '../tools/own/index.js';
 import { bodyObject, fail } from './http.js';
 import type { PageRoute } from './setup-routes.js';
-import { missionChoices, missionsListing, unlistTool } from './tool-missions.js';
+import { accessListing, missionsListing, missionsWithAccess, unlistTool } from './tool-missions.js';
 
 /**
- * The routes of the MCP servers in the Integrations section of the Settings page (chapter 5.5).
+ * The routes of the MCP servers in the Library group of the Settings page (chapter 5.5).
  * The user acts in person, behind the token of the local server. No model takes part. A change
  * takes effect at once, with no restart (§A.5). Each change writes one row of the record of
  * changes, which names the connection and the names of its variables or headers, never a value.
@@ -60,7 +60,17 @@ async function credentialsOf(h: Harness, c: Pick<McpConnection, 'name' | 'transp
   return out;
 }
 
-/** One connection in a list: the Integrations card and the Tools section. It holds no value. */
+/** The operations of a connection as its file declares them, for a server that the catalog does not have now. */
+export function declaredOperations(c: Pick<McpConnection, 'name' | 'tools'>): { action: string; effect: 'read' | 'change' }[] {
+  const tools = c.tools ?? [];
+  const actions = actionIdsFor(c.name, tools.map((t) => t.name));
+  return tools.flatMap((t) => {
+    const action = actions.get(t.name);
+    return action === undefined ? [] : [{ action, effect: t.effect }];
+  });
+}
+
+/** One connection in a list: the list of MCP servers and the list of tools. It holds no value. */
 export async function connectionSummary(h: Harness, c: McpConnection) {
   const st = connectionState(h, c);
   const tools = c.tools ?? [];
@@ -81,7 +91,9 @@ export async function connectionSummary(h: Harness, c: McpConnection) {
       return action === undefined ? [] : [{ name: t.name, action, effect: t.effect }];
     }),
     credentials: await credentialsOf(h, c),
-    missions: missionsListing(h, mcpToolId(c.name)),
+    // The missions with access to the server, and every mission that lists it, for the deletion.
+    missions: missionsWithAccess(h, mcpToolId(c.name)),
+    listedBy: missionsListing(h, mcpToolId(c.name)),
   };
 }
 
@@ -93,6 +105,7 @@ export function brokenSummary(h: Harness, b: { name: string; reason: string }) {
     state: 'broken' as const,
     error: b.reason,
     missions: isConnectionName(b.name) ? missionsListing(h, mcpToolId(b.name)) : [],
+    listedBy: isConnectionName(b.name) ? missionsListing(h, mcpToolId(b.name)) : [],
   };
 }
 
@@ -134,7 +147,7 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
         return [];
       }
     };
-    if (isToolName(ownName) && (ownFolders(paths.toolsDir).includes(ownName) || ownFolders(paths.archivedToolsDir).includes(ownName))) {
+    if (isToolName(ownName) && (ownFolders(paths.toolsDir).includes(ownName) || ownFolders(paths.legacyToolsDir).includes(ownName) || ownFolders(paths.archivedToolsDir).includes(ownName))) {
       return `An own tool has the id ${id}. Choose another name.`;
     }
     if (existsSync(paths.mcpServerFile(name))) return `A server named ${name} is connected already. Choose another name, or change that one.`;
@@ -177,13 +190,25 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
     return `Read ${r.count} tool(s).${r.reset.length > 0 ? ` ${r.reset.length} mark(s) went back to change.` : ''}`;
   }
 
+  /** Why the access of the missions to a server cannot be changed now. */
+  function notReadyNote(c: McpConnection): string {
+    if (!c.enabled) return 'The server is disabled. Enable it to change the access of the missions.';
+    if (c.tools === null) return 'The tools of the server were never read. Read them, then set the access of each mission.';
+    return 'The tools of the server are not available now, so the access cannot be changed. Read the tools again.';
+  }
+
   // ------------------------------------------------------------ reading
 
   const getList: RouteHandler = async (_req, res) => {
     const st = h.mcp.state();
     const servers = [];
     for (const c of st.connections) servers.push(await connectionSummary(h, c));
-    res.json({ servers, broken: st.broken.map((b) => brokenSummary(h, b)) });
+    res.json({
+      servers,
+      broken: st.broken.map((b) => brokenSummary(h, b)),
+      // What the move to library/mcp-servers/ at the start left in the old folder (§E.2.3).
+      clashes: h.libraryClashes().filter((x) => x.folder === 'mcp-servers').map((x) => x.message),
+    });
   };
 
   const getOne: RouteHandler = async (req, res) => {
@@ -198,6 +223,7 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
     if (broken !== undefined) return res.json({ broken: brokenSummary(h, broken) });
     const c = stored.connection;
     const actions = actionIdsFor(c.name, (c.tools ?? []).map((t) => t.name));
+    const access = accessListing(h, mcpToolId(c.name), declaredOperations(c));
     res.json({
       server: {
         ...(await connectionSummary(h, c)),
@@ -220,7 +246,7 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
           usable: isUsableToolName(t.name),
         })),
       },
-      missions: missionChoices(h, mcpToolId(c.name)),
+      access: { ...access, note: access.ready ? null : notReadyNote(c) },
       reading: reading.has(c.name),
     });
   };
@@ -407,12 +433,14 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
     if (reading.has(name)) return fail(res, 409, `The tools of ${name} are being read now. Wait until it ends.`);
     const id = mcpToolId(name);
     const using = missionsListing(h, id);
+    const stored = readConnection(paths, name);
+    const fallback = stored.ok ? declaredOperations(stored.connection) : [];
     if (using.length > 0 && body.alsoFromMissions !== true) {
       return fail(res, 409, `The server ${name} is listed by ${using.map((m) => m.name).join(', ')}. Choose "also remove it from these missions", or change those missions first.`, { missions: using });
     }
     let unlisted: string[] = [];
     if (using.length > 0) {
-      const r = await unlistTool(h, id, 'integrations');
+      const r = await unlistTool(h, id, 'integrations', fallback);
       if (r.problems.length > 0) return fail(res, 409, 'The server was not deleted, because a mission could not be changed.', { problems: r.problems });
       unlisted = r.done;
     }
@@ -437,5 +465,5 @@ export function mcpRoutes(h: Harness, options: McpRoutesOptions = {}): PageRoute
 
 /** The file of a connection, for a test or a smoke script. */
 export function connectionFile(root: string, name: string): string {
-  return join(root, 'mcp-servers', `${name}.json`);
+  return join(root, 'library', 'mcp-servers', `${name}.json`);
 }

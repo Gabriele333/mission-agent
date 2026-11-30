@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pathsFor } from '../paths.js';
+import type { GateRule } from '../types.js';
 import { copyExampleTool } from '../tools/own/test-helpers.js';
 import { MAX_SHARE_FILE_BYTES, MAX_SHARE_ZIP_BYTES } from './mission-file.js';
 import { sortMissions } from './settings-missions.js';
@@ -46,8 +48,20 @@ async function share(r: PagesRig, id: string, choice: Json): Promise<Buffer> {
   return Buffer.from(await res.arrayBuffer());
 }
 
-function create(r: PagesRig, name: string, tools: string[] = []) {
-  return r.harness.registry.create({ name, description: `The mission ${name}`, triggers: [{ use: 'trigger:chat' }], tools, context: { instructions: 'x' }, signals: [], gates: [] });
+function create(r: PagesRig, name: string, tools: string[] = [], gates: GateRule[] = []) {
+  return r.harness.registry.create({ name, description: `The mission ${name}`, triggers: [{ use: 'trigger:chat' }], tools, context: { instructions: 'x' }, signals: [], gates });
+}
+
+/** A shared zip file of an older version, with another manifest text. The descriptor lists the new size and SHA-256. */
+function olderFile(file: Buffer, manifestText: string, version: number): Buffer {
+  const entries = zipContents(file);
+  const content = Buffer.from(manifestText);
+  entries.set('manifest.yaml', content);
+  const d = JSON.parse(entries.get('mission-agent.json')!.toString('utf8')) as Json;
+  d.format_version = version;
+  d.files = (d.files as Json[]).map((f) => (f.path === 'manifest.yaml' ? { ...f, size: content.length, sha256: createHash('sha256').update(content).digest('hex') } : f));
+  entries.set('mission-agent.json', Buffer.from(JSON.stringify(d)));
+  return rezip(entries);
 }
 
 /** A mission with a skill, memory and data. */
@@ -129,7 +143,8 @@ describe('the layers of a shared mission', () => {
       data: { inFile: false, files: 0, bytes: 0 },
       tools: { inFile: false, files: 0, bytes: 0 },
     });
-    expect(p).toMatchObject({ formatVersion: 3, name: 'brief', nameTaken: true, withoutTools: [], lackingTools: [] });
+    expect(p).toMatchObject({ formatVersion: 4, name: 'brief', nameTaken: true, access: { legacy: false, problems: [], tools: [] } });
+    expect(p).not.toHaveProperty('removedAllows');
   });
 
   it('adds only the layers that the user ticked, for each mix of skills, memory and data', async () => {
@@ -165,55 +180,131 @@ describe('the layers of a shared mission', () => {
     expect(stages(r)).toEqual([]);
   });
 
-  it('adds the tools only when the user ticks them, and says what happens without them', async () => {
+  it('adds the tools only when the user ticks them, and gives access only to the tools that the user ticks', async () => {
     const a = await rig(withExample);
-    const m = create(a, 'counter', ['tool:word_count']);
+    const m = create(a, 'counter', ['tool:word_count'], [
+      { use: 'gate:allow', for: 'action:text.count' },
+      { use: 'gate:allow', for: 'action:text.save_count' },
+    ]);
     const file = await share(a, m.id, { tools: true });
-    expect(descriptorOf(file)).toMatchObject({ contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
+    expect(descriptorOf(file)).toMatchObject({ format_version: 4, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
 
-    // On an agent without the tool: the preview says that the mission needs the tools layer.
+    // On an agent without the tool: the preview shows the access that the file asks for, and what it becomes here.
     const b = await rig();
     const p = (await sendZip(b, '/api/settings/missions/import/preview', file)).data.preview;
     expect(p.layers.tools).toEqual({ inFile: true, files: 2, bytes: expect.any(Number) });
-    expect(p.withoutTools).toEqual(['tool:word_count']);
-    const without = await sendZip(b, '/api/settings/missions/import?layers=skills', file);
-    expect(without.status).toBe(400);
-    expect(without.data).toMatchObject({ withoutTools: ['tool:word_count'] });
-    expect(without.data.error).toContain('Tick the tools');
-    expect(b.harness.registry.getByName('counter')).toBeUndefined();
+    expect(p.access.tools).toEqual([
+      {
+        id: 'tool:word_count',
+        kind: 'own',
+        source: 'in-file',
+        known: true,
+        operations: [
+          { action: 'action:text.count', label: 'count', effect: 'read', inFile: 'allowed', whenTicked: 'allowed', note: null },
+          { action: 'action:text.save_count', label: 'save_count', effect: 'change', inFile: 'allowed', whenTicked: 'ask', note: null },
+        ],
+      },
+    ]);
+    // Without the tools layer the tool is not written, so it stays off even when ticked. The mission is added.
+    const without = await sendZip(b, '/api/settings/missions/import?layers=skills&access=tool:word_count', file);
+    expect(without.status, JSON.stringify(without.data)).toBe(200);
+    expect(without.data).toMatchObject({ access: [], accessGiven: [], toolsAdded: [], restart: false });
+    expect(b.harness.registry.get(without.data.mission.id)).toMatchObject({ tools: [], gates: [] });
     expect(existsSync(pathsFor(b.root).toolsDir)).toBe(false);
-    const ok = await sendZip(b, '/api/settings/missions/import?layers=tools&confirmTools=tool:word_count', file);
-    expect(ok.data).toMatchObject({ ok: true, toolsAdded: ['tool:word_count'], restart: true });
+    const ok = await sendZip(b, '/api/settings/missions/import?name=counter-2&layers=tools&confirmTools=tool:word_count&access=tool:word_count', file);
+    expect(ok.data).toMatchObject({ ok: true, toolsAdded: ['tool:word_count'], accessGiven: ['tool:word_count'], restart: true });
+    expect(ok.data.access).toEqual(['tool:word_count: action:text.count Allowed, action:text.save_count Ask']);
     expect(existsSync(join(pathsFor(b.root).toolDir('word_count'), 'tool.json'))).toBe(true);
-    // The tool now waits for a restart here. A file without the tool can then list it: the mission waits too.
+    // The mission waits for the restart that loads its tool. Its file has the access the user gave.
+    expect(b.harness.registry.get(ok.data.mission.id)).toBeUndefined();
+    const onDisk = readFileSync(join(b.root, 'missions', 'counter-2', 'manifest.yaml'), 'utf8');
+    expect(onDisk).toContain('format: 2');
+    expect(onDisk).toMatch(/use: gate:allow\n\s+for: action:text.count/);
+    expect(onDisk).toMatch(/use: gate:require_approval\n\s+for: action:text.save_count/);
+    expect(onDisk).not.toMatch(/gate:allow\n\s+for: action:text.save_count/);
+
+    // The tool now waits for a restart here. A file without the tool can list it: a ticked mission waits too.
     const bare = await share(a, m.id, { tools: false });
     const p2 = (await sendZip(b, '/api/settings/missions/import/preview', bare)).data.preview;
-    expect(p2.lackingTools).toEqual([]);
-    // The first mission does not load until the restart. Its name is still taken.
-    expect(p2.nameTaken).toBe(true);
-    expect((await sendZip(b, '/api/settings/missions/import', bare)).status).toBe(409);
-    const second = await sendZip(b, '/api/settings/missions/import?name=counter-2', bare);
+    expect(p2.access.tools[0]).toMatchObject({ id: 'tool:word_count', source: 'waiting', known: true });
+    const second = await sendZip(b, '/api/settings/missions/import?name=counter-3&access=tool:word_count', bare);
     expect(second.data).toMatchObject({ ok: true, toolsAdded: [], restart: true });
+    const unticked = await sendZip(b, '/api/settings/missions/import?name=counter-4', bare);
+    expect(unticked.data).toMatchObject({ ok: true, restart: false, accessGiven: [] });
+    expect(b.harness.registry.get(unticked.data.mission.id)).toMatchObject({ tools: [], gates: [] });
 
-    // On an agent with the tool, the mission is added without the tools layer, and the tool stays as it is.
+    // On an agent with the tool, a ticked tool keeps the access of the file, with Allowed of a changing operation lowered to Ask.
     const c = await rig(withExample);
-    const kept = await sendZip(c, '/api/settings/missions/import?layers=', file);
-    expect(kept.data).toMatchObject({ ok: true, toolsAdded: [], toolsKept: ['tool:word_count'], layers: { tools: false } });
+    const kept = await sendZip(c, '/api/settings/missions/import?layers=&access=tool:word_count', file);
+    expect(kept.data).toMatchObject({ ok: true, toolsAdded: [], toolsKept: ['tool:word_count'], layers: { tools: false }, restart: false });
+    expect(c.harness.registry.get(kept.data.mission.id)).toMatchObject({
+      format: 2,
+      tools: ['tool:word_count'],
+      gates: [
+        { use: 'gate:allow', for: 'action:text.count' },
+        { use: 'gate:require_approval', for: 'action:text.save_count' },
+      ],
+    });
   });
 
-  it('refuses a mission that lists a tool that neither the agent nor the file has', async () => {
+  it('adds a mission that lists a tool that neither the agent nor the file has, with that tool off', async () => {
     const a = await rig(withExample);
-    const m = create(a, 'counter', ['tool:word_count']);
+    const m = create(a, 'counter', ['tool:word_count'], [{ use: 'gate:allow', for: 'action:text.count' }]);
     // Shared without its tool.
     const file = await share(a, m.id, { tools: false });
     const b = await rig();
     const p = (await sendZip(b, '/api/settings/missions/import/preview', file)).data.preview;
-    expect(p.lackingTools).toEqual(['tool:word_count']);
+    expect(p.access.tools).toEqual([{ id: 'tool:word_count', kind: 'own', source: 'missing', known: false, operations: [] }]);
     expect(p.layers.tools.inFile).toBe(false);
-    const res = await sendZip(b, '/api/settings/missions/import', file);
-    expect(res.status).toBe(400);
-    expect(res.data.error).toBe('The mission lists tool:word_count, which this agent does not have and the file does not hold. Add the tool in Tools first.');
-    expect(b.harness.registry.getByName('counter')).toBeUndefined();
+    const res = await sendZip(b, '/api/settings/missions/import?access=tool:word_count', file);
+    expect(res.status, JSON.stringify(res.data)).toBe(200);
+    expect(res.data).toMatchObject({ access: [], accessGiven: [], restart: false });
+    expect(b.harness.registry.getByName('counter')).toMatchObject({ tools: [], gates: [] });
+  });
+
+  it('converts the legacy manifest of an older shared file first, with the decisions it had', async () => {
+    const r = await rig();
+    const m = seeded(r);
+    const legacy = [
+      `id: ${m.id}`,
+      'name: brief',
+      'description: An older mission',
+      'version: 3',
+      'status: active',
+      'triggers:',
+      '  - use: trigger:chat',
+      'tools:',
+      '  - tool:web_search',
+      '  - tool:shell',
+      'context:',
+      '  instructions: x',
+      'signals: []',
+      'gates: []',
+      '',
+    ].join('\n');
+    const file = olderFile(await share(r, m.id, { skills: false }), legacy, 3);
+    const p = (await sendZip(r, '/api/settings/missions/import/preview', file)).data.preview;
+    expect(p).toMatchObject({ formatVersion: 3, manifestText: legacy });
+    expect(p.access).toMatchObject({
+      legacy: true,
+      tools: [
+        // Before 0.2.10 an operation with no gate ran when it only read, and asked when it changed something.
+        { id: 'tool:web_search', operations: [{ action: 'action:web.search', inFile: 'allowed', whenTicked: 'allowed' }] },
+        { id: 'tool:shell', operations: [{ action: 'action:shell.run', inFile: 'ask', whenTicked: 'ask' }] },
+      ],
+    });
+    const none = await sendZip(r, '/api/settings/missions/import?name=old-none', file);
+    expect(r.harness.registry.get(none.data.mission.id)).toMatchObject({ format: 2, tools: [], gates: [] });
+    const both = await sendZip(r, '/api/settings/missions/import?name=old-both&access=tool:web_search,tool:shell', file);
+    expect(both.status, JSON.stringify(both.data)).toBe(200);
+    expect(r.harness.registry.get(both.data.mission.id)).toMatchObject({
+      format: 2,
+      tools: ['tool:web_search', 'tool:shell'],
+      gates: [
+        { use: 'gate:allow', for: 'action:web.search' },
+        { use: 'gate:require_approval', for: 'action:shell.run' },
+      ],
+    });
   });
 });
 

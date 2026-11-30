@@ -56,15 +56,24 @@ function buildCatalogs(paths: Paths, config: AgentConfig) {
   let tools: ToolCatalog;
   let base: typeof builtin;
   try {
-    base = [...builtin, ...declaredOwnTools(paths, builtinIds)];
+    // A command never moves a folder. Before the first start of version 0.2.10, the own tools are
+    // still in tools/, so a command reads library/tools/ and then the names that only tools/ has (§E.2.3).
+    const own = declaredOwnTools(paths, builtinIds);
+    const legacy = declaredOwnTools({ toolsDir: paths.legacyToolsDir }, [...builtinIds, ...own.flatMap((t) => (t.id === undefined ? [] : [t.id]))]);
+    base = [...builtin, ...own, ...legacy];
     tools = createToolCatalog(base);
   } catch {
     base = builtin;
     tools = createToolCatalog(builtin);
   }
-  // The MCP servers that the user connected are files, read the same way as in the harness (§A.5).
+  // The MCP servers that the user connected are files, read the same way as in the harness (§A.5),
+  // with the files that only mcp-servers/ of an earlier version has.
   try {
-    tools = catalogWithConnections(base, readConnections(paths), { home: () => process.env.HOME || homedir() }).catalog;
+    const current = readConnections(paths);
+    const names = new Set(current.map((c) => c.name));
+    const legacyPaths = { mcpServersDir: paths.legacyMcpServersDir, mcpServerFile: (n: string) => join(paths.legacyMcpServersDir, `${n}.json`) };
+    const legacy = readConnections(legacyPaths).filter((c) => !names.has(c.name));
+    tools = catalogWithConnections(base, [...current, ...legacy], { home: () => process.env.HOME || homedir() }).catalog;
   } catch {
     // The catalog without them.
   }

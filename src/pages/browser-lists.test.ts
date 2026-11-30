@@ -301,7 +301,7 @@ describe('the list of missions', () => {
     const line = page.find((n) => n.tagName === 'P' && n.className === 'summary-line');
     expect(line?.textContent, line?.textContent).toMatch(/^Active\.Version 1\.Last run .+, failed\.Next run: no timer\.Cost this month: \$0\.2500\.$/);
     const tabs = page.app.all().filter((n) => n.tagName === 'A' && typeof n.className === 'string' && n.className.split(' ').includes('tab')).map((n) => n.textContent);
-    expect(tabs).toEqual(['Edit', 'Edit as text', 'Share and transfer', 'Delete']);
+    expect(tabs).toEqual(['Edit', 'Access', 'Edit as text', 'Share and transfer', 'Delete']);
   });
 });
 
@@ -341,11 +341,12 @@ describe('the import preview with layers', () => {
 
 describe('the other lists', () => {
   it('gives own tools a dot and a full menu, and tools of the program a shield and Open only', async () => {
-    const r = await rig({ before: (root) => void copyExampleTool(join(root, 'tools')) });
-    const page = await settingsPage(r, '/settings/tools');
+    const r = await rig({ before: (root) => void copyExampleTool(pathsFor(root).toolsDir) });
+    const page = await settingsPage(r, '/settings/library/tools');
     await page.waitForText('Own tools');
     expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New tool')).toBeDefined();
-    expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New MCP server')).toBeDefined();
+    // The MCP servers have their own page in the Library.
+    expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New MCP server')).toBeUndefined();
     expect(items(await openMenu(page, 'tool:word_count')).map((n) => n.textContent)).toEqual(['Open', 'Share', 'Transfer', 'Archive', 'Delete']);
     const row = page.find((n) => n.tagName === 'TD' && n.className === 'name-cell' && n.textContent.startsWith('tool:word_count'));
     expect(row?.all().find((n) => n.getAttribute('data-state') !== null)?.getAttribute('aria-label')).toBe('Loaded.');
@@ -371,13 +372,23 @@ describe('the other lists', () => {
     expect(existsSync(pathsFor(r.root).toolDir('word_count'))).toBe(false);
   });
 
+  it('warns on the Tools page about a tool that the move to library/tools/ left in the old folder', async () => {
+    const r = await rig({ before: (root) => {
+      copyExampleTool(pathsFor(root).toolsDir);
+      copyExampleTool(pathsFor(root).legacyToolsDir);
+    } });
+    const page = await settingsPage(r, '/settings/library/tools');
+    await page.waitForText('Some files were not moved to library/tools/.');
+    expect(page.text()).toContain('tools/word_count stays where it is, because library/tools/word_count exists already.');
+  });
+
   it('gives an MCP server a dot for its state, and a menu of Open, Enable or Disable, and Delete', async () => {
     const r = await rig();
     const paths = pathsFor(r.root);
     mkdirSync(paths.mcpServersDir, { recursive: true });
     writeFileSync(paths.mcpServerFile('broken'), '{ not json');
     await r.harness.mcp.reload();
-    const page = await settingsPage(r, '/settings/integrations');
+    const page = await settingsPage(r, '/settings/library/mcp');
     await page.waitForText('MCP servers');
     await until(() => page.text().includes('broken'), 'the broken server');
     expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New MCP server')).toBeDefined();

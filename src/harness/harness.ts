@@ -101,6 +101,7 @@ import {
   type TriggerEvent,
 } from '../types.js';
 import { approvalDetails } from './approval-details.js';
+import { moveToLibrary, type LibraryClash, type LibraryMove } from './library-move.js';
 import {
   isTerminalOnlyCredential,
   missingCredentialText,
@@ -274,6 +275,8 @@ export interface Harness {
   catalogs: { tools: ToolCatalog; triggers: TriggerCatalog };
   /** The own tools that loaded at the last start, and those that were refused (chapter 7.6). */
   ownTools(): OwnToolsState;
+  /** The entries of `tools/` and `mcp-servers/` that could not move to `library/` at the last start (§E.2.3). */
+  libraryClashes(): LibraryClash[];
   /** The ids of the tools that come with the harness. */
   builtinToolIds(): string[];
   /** The MCP servers that the user connected (§A.5). Only the Settings page changes them. */
@@ -281,7 +284,7 @@ export interface Harness {
     /** The connections in the catalog, and the files that are not, as the harness last read them. */
     state(): { connections: McpConnection[]; broken: BrokenConnection[] };
     /**
-     * Reads `mcp-servers/` again and applies it at once: the catalog is built again and the
+     * Reads `library/mcp-servers/` again and applies it at once: the catalog is built again and the
      * registry reads the manifests again (§A.5). Call it after a file was written or removed.
      */
     reload(): Promise<void>;
@@ -434,6 +437,7 @@ export function createHarness(options: HarnessOptions): Harness {
   const toolCatalog = createSwitchableToolCatalog(builtinCatalog);
   tools = toolCatalog;
   let ownTools: OwnToolsState = { loaded: [], broken: [] };
+  let libraryClashes: LibraryClash[] = [];
   let ownLoaded: LoadedOwnTool[] = [];
   let mcpState: { connections: McpConnection[]; broken: BrokenConnection[] } = { connections: [], broken: [] };
   const reportedBrokenTools = new Set<string>();
@@ -457,6 +461,19 @@ export function createHarness(options: HarnessOptions): Harness {
       moveLater: (id, move) => (runOrder === undefined ? move() : runOrder.moveAfterRun(id, move)),
     },
     onFolderMoved: (id, from, to) => moveConversation(id, from, to),
+    onConverted: (m, source, added) =>
+      recordChange({
+        source: 'harness',
+        section: 'missions',
+        action: 'convert',
+        target: m.id,
+        summary:
+          `Converted ${source} to the access rule of this version: an operation with no gate is now off. ` +
+          (added.length === 0
+            ? 'No gate was needed. '
+            : `Added ${added.map((g) => `${g.use === 'gate:allow' ? 'Allowed' : 'Ask'} for ${g.for}`).join(', ')}. `) +
+          'Every operation keeps the access it had. The version did not change.',
+      }),
     log,
   });
 
@@ -565,6 +582,7 @@ export function createHarness(options: HarnessOptions): Harness {
           pendingApprovals: () => approvals.pending(),
           credentialIdsOf: (m) => missionCredentialIds(m, sources),
           hasSecret: async (id) => cache.get(id) !== undefined || (await secretStore.has(id)),
+          operationsOf: (toolId) => toolCatalog.get(toolId)?.operations,
         });
       } catch (err) {
         log(`The details of an approval request could not be built: ${errorText(err)}`);
@@ -889,7 +907,20 @@ export function createHarness(options: HarnessOptions): Harness {
     known.delete(id);
   }
 
-  /** Loads the user's own tools from `tools/` (chapter 7.6). A broken tool never stops the start. */
+  /** Moves `tools/` and `mcp-servers/` of an earlier version into `library/`, and keeps what could not move. */
+  function moveLibrary(): void {
+    let result: LibraryMove;
+    try {
+      result = moveToLibrary(paths);
+    } catch (err) {
+      result = { moved: [], clashes: [{ folder: 'tools', name: '', message: `The folders tools/ and mcp-servers/ could not be moved to library/: ${errorText(err)}` }] };
+    }
+    for (const line of result.moved) log(line);
+    for (const c of result.clashes) log(c.message);
+    libraryClashes = result.clashes;
+  }
+
+  /** Loads the user's own tools from `library/tools/` (chapter 7.6). A broken tool never stops the start. */
   async function loadOwn(): Promise<void> {
     let load;
     try {
@@ -900,11 +931,11 @@ export function createHarness(options: HarnessOptions): Harness {
     const result = catalogWithOwnTools(builtinDefs, load);
     ownLoaded = result.loaded;
     ownTools = { loaded: result.loaded, broken: result.broken, loadedAt: now().toISOString() };
-    for (const t of result.loaded) log(`Loaded the own tool ${t.id} from tools/${t.name}.`);
-    for (const b of result.broken) log(`Refused the own tool in tools/${b.name}: ${b.reason}`);
+    for (const t of result.loaded) log(`Loaded the own tool ${t.id} from library/tools/${t.name}.`);
+    for (const b of result.broken) log(`Refused the own tool in library/tools/${b.name}: ${b.reason}`);
     rebuildCatalog();
     for (const c of mcpState.connections) log(`Connected the MCP server ${c.name}, with ${c.tools?.length ?? 0} tool(s) in its list.`);
-    for (const b of mcpState.broken) log(`Refused the MCP server in mcp-servers/${b.name}.json: ${safeRedact(b.reason)}`);
+    for (const b of mcpState.broken) log(`Refused the MCP server in library/mcp-servers/${b.name}.json: ${safeRedact(b.reason)}`);
   }
 
   // ------------------------------------------------------------ MCP servers that the user connected (§A.5)
@@ -929,7 +960,7 @@ export function createHarness(options: HarnessOptions): Harness {
 
   /**
    * Builds the catalog from the tools of the harness, the own tools loaded at the start and the
-   * files of `mcp-servers/` now. A connection imports no code, so this can run at any time (§A.5).
+   * files of `library/mcp-servers/` now. A connection imports no code, so this can run at any time (§A.5).
    */
   function rebuildCatalog(): void {
     const base = [...builtinDefs, ...ownLoaded.map((t) => t.definition)];
@@ -1010,7 +1041,7 @@ export function createHarness(options: HarnessOptions): Harness {
       if (reportedBrokenTools.has(key)) continue;
       reportedBrokenTools.add(key);
       await dispatcher.notifyUser(
-        `The own tool in tools/${b.name} was not loaded: ${b.reason} A mission that lists it does not run. See the Tools section of the Settings page.`,
+        `The own tool in library/tools/${b.name} was not loaded: ${b.reason} A mission that lists it does not run. See Library, Tools in the Settings page.`,
       );
     }
   }
@@ -1327,6 +1358,8 @@ export function createHarness(options: HarnessOptions): Harness {
     missed = [];
     configSeen = configFingerprint();
     readConfig();
+    // The folders of an earlier version move to library/ before the own tools and the connections are read (§E.2.3).
+    moveLibrary();
     await loadOwn();
     registry.reload();
     known = snapshot(registry.list());
@@ -1694,6 +1727,7 @@ export function createHarness(options: HarnessOptions): Harness {
     signIn,
     catalogs: { tools: toolCatalog, triggers: triggerCatalog },
     ownTools: () => ownTools,
+    libraryClashes: () => libraryClashes.map((c) => ({ ...c })),
     mcp: {
       state: () => ({ connections: [...mcpState.connections], broken: [...mcpState.broken] }),
       reload: () => reloadMcp(),

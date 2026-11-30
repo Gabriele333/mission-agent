@@ -134,7 +134,9 @@ describe('the first start on a root folder of 0.2.8', () => {
       const after = filesIn(missions(name));
       expect(after[`${name}.md`]).toContain(`id: "${id}"`);
       delete after[`${name}.md`];
-      expect(after).toEqual(before[id]);
+      // The legacy manifest gets `format: 2` as its first line (§D.3). It lists no tool, so it needs no gate.
+      expect(after['manifest.yaml']).toBe(`format: 2\n${before[id]?.['manifest.yaml']}`);
+      expect(after).toEqual({ ...before[id], 'manifest.yaml': after['manifest.yaml'] });
       expect(readFileSync(join(root, 'archive', 'memory', name, 'old.md'), 'utf8')).toBe('an old note\n');
       expect(existsSync(join(root, 'archive', 'memory', id))).toBe(false);
       // The manifest did not change, so the version stays.

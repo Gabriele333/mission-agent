@@ -3,7 +3,7 @@ import type { Paths } from '../../paths.js';
 import { connectionText, isConnectionName, MAX_FILE_BYTES, parseConnection, type McpConnection } from './format.js';
 
 /**
- * The files of `mcp-servers/` (§A.5). The harness and the Settings page read and write them here
+ * The files of `library/mcp-servers/` (§A.5). The harness and the Settings page read and write them here
  * only. A file is written to a temporary name and then renamed, so it is never half written.
  */
 
@@ -30,18 +30,18 @@ export function readConnection(paths: McpPaths, name: string): StoredConnection 
   try {
     st = lstatSync(file);
   } catch {
-    return { ok: false, name, problem: `There is no file mcp-servers/${name}.json.` };
+    return { ok: false, name, problem: `There is no file library/mcp-servers/${name}.json.` };
   }
-  if (!st.isFile()) return { ok: false, name, problem: `mcp-servers/${name}.json is not a regular file.` };
-  if (st.size > MAX_FILE_BYTES) return { ok: false, name, problem: `mcp-servers/${name}.json is larger than ${MAX_FILE_BYTES / (1024 * 1024)} MB.` };
+  if (!st.isFile()) return { ok: false, name, problem: `library/mcp-servers/${name}.json is not a regular file.` };
+  if (st.size > MAX_FILE_BYTES) return { ok: false, name, problem: `library/mcp-servers/${name}.json is larger than ${MAX_FILE_BYTES / (1024 * 1024)} MB.` };
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch (err) {
-    return { ok: false, name, problem: `mcp-servers/${name}.json cannot be read: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, name, problem: `library/mcp-servers/${name}.json cannot be read: ${err instanceof Error ? err.message : String(err)}` };
   }
   const parsed = parseConnection(text, name);
-  if (!parsed.ok) return { ok: false, name, problem: `mcp-servers/${name}.json is not valid: ${parsed.problems.join(' ')}` };
+  if (!parsed.ok) return { ok: false, name, problem: `library/mcp-servers/${name}.json is not valid: ${parsed.problems.join(' ')}` };
   return { ok: true, name, connection: parsed.value };
 }
 
@@ -51,12 +51,12 @@ export function readConnections(paths: McpPaths): StoredConnection[] {
   try {
     names = connectionFileNames(paths);
   } catch (err) {
-    return [{ ok: false, name: 'mcp-servers', problem: `The folder mcp-servers/ cannot be read: ${err instanceof Error ? err.message : String(err)}` }];
+    return [{ ok: false, name: 'mcp-servers', problem: `The folder library/mcp-servers/ cannot be read: ${err instanceof Error ? err.message : String(err)}` }];
   }
   return names.map((n) => readConnection(paths, n));
 }
 
-/** Writes one connection file. Creates `mcp-servers/` for the first connection. */
+/** Writes one connection file. Creates `library/mcp-servers/` for the first connection. */
 export function writeConnection(paths: McpPaths, c: McpConnection): void {
   mkdirSync(paths.mcpServersDir, { recursive: true });
   const file = paths.mcpServerFile(c.name);

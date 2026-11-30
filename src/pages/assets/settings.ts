@@ -1,6 +1,7 @@
 /**
  * The browser code of the Settings page (chapter 5): the side bar, the first setup (§5.1), the
- * Integrations section and the four pages of the Admin group (§5.5, §5.8). The Missions, Cost center and Audit sections are
+ * Integrations page of the Library group and the four pages of the Admin group (§5.5, §5.8). The
+ * Missions, Memory, Cost center and Audit sections and the Tools and MCP servers pages of the Library are
  * in their own files. Each of those adds its section to `window.MAS.sections` before
  * `settings-start.js` starts the page. Each answer is saved when the user gives it. A credential
  * value goes in one POST and is never shown again (§J.3). With a Claude plan, the page asks the
@@ -576,7 +577,7 @@ window.MAS = window.MAS || { sections: {} };
   /** Checks the bot and starts the pairing by themselves, each once, while the Telegram stages show. */
   function telegramAuto() {
     // Only while the Telegram stages show: in step 3 of the first setup, or in Integrations.
-    if (!data || (wizard !== null && wizard !== 3) || (wizard === null && route.key !== 'integrations')) return;
+    if (!data || (wizard !== null && wizard !== 3) || (wizard === null && route.key !== 'library/integrations')) return;
     const t = data.telegram;
     if (t.tokenPresent && !t.bot && !tg.checking && !tg.autoChecked && !tg.newToken) {
       tg.autoChecked = true;
@@ -1313,9 +1314,11 @@ window.MAS = window.MAS || { sections: {} };
   // ------------------------------------------------------------ the side bar and the sections (chapter 5)
 
   // The order of the side bar. Each item is a page, and its id is its address after /settings/.
-  // Memory and Tools come after Missions. Their scripts register them (§5.3, §5.4).
+  // The scripts of Memory, Tools and MCP servers register their pages (§5.3, §5.4, §5.5). The
+  // Library group holds what missions can be given: tools, MCP servers and integrations.
   const NAV = [
-    { label: null, keys: ['missions', 'memory', 'tools', 'integrations', 'cost', 'audit'] },
+    { label: null, keys: ['missions', 'memory', 'cost', 'audit'] },
+    { label: 'Library', icon: 'library', keys: ['library/tools', 'library/mcp', 'library/integrations'] },
     { label: 'Admin', shield: true, keys: ['admin/agent', 'admin/models', 'admin/computer', 'admin/version'] },
   ];
 
@@ -1323,7 +1326,9 @@ window.MAS = window.MAS || { sections: {} };
   // Small line icons, drawn from fixed path data. None comes from outside.
   const ICONS = {
     missions: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18Z M12 7.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9Z M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2Z',
-    integrations: 'M9 3v5 M15 3v5 M6.5 8h11v3a5.5 5.5 0 0 1-11 0Z M12 16.5V21',
+    'library/mcp': 'M9 3v5 M15 3v5 M6.5 8h11v3a5.5 5.5 0 0 1-11 0Z M12 16.5V21',
+    'library/integrations': 'M7.5 12a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7Z M10 13l9-9 M16 7l2.5 2.5 M13.5 9.5l2 2',
+    library: 'M4.5 4h4v16h-4Z M10 4h4v16h-4Z M15.6 5l3.7-1l3.2 15l-3.7 1Z',
     cost: 'M12 3v18 M16.5 6.5H10a3 3 0 0 0 0 6h4a3 3 0 0 1 0 6H7',
     audit: 'M9 3.5h6v3H9Z M8 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H16 M8.5 11h7 M8.5 15h7',
     'admin/agent': 'M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z M4.5 20a7.5 7.5 0 0 1 15 0',
@@ -1332,7 +1337,7 @@ window.MAS = window.MAS || { sections: {} };
     'admin/version': 'M12 20V8 M7 12l5-5l5 5 M5 4h14',
     shield: 'M12 3l7 3v5.5c0 4.5-3 8-7 9.5c-4-1.5-7-5-7-9.5V6Z',
     memory: 'M6 3.5h11.5A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5H6Z M9 3.5v17 M12 8h4 M12 11.5h4',
-    tools: 'M14.5 4.2a4 4 0 0 0-4.8 5.3L4.3 14.9a1.9 1.9 0 0 0 2.7 2.7l5.4-5.4a4 4 0 0 0 5.3-4.8l-2.5 2.5l-2.4-.6l-.6-2.4Z',
+    'library/tools': 'M14.5 4.2a4 4 0 0 0-4.8 5.3L4.3 14.9a1.9 1.9 0 0 0 2.7 2.7l5.4-5.4a4 4 0 0 0 5.3-4.8l-2.5 2.5l-2.4-.6l-.6-2.4Z',
     // Three dots in a row: each is a line of no length with a round end.
     dots: 'M5.5 12h.01 M12 12h.01 M18.5 12h.01',
   };
@@ -1674,6 +1679,116 @@ window.MAS = window.MAS || { sections: {} };
     return el('td', { className: 'menu-cell' }, menu || null);
   }
 
+  // ------------------------------------------------------------ the access of the missions to a tool (§D.3)
+
+  const ACCESS_WORDS = { off: 'Off', ask: 'Ask', allowed: 'Allowed' };
+
+  // The three shortcuts of a mission. Each gives the state of one operation.
+  const ACCESS_SHORTCUTS = [
+    ['All reads on', function (op) { return op.effect === 'read' ? 'allowed' : 'off'; }],
+    ['All on, changes ask', function (op) { return op.effect === 'read' ? 'allowed' : 'ask'; }],
+    ['All off', function () { return 'off'; }],
+  ];
+
+  /**
+   * The Access part of the page of a tool or an MCP server (chapter 5.4, 5.5). One block for each
+   * mission, with Off, Ask or Allowed for each operation of the tool, and three shortcuts. An
+   * operation that always asks, such as a shell command, offers Off and Ask only. A block that the
+   * page cannot change is shown with the reason, and nothing in it can be chosen. "Save the access"
+   * sends one request for each mission that changed. Allowed for an operation that changes something
+   * asks first, in a dialog.
+   * o: { prefix, tool (the name in the address of the tool), access, done(kind, text, list) }.
+   */
+  function accessPart(o) {
+    const a = o.access;
+    const result = el('div');
+    const blocks = a.missions.map(function (m, mi) {
+      const fixed = !a.ready || m.locked !== null;
+      const selects = m.operations.map(function (op, oi) {
+        const states = op.alwaysAsks ? ['off', 'ask'] : ['off', 'ask', 'allowed'];
+        const select = el('select', { id: o.prefix + mi + '-' + oi, disabled: fixed, attrs: { 'aria-label': 'Access of ' + m.name + ' to ' + op.label } },
+          states.map(function (st) { return el('option', { value: st, text: ACCESS_WORDS[st], selected: op.state === st }); }));
+        return { op: op, select: select };
+      });
+      const rows = selects.map(function (x) {
+        const op = x.op;
+        return el('tr', null, [
+          td(el('div', null, [el('strong', { text: op.label }), el('div', { className: 'muted small' }, el('code', { text: op.action }))])),
+          td(el('span', { className: 'badge' + (op.effect === 'change' ? ' warn' : ''), text: op.effect })),
+          td(el('div', null, [
+            x.select,
+            op.alwaysAsks ? el('div', { className: 'muted small', text: 'It always asks when it is on.' }) : null,
+            op.note ? el('div', { className: 'muted small cell-text', text: 'Note: ' + op.note }) : null,
+          ])),
+        ]);
+      });
+      const shortcuts = fixed ? null : el('div', { className: 'actions-quiet' }, ACCESS_SHORTCUTS.map(function (sc) {
+        return el('button', { type: 'button', className: 'secondary', text: sc[0], attrs: { 'aria-label': sc[0] + ' for ' + m.name }, on: { click: function () {
+          selects.forEach(function (x) {
+            const st = sc[1](x.op);
+            x.select.value = st === 'allowed' && x.op.alwaysAsks ? 'ask' : st;
+          });
+        } } });
+      }));
+      return {
+        m: m,
+        selects: selects,
+        node: el('div', { className: 'gate-row', id: o.prefix + 'mission-' + mi }, [
+          el('div', { className: 'card-head' }, [el('h3', { text: m.name }), shortcuts]),
+          m.locked ? el('p', { className: 'help', text: m.locked + ' The page cannot change its access.' }) : null,
+          listTable([{ text: 'Operation' }, { text: 'Kind' }, { text: 'Access' }], rows),
+        ]),
+      };
+    });
+    const save = el('button', { type: 'button', text: 'Save the access', on: { click: async function () {
+      const lines = [];
+      const problems = [];
+      save.disabled = true;
+      for (const b of blocks) {
+        const changes = b.selects.filter(function (x) { return x.select.value !== x.op.state; }).map(function (x) { return { action: x.op.action, state: x.select.value }; });
+        if (changes.length === 0) continue;
+        const url = '/api/settings/tools/' + encodeURIComponent(o.tool) + '/access';
+        let r = await MA.api('POST', url, { missionId: b.m.id, changes: changes });
+        if (!r.ok && r.status === 409 && r.data && r.data.needsConfirm) {
+          const yes = await confirmDialog('Allow without asking?', [
+            el('p', { text: MA.errorText(r) }),
+            el('p', { className: 'help', text: 'Ask keeps your approval for each call. Choose Allowed only for a mission that you trust with these changes.' }),
+          ], 'Allow', true);
+          if (!yes) {
+            problems.push(b.m.name + ': not saved.');
+            continue;
+          }
+          r = await MA.api('POST', url, { missionId: b.m.id, changes: changes, confirmAllow: true });
+        }
+        if (!r.ok) {
+          const list = r.data && Array.isArray(r.data.problems) ? r.data.problems : [];
+          problems.push(MA.errorText(r) + (list.length > 0 ? ' ' + list.join(' ') : ''));
+          continue;
+        }
+        if (r.data.changes.length > 0) lines.push(b.m.name + ': ' + r.data.changes.join(', '));
+      }
+      save.disabled = false;
+      if (problems.length > 0) {
+        MA.replace(result, el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [
+          el('span', { text: lines.length > 0 ? 'Some access was saved, and some was not.' : 'The access was not saved.' }),
+          el('ul', null, problems.concat(lines.map(function (l) { return 'Saved. ' + l; })).map(function (t) { return el('li', { text: t }); })),
+        ]));
+        return;
+      }
+      o.done('ok', lines.length === 0 ? 'Nothing changed.' : 'The access is saved.', lines);
+    } } });
+    const anyOpen = a.ready && blocks.some(function (b) { return b.m.locked === null; });
+    return [
+      el('p', { className: 'help', text: 'Each operation of the tool is Off, Ask or Allowed for each mission. Off: the mission cannot use it. Ask: each call waits for your approval. Allowed: it runs without asking. A mission has the tool when at least one operation is not Off. Every operation of a new tool starts Off.' }),
+      el('p', { className: 'help', text: 'Switching an operation off applies to its next call, also in a run in progress. A tool that a mission gets is there from its next run.' }),
+      a.note ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, el('span', { text: a.note })) : null,
+      blocks.length === 0 ? el('p', { className: 'muted', text: 'No mission can be given this tool.' }) : blocks.map(function (b) { return b.node; }),
+      a.notLoaded.length > 0 ? el('p', { className: 'help', text: 'These missions list the tool, but they do not load, so their access is not shown here: ' + a.notLoaded.map(function (m) { return m.name; }).join(', ') + '.' }) : null,
+      result,
+      anyOpen ? el('div', { className: 'actions' }, save) : null,
+    ];
+  }
+
   const ui = {
     statusDot: statusDot,
     shieldMark: shieldMark,
@@ -1687,15 +1802,17 @@ window.MAS = window.MAS || { sections: {} };
     td: td,
     nameCell: nameCell,
     menuCell: menuCell,
+    accessPart: accessPart,
   };
 
   // The sections of this file. The other files add theirs to window.MAS.sections.
   const OWN = {
-    integrations: {
+    // The Library group: the Integrations page. Tools and MCP servers are in their own files.
+    'library/integrations': {
       title: 'Integrations',
-      description: 'The connections of the agent. A credential goes to the macOS Keychain, and the page never shows it.',
+      description: 'The connections of the agent: the model login, Telegram and the credentials. A credential goes to the macOS Keychain, and the page never shows it. MCP servers have their own page in the Library.',
       draw: function () {
-        return [loginCard(), telegramPart(), mcpPart(), credentialsPart()];
+        return [loginCard(), telegramPart(), credentialsPart()];
       },
     },
     // The Admin group: four pages (§5.8).
@@ -1731,14 +1848,34 @@ window.MAS = window.MAS || { sections: {} };
   };
 
   /**
-   * The page of the address, and the rest of the address. A page of the Admin group has two
-   * parts, such as admin/agent. /settings/admin opens the first of them.
+   * The page of the address, and the rest of the address. A page of the Admin or the Library group
+   * has two parts, such as admin/agent or library/tools. /settings/admin opens the first page of
+   * Admin, and /settings/library the first page of the Library. "old" is true for an address that
+   * the page writes in another way: /settings/library, and the addresses of version 0.2.9 and
+   * earlier, which still open their page: /settings/tools, /settings/integrations and
+   * /settings/integrations/mcp, which was the form that connects a server.
    */
   function routeOf(pathname) {
     const parts = String(pathname || '').split('/').filter(function (p) { return p !== ''; });
     if (parts[0] !== 'settings' || parts.length < 2) return { key: null, rest: [] };
     if (parts[1] === 'admin') return { key: 'admin/' + (parts[2] || 'agent'), rest: parts.slice(3) };
+    if (parts[1] === 'library') return { key: 'library/' + (parts[2] || 'tools'), rest: parts.slice(3), old: !parts[2] };
+    if (parts[1] === 'tools') return { key: 'library/tools', rest: parts.slice(2), old: true };
+    if (parts[1] === 'integrations' && parts[2] === 'mcp') return { key: 'library/mcp', rest: parts.length > 3 ? parts.slice(3) : ['new'], old: true };
+    if (parts[1] === 'integrations') return { key: 'library/integrations', rest: parts.slice(2), old: true };
     return { key: parts[1], rest: parts.slice(2) };
+  }
+
+  /** The address of a page and its rest, as the side bar and the links write it. */
+  function addressOf(r) {
+    return '/settings/' + r.key + (r.rest.length > 0 ? '/' + r.rest.join('/') : '');
+  }
+
+  /** Writes the address of today in place of an old address, without a new step in the history. */
+  function showAddress() {
+    if (!route.old || !knownKey(route.key)) return;
+    route = { key: route.key, rest: route.rest };
+    if (window.history && typeof window.history.replaceState === 'function') window.history.replaceState(null, '', addressOf(route));
   }
 
   let route = { key: null, rest: [] };
@@ -1757,12 +1894,12 @@ window.MAS = window.MAS || { sections: {} };
 
   /** Opens an address of the Settings page without loading the page again. */
   function go(path) {
-    if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', path);
     route = routeOf(path);
     if (!knownKey(route.key)) route = { key: 'missions', rest: [] };
+    route = { key: route.key, rest: route.rest };
+    if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', addressOf(route));
     // An address that is opened is drawn again, even when it is the same address.
     mounted = null;
-    mcpCard = null;
     if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
     render();
   }
@@ -1789,7 +1926,7 @@ window.MAS = window.MAS || { sections: {} };
         }, inner));
       });
       return el('div', { className: 'nav-group' }, [
-        g.label ? el('p', { className: 'nav-label' }, [g.shield ? icon('shield') : null, el('span', { text: g.label })]) : null,
+        g.label ? el('p', { className: 'nav-label' }, [g.shield ? icon('shield') : g.icon ? icon(g.icon) : null, el('span', { text: g.label })]) : null,
         el('ul', null, items),
       ]);
     });
@@ -1825,37 +1962,10 @@ window.MAS = window.MAS || { sections: {} };
     return out;
   }
 
-  // The card of the MCP servers (§5.5). Its node is kept while the address stays the same, so a
-  // reload of the state of the page does not read the list again.
-  let mcpCard = null;
-
-  function mcpPart() {
-    if (!window.MAS.mcp) return null;
-    if (mcpCard === null) {
-      mcpCard = el('div', { className: 'section-part' });
-      window.MAS.mcp.card(mcpCard, shell);
-    }
-    return mcpCard;
-  }
-
   function sectionBody() {
     const key = route.key;
     const s = sectionOf(key);
     const head = [el('h1', { className: 'page-title', text: s.title }), s.description ? el('p', { className: 'page-lead', text: s.description }) : null];
-    // A page of an MCP server, under /settings/integrations/mcp (§5.5).
-    if (key === 'integrations' && route.rest[0] === 'mcp' && window.MAS.mcp) {
-      const id = key + '/' + route.rest.join('/');
-      if (mounted === null || mounted.id !== id) {
-        const node = el('div', { className: 'section-root' });
-        mounted = { id: id, node: node };
-        try {
-          window.MAS.mcp.mount(node, route.rest.slice(1), shell);
-        } catch (err) {
-          MA.replace(node, el('p', { className: 'error', text: 'This part could not be drawn: ' + String(err && err.message ? err.message : err) }));
-        }
-      }
-      return head.concat([mounted.node]);
-    }
     if (OWN[key]) return head.concat(s.draw());
     const id = key + '/' + route.rest.join('/');
     if (mounted === null || mounted.id !== id) {
@@ -1901,11 +2011,12 @@ window.MAS = window.MAS || { sections: {} };
 
   async function start() {
     route = routeOf(window.location && window.location.pathname);
+    showAddress();
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('popstate', function () {
         route = routeOf(window.location.pathname);
+        showAddress();
         mounted = null;
-        mcpCard = null;
         render();
       });
     }
@@ -1923,7 +2034,6 @@ window.MAS = window.MAS || { sections: {} };
     // When the agent answers again after a stop, the page reads its state again and draws the section again.
     MA.watchConnection(async function () {
       mounted = null;
-      mcpCard = null;
       await reload();
       await loadService();
       await loadSystem();

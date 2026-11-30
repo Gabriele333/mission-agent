@@ -212,6 +212,25 @@ describe('file tools: reading', () => {
     expectDeny(check('Glob', { pattern: '../m_abcd/manifest.yaml' }), /\.\./);
   });
 
+  it('refuses library/ with the own tools and the MCP server files, and the old folders of an earlier version (§E.2.3)', () => {
+    mkdirSync(join(paths.toolsDir, 'word_count'), { recursive: true });
+    writeFileSync(join(paths.toolsDir, 'word_count', 'tool.json'), '{}');
+    mkdirSync(paths.mcpServersDir, { recursive: true });
+    writeFileSync(paths.mcpServerFile('notes'), '{}');
+    for (const file_path of [
+      paths.libraryDir,
+      join(paths.toolsDir, 'word_count', 'tool.json'),
+      paths.mcpServerFile('notes'),
+      '../../library/mcp-servers/notes.json',
+      join(paths.legacyToolsDir, 'word_count', 'tool.json'),
+      join(paths.legacyMcpServersDir, 'notes.json'),
+    ]) {
+      expectDeny(check('Read', { file_path }), /only its own folder/);
+      expectDeny(check('Glob', { pattern: '*', path: file_path }));
+      expectDeny(check('Write', { file_path, content: 'x' }));
+    }
+  });
+
   it('refuses other missions, including one whose id starts with this id', () => {
     expectDeny(check('Read', { file_path: join(other, 'memory', 'note.md') }), /only its own folder/);
     expectDeny(check('Read', { file_path: '../m_abcd/memory/note.md' }));
@@ -451,7 +470,7 @@ describe('skills', () => {
 
 describe('shell', () => {
   it('denies without tool:shell', () => {
-    expectDeny(check('Bash', { command: 'ls' }), /does not have the shell tool/);
+    expectDeny(check('Bash', { command: 'ls' }), /no access to the shell tool\. The user can switch it on in the Settings page/);
   });
 
   it('denies a shell command when a deny gate names the shell action, even next to an allow gate', () => {
@@ -462,7 +481,7 @@ describe('shell', () => {
         { use: 'gate:deny', for: 'action:shell.command' },
       ],
     });
-    expectDeny(check('Bash', { command: 'rm -rf data' }, m), /gates forbid the action action:shell\.command/);
+    expectDeny(check('Bash', { command: 'rm -rf data' }, m), /no access to it\. The user can switch it on in the Settings page/);
     const approval = manifest({ tools: ['tool:shell'], gates: [{ use: 'gate:require_approval', for: 'action:shell.command' }] });
     expect(check('Bash', { command: 'ls' }, approval)).toEqual({ decision: 'ask', action: 'action:shell.command', note: 'ls' });
   });
@@ -492,7 +511,7 @@ describe('shell', () => {
 });
 
 describe('declared tools and gates', () => {
-  it('applies the default rule: read allows, change asks', () => {
+  it('gives a legacy manifest without format its old defaults: read allows, change asks', () => {
     expectAllow(check('mcp__gmail__search', {}));
     expectAllow(check('WebSearch', { query: 'x' }));
     expect(check('mcp__gmail__send', {})).toEqual({ decision: 'ask', action: 'action:email.send' });
@@ -506,7 +525,7 @@ describe('declared tools and gates', () => {
   });
 
   it('denies a declared tool that the manifest does not list', () => {
-    expectDeny(check('mcp__calendar__create', {}), /tool:calendar, which this mission does not list/);
+    expectDeny(check('mcp__calendar__create', {}), /action:calendar\.create is refused: this mission has no access to it/);
   });
 
   it('denies a reserved tool even when the manifest lists it', () => {
@@ -528,7 +547,7 @@ describe('declared tools and gates', () => {
       action: 'action:email.send',
       note: 'ask before sending any reply',
     });
-    expectDeny(check('mcp__gmail__delete', {}, m), /forbid/);
+    expectDeny(check('mcp__gmail__delete', {}, m), /no access/);
     expectDeny(check('mcp__gmail__search', {}, m));
   });
 

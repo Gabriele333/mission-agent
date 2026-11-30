@@ -5,6 +5,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { MISSION_ID_RE } from '../manifest/ids.js';
 import { SystemMissionError } from '../manifest/index.js';
+import { createGate } from '../safety/index.js';
 import { SYS_GENERAL, SYS_MISSION_ADMIN, type Manifest, type ToolContext } from '../types.js';
 import {
   createMission,
@@ -117,6 +118,8 @@ describe('list_catalog', () => {
       { id: 'trigger:cron', credentials: [], withoutParameters: 'needs "at", a cron expression such as "0 7 * * *".' },
     ]);
     expect(Object.keys(out.gateKinds)).toEqual(['gate:allow', 'gate:require_approval', 'gate:deny']);
+    expect(out.accessRule).toMatch(/^With no gate, an operation is off\./);
+    expect(out.toolsNote).toContain('Listing a tool gives no access by itself.');
     expect(out.rules.descriptionMaxChars).toBe(h.config.maxDescriptionChars);
     expect(out.rules.instructionsMaxChars).toBe(h.config.maxInstructionsChars);
     expect(out.rules.limitsMax).toEqual({
@@ -152,6 +155,29 @@ describe('create_mission', () => {
     const file = YAML.parse(readFileSync(h.paths.manifestFile(id), 'utf8'));
     expect(file).toMatchObject({ id, name: 'news-curator', version: 1, status: 'active', signals: [], effort: 'low', limits: { max_steps: 10 } });
     expect(existsSync(h.paths.memoryIndexFile(id))).toBe(true);
+  });
+
+  it('creates a mission of format 2 with its gates, so each operation has the access that the gates give (§D.3)', async () => {
+    const m = await created({
+      tools: ['tool:web_search', 'tool:web_fetch'],
+      gates: [
+        { use: 'gate:allow', for: 'action:web.search' },
+        { use: 'gate:require_approval', for: 'action:web.fetch', note: 'only news sites' },
+      ],
+    });
+    expect(m.format).toBe(2);
+    const text = readFileSync(h.paths.manifestFile(m.id), 'utf8');
+    expect(text.startsWith('format: 2\n')).toBe(true);
+    expect(m.gates).toEqual([
+      { use: 'gate:allow', for: 'action:web.search' },
+      { use: 'gate:require_approval', for: 'action:web.fetch', note: 'only news sites' },
+    ]);
+    const gate = createGate({ paths: h.paths, config: () => h.config, catalog: h.tools });
+    expect(gate.check({ toolName: 'WebSearch', input: { query: 'x' }, toolUseId: 't' }, m)).toEqual({ decision: 'allow' });
+    expect(gate.check({ toolName: 'WebFetch', input: { url: 'https://example.com' }, toolUseId: 't' }, m)).toEqual({ decision: 'ask', action: 'action:web.fetch', note: 'only news sites' });
+    // A tool listed with no gate: every operation is off.
+    const bare = await created({ name: 'bare-news', tools: ['tool:web_search'], gates: [] });
+    expect(gate.check({ toolName: 'WebSearch', input: { query: 'x' }, toolUseId: 't' }, bare).decision).toBe('deny');
   });
 
   it('returns every validation problem and writes nothing', async () => {

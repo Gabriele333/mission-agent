@@ -143,6 +143,20 @@ From now on, a rename in the Settings page or through the mission admin moves th
 
 To go back to version 0.2.8, use the copy of the root folder that the update made. Version 0.2.8 loads a mission only from a folder named after its id. Without the copy, rename each `missions/<name>/` back to `missions/<id>/` and each `archive/memory/<name>/` back to `archive/memory/<id>/`, with the harness stopped. The id of each mission is in its `manifest.yaml`. The conversation of a mission is then not found, and its next run starts a new one. Its memory and data stay. Version 0.2.8 ignores the overview notes.
 
+## From version 0.2.9
+
+Version 0.2.10 gives each mission one access rule. Each operation of a tool is Off, Ask or Allowed for each mission, and starts Off. Off means it never runs. Ask means each call waits for your approval. Allowed means it runs with no approval. You set the access on the page of a tool, or in the Access tab of a mission. See [Access](configure.md#access).
+
+Your missions keep the access they had. At the first start, the harness converts each manifest once. It adds `format: 2` as a new first line. For each tool that the mission lists, it adds a gate for each operation that had none: `gate:allow` for an operation that only reads, and `gate:require_approval` for one that changes something. These are the decisions that version 0.2.9 made with no gate, so nothing runs that did not run before. The other lines of the file stay as you wrote them, comments included. The version of the manifest does not increase. The record of changes has one row for each converted manifest, from "The harness". A manifest that does not load is converted once you fix it.
+
+The own tools and the connected MCP servers move into a new folder, `library/`, in the root folder. At the first start, the harness moves `tools/` to `library/tools/` and `mcp-servers/` to `library/mcp-servers/`. When a name exists in both places, the one in the old folder stays where it is, and the harness tells you in its log and in the Settings page. Compare the two, then remove or rename the old one. Nothing is overwritten or deleted. `archive/tools/` stays where it is.
+
+The Settings page has a new group, Library, with the pages Tools, MCP servers and Integrations. The old addresses still open the same pages. The Edit tab of a mission no longer holds the tools and the gates. "Edit as text" still shows them.
+
+A shared mission now has format version 4. A mission that you add from a file arrives with every operation off, unless you tick "Give the access the file asks for" for a tool. The harness still reads the files of earlier versions. The database does not change. You do not need to do anything.
+
+To go back to version 0.2.9, use the copy of the root folder that the update made. Version 0.2.9 refuses a manifest with `format: 2`, so no converted mission loads there. It does not look in `library/`, so it finds no own tool and no MCP server.
+
 ## Repair
 
 ```

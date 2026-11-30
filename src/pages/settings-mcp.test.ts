@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -62,14 +62,14 @@ async function connectCommand(r: PagesRig, name = 'notes', env: string[] = []) {
   return { ...res, dir, report };
 }
 
-function counter(r: PagesRig, tools: string[] = []) {
-  return r.harness.registry.create({ name: 'counter', description: 'Counts', triggers: [{ use: 'trigger:chat' }], tools, context: { instructions: 'x' }, signals: [], gates: [] });
+function counter(r: PagesRig, tools: string[] = [], gates: { use: 'gate:allow' | 'gate:require_approval' | 'gate:deny'; for: string }[] = []) {
+  return r.harness.registry.create({ name: 'counter', description: 'Counts', triggers: [{ use: 'trigger:chat' }], tools, context: { instructions: 'x' }, signals: [], gates });
 }
 
 describe('connecting an MCP server (chapter 5.5)', () => {
   it('lists nothing, and writes no folder, before the first connection', async () => {
     const r = await rig();
-    expect((await get(r, '/api/settings/mcp')).data).toEqual({ servers: [], broken: [] });
+    expect((await get(r, '/api/settings/mcp')).data).toEqual({ servers: [], broken: [], clashes: [] });
     expect(existsSync(pathsFor(r.root).mcpServersDir)).toBe(false);
     expect((await get(r, '/api/settings/mcp/notes')).status).toBe(404);
   });
@@ -208,15 +208,30 @@ describe('managing a server', () => {
     expect(changes(r).at(-1)?.summary).toContain('every mark went back to change');
   });
 
-  it('gives the server to a mission with the route of the Tools section, disables and enables it', async () => {
+  it('gives the server to a mission with the access route of the tools, disables and enables it', async () => {
     const r = await rig();
     await connectCommand(r);
     const m = counter(r);
-    const assign = await post(r, '/api/settings/tools/mcp_notes/missions', { missions: [m.id] });
-    expect(assign).toMatchObject({ status: 200, data: { changes: ['added to counter'] } });
+    // Every tool of a new server starts Off. A mark is a label: read_note marked read is still Off.
+    expect((await post(r, '/api/settings/mcp/notes/marks', { marks: { read_note: 'read' } })).data.changes).toEqual(['read_note as read']);
+    const before = (await get(r, '/api/settings/mcp/notes')).data.access;
+    expect(before).toMatchObject({ ready: true, note: null });
+    expect(before.missions.find((x: Json) => x.id === m.id)).toMatchObject({
+      listed: false,
+      locked: null,
+      operations: [
+        { action: 'action:mcp_notes.read_note', label: 'read_note', effect: 'read', state: 'off' },
+        { action: 'action:mcp_notes.write_note', label: 'write_note', effect: 'change', state: 'off' },
+      ],
+    });
+    const assign = await post(r, '/api/settings/tools/mcp_notes/access', { missionId: m.id, changes: [{ action: 'action:mcp_notes.read_note', state: 'allowed' }, { action: 'action:mcp_notes.write_note', state: 'ask' }] });
+    expect(assign).toMatchObject({ status: 200, data: { changes: ['read_note: Off to Allowed', 'write_note: Off to Ask'], added: true } });
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:mcp_notes']);
-    expect(changes(r).at(-1)).toMatchObject({ section: 'integrations', action: 'assign' });
-    expect((await get(r, '/api/settings/mcp/notes')).data.missions.find((x: Json) => x.id === m.id)).toMatchObject({ lists: true, editable: true });
+    expect(changes(r).at(-1)).toMatchObject({ section: 'integrations', action: 'access' });
+    expect((await get(r, '/api/settings/mcp')).data.servers[0].missions).toEqual([{ id: m.id, name: 'counter', loaded: true }]);
+    // Allowed for a tool marked change asks first.
+    const ask = await post(r, '/api/settings/tools/mcp_notes/access', { missionId: m.id, changes: [{ action: 'action:mcp_notes.write_note', state: 'allowed' }] });
+    expect(ask).toMatchObject({ status: 409, data: { needsConfirm: true, allows: ['action:mcp_notes.write_note'] } });
 
     expect((await post(r, '/api/settings/mcp/notes/enabled', { enabled: false })).data).toEqual({ ok: true, enabled: false });
     expect(r.harness.catalogs.tools.get('tool:mcp_notes')?.blocked).toContain('disabled');
@@ -233,13 +248,15 @@ describe('managing a server', () => {
   it('removes a server only with the typed name, and only from missions when asked', async () => {
     const r = await rig();
     await connectCommand(r);
-    const m = counter(r, ['tool:mcp_notes']);
+    const m = counter(r, ['tool:mcp_notes'], [{ use: 'gate:allow', for: 'action:mcp_notes.read_note' }, { use: 'gate:deny', for: 'action:mcp_notes.write_note' }]);
     expect((await post(r, '/api/settings/mcp/notes/remove', {})).status).toBe(400);
     const refused = await post(r, '/api/settings/mcp/notes/remove', { name: 'notes' });
     expect(refused).toMatchObject({ status: 409, data: { missions: [{ id: m.id, name: 'counter', loaded: true }] } });
     const done = await post(r, '/api/settings/mcp/notes/remove', { name: 'notes', alsoFromMissions: true });
     expect(done.data).toEqual({ ok: true, unlisted: ['counter'] });
+    // The tool goes with its gates.
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
+    expect(r.harness.registry.get(m.id)?.gates).toEqual([]);
     expect(existsSync(pathsFor(r.root).mcpServerFile('notes'))).toBe(false);
     expect(r.harness.catalogs.tools.get('tool:mcp_notes')).toBeUndefined();
     expect((await post(r, '/api/settings/mcp/notes/remove', { name: 'notes' })).status).toBe(404);
@@ -258,6 +275,21 @@ describe('managing a server', () => {
     expect(r.harness.registry.get(m.id)).toBeUndefined();
     expect(r.harness.registry.errors().map((e) => e.message).join(' ')).toContain('the MCP server notes is broken');
     expect((await post(r, '/api/settings/mcp/notes/read')).status).toBe(409);
+  });
+
+  it('lists what the move to library/mcp-servers/ left in the old folder', async () => {
+    const r = await rig({
+      before: (root) => {
+        const paths = pathsFor(root);
+        for (const dir of [paths.mcpServersDir, paths.legacyMcpServersDir]) {
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, 'notes.json'), '{}');
+        }
+      },
+    });
+    const clashes = (await get(r, '/api/settings/mcp')).data.clashes as string[];
+    expect(clashes).toEqual([expect.stringContaining('mcp-servers/notes.json stays where it is, because library/mcp-servers/notes.json exists already.')]);
+    expect(existsSync(join(pathsFor(r.root).legacyMcpServersDir, 'notes.json'))).toBe(true);
   });
 
   it('refuses every changing route without the token', async () => {
@@ -295,7 +327,7 @@ describe('managing a server', () => {
       return { status: res.status, data: (await res.json()) as Json };
     };
     expect((await send('/api/settings/missions/import/preview')).data.preview.missingServers).toEqual([{ id: 'tool:mcp_notes', name: 'notes' }]);
-    const added = await send('/api/settings/missions/import');
+    const added = await send('/api/settings/missions/import?access=tool:mcp_notes');
     expect(added.status, JSON.stringify(added.data)).toBe(200);
     expect(added.data).toMatchObject({ missingServers: [{ id: 'tool:mcp_notes', name: 'notes' }], restart: false });
     const id = added.data.mission.id as string;

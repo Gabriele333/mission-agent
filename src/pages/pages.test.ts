@@ -89,6 +89,12 @@ describe('the rules of both pages (§J.3)', () => {
         '/setup',
       ].sort(),
     );
+    // The pages of the Library, and their addresses of version 0.2.9 and earlier, are the same page.
+    for (const path of ['/settings/library', '/settings/library/tools/word_count/access', '/settings/library/mcp/notes/tools', '/settings/library/mcp/new', '/settings/library/integrations', '/settings/tools/word_count/missions', '/settings/integrations/mcp/notes/missions']) {
+      const res = await r.get(path);
+      expect(res.status, path).toBe(200);
+      expect(await res.text(), path).toContain('/pages/settings.js');
+    }
     for (const f of files) {
       const res = await r.get(f.path.replace(':section', 'missions').replace(':part', 'm_abcdefghjkmn').replace(':item', 'edit').replace(':sub', 'tools'));
       expect(res.status).toBe(200);

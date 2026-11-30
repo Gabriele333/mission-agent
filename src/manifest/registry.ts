@@ -27,14 +27,19 @@ import type {
   MissionId,
   MissionRegistry,
   FolderNote,
+  GateRule,
   MissionStatus,
+  ToolOperation,
 } from '../types.js';
+import { MANIFEST_FORMAT } from '../types.js';
+import { convertLegacy, isChangingAction, isLegacyManifest, type OperationsOf } from './access.js';
+import { alwaysAsks } from '../safety/gate.js';
 import { CODE_ONLY_SYSTEM_IDS, folderNameProblem, generateMissionId, isSystemMissionId, MISSION_ID_RE } from './ids.js';
 import { isOverviewNoteOf, missionsIndexText, overviewNoteText, type IndexEntry } from './overview.js';
 import { checkManifestData, parseManifestText } from './schema.js';
 import { commandProblem } from '../triage/mission-commands.js';
 import { validateManifest } from './validate.js';
-import { bumpVersionText, manifestToPlain, serializeManifest, updateManifestText } from './yaml-write.js';
+import { bumpVersionText, convertManifestText, manifestToPlain, serializeManifest, updateManifestText } from './yaml-write.js';
 
 export interface MissionRegistryOptions {
   paths: Paths;
@@ -55,6 +60,17 @@ export interface MissionRegistryOptions {
   folderMoves?: FolderMoves;
   /** Called after a mission's folder moved, with the real paths of the folder before and after. */
   onFolderMoved?: (id: MissionId, fromRealPath: string, toRealPath: string) => void;
+  /**
+   * False for a registry that must never write a manifest that it converts from a legacy manifest
+   * (§D.3), such as the one of a command that runs next to the harness. It then converts in memory
+   * only. Default true.
+   */
+  convertFiles?: boolean;
+  /**
+   * Called once after the registry wrote a legacy manifest converted to format 2, with the gates it
+   * added. The harness writes a row of the record of changes.
+   */
+  onConverted?: (m: Manifest, source: string, added: GateRule[]) => void;
   log?: (text: string) => void;
 }
 
@@ -162,16 +178,22 @@ function renameFolder(from: string, to: string): void {
 }
 
 /**
- * An own tool that is written to `tools/` but loads only at the next start (chapter 7.6). A
+ * An own tool that is written to `library/tools/` but loads only at the next start (chapter 7.6). A
  * mission that lists it can be installed, and stays not loaded until that start.
  */
 export interface PendingTool {
   id: string;
   actions: string[];
+  /** The operations with their marks, when they are known. An action without one counts as changing. */
+  operations?: readonly ToolOperation[];
 }
+
+/** Which access a mission that is added with its files gets (chapter 5.2, 7.7). See MissionRegistry.install. */
+export type InstallAccess = { kind: 'keep' } | { kind: 'none' } | { kind: 'asked'; tools: readonly string[] };
 
 export interface InstallOptions {
   pendingTools?: readonly PendingTool[];
+  access?: InstallAccess;
 }
 
 /** The catalog with the ids and actions of the pending tools added. */
@@ -179,11 +201,20 @@ function withPending(catalog: CodeCatalog, pending: readonly PendingTool[]): Cod
   return {
     ...catalog,
     toolIds: () => [...new Set([...catalog.toolIds(), ...pending.map((p) => p.id)])],
+    toolOperations: (id) => catalog.toolOperations(id) ?? pendingOperations(pending, id),
     actionIds: () => [...new Set([...catalog.actionIds(), ...pending.flatMap((p) => p.actions)])],
     toolReservedFor: (id) => catalog.toolReservedFor(id),
     triggerIds: () => catalog.triggerIds(),
     validateTriggerParams: (sub) => catalog.validateTriggerParams(sub),
   };
+}
+
+/** The operations of a pending tool. An action with no known mark counts as changing. */
+function pendingOperations(pending: readonly PendingTool[], id: string): ToolOperation[] | undefined {
+  const p = pending.find((x) => x.id === id);
+  if (p === undefined) return undefined;
+  if (p.operations !== undefined) return p.operations.map((o) => ({ ...o }));
+  return p.actions.map((action) => ({ action, effect: 'change' as const }));
 }
 
 export function createMissionRegistry(options: MissionRegistryOptions): WatchingMissionRegistry {
@@ -192,6 +223,8 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
   const codeIds = new Set(options.codeManifests.map((m) => m.id));
   const log = options.log ?? (() => {});
   const mayMove = options.moveFolders !== false;
+  const mayConvertFiles = options.convertFiles !== false;
+  const operationsOf: OperationsOf = (id) => catalog.toolOperations(id);
 
   let valid = new Map<MissionId, Manifest>();
   let sorted: Manifest[] = [];
@@ -247,7 +280,7 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     };
 
     for (const cm of options.codeManifests) {
-      const { manifest, problems } = check(manifestToPlain(cm));
+      const { manifest, problems } = check(manifestToPlain(convertLegacy(cm, operationsOf).manifest));
       if (manifest === undefined) for (const message of problems) errors.push({ source: cm.id, message });
       else candidates.push({ manifest, source: cm.id });
     }
@@ -350,6 +383,34 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     }
     if (previous !== hash) memory.set(key, hash);
     c.file.text = text;
+  }
+
+  /**
+   * Converts a legacy manifest that loads to format 2 (§D.3). Each operation of a listed tool that
+   * has no gate gets the gate of its old default, so the decision of the gate stays the same. The
+   * file is written once, with its comments where the writer can keep them, and its version stays.
+   * A registry that must not write converts in memory only.
+   */
+  function convertFile(c: Candidate & { file: { path: string; text: string } }): void {
+    if (!isLegacyManifest(c.manifest)) return;
+    const { manifest, added } = convertLegacy(c.manifest, operationsOf);
+    c.manifest = manifest;
+    if (!mayConvertFiles) return;
+    try {
+      const text = convertManifestText(c.file.text, manifest, added);
+      writeAtomic(c.file.path, text);
+      memory.set(HASH_KEY_PREFIX + manifest.id, hashOf(text));
+      c.file.text = text;
+    } catch (err) {
+      logOnce(`The manifest ${c.source} could not be written in the format of this version, so it is converted in memory only: ${errorText(err)}`);
+      return;
+    }
+    log(`Converted ${c.source} to the access rule of this version (format ${MANIFEST_FORMAT}), with ${added.length} gate(s) added. Every operation keeps the access it had.`);
+    try {
+      options.onConverted?.(manifest, c.source, added);
+    } catch (err) {
+      log(`After the conversion of ${c.source}: ${errorText(err)}`);
+    }
   }
 
   // ------------------------------------------------------------ the folder of a mission follows its name (§A.4)
@@ -498,7 +559,7 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
           if (!lstatSync(other).isFile()) continue;
           if (isOverviewNoteOf(readFileSync(other, 'utf8'), m.id)) rmSync(other);
         }
-        const text = overviewNoteText({ manifest: m, folder, skills: skillNames(dir) });
+        const text = overviewNoteText({ manifest: m, folder, skills: skillNames(dir), operationsOf, alwaysAsks });
         if (existsSync(file)) {
           if (!lstatSync(file).isFile()) {
             logOnce(`The overview note missions/${folder}/${folder}.md is not a regular file, so the harness does not write it.`);
@@ -578,6 +639,7 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     for (const c of accepted) {
       if (c.file !== undefined) {
         applyVersionRule(c as Candidate & { file: { path: string; text: string } });
+        convertFile(c as Candidate & { file: { path: string; text: string } });
         fileTexts.set(c.manifest.id, c.file.text);
       }
       next.set(c.manifest.id, c.manifest);
@@ -662,11 +724,39 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     reload();
     let id = generateMissionId();
     while (idInUse(id)) id = generateMissionId();
-    const manifest = checkForWrite({ ...draft, id, version: 1, status: draft.status ?? 'active' }, undefined, true);
+    // A new mission follows the access rule of this version (§D.3).
+    const manifest = checkForWrite({ ...draft, format: MANIFEST_FORMAT, id, version: 1, status: draft.status ?? 'active' }, undefined, true);
     makeFolder(manifest);
     writeManifest(manifest, serializeManifest(manifest));
     reload();
     return structuredClone(manifest);
+  }
+
+  /**
+   * The access of a mission that arrives from a shared file (chapter 5.2). The tools in `kept` keep
+   * the gates that the file gives them, with a `gate:allow` of a changing operation lowered to
+   * `gate:require_approval`. Every other tool loses its gates, and a tool with every operation off
+   * leaves the list of tools. A gate of an action that no tool declares, such as one of the message
+   * tool, stays when the action exists here.
+   */
+  function limitAccess(m: Manifest, kept: readonly string[], ops: OperationsOf, pending: readonly PendingTool[]): Manifest {
+    const keep = new Set(kept.filter((t) => m.tools.includes(t) && ops(t) !== undefined));
+    const keptTools = { tools: [...keep] };
+    const keptActions = new Set([...keep].flatMap((t) => (ops(t) ?? []).map((o) => o.action)));
+    const toolIds = [...new Set([...catalog.toolIds(), ...pending.map((p) => p.id), ...m.tools])];
+    const toolActions = new Set(toolIds.flatMap((t) => (ops(t) ?? []).map((o) => o.action)));
+    const known = new Set([...catalog.actionIds(), ...pending.flatMap((p) => p.actions)]);
+    const gates: GateRule[] = [];
+    for (const g of m.gates) {
+      if (keptActions.has(g.for)) {
+        gates.push(g.use === 'gate:allow' && isChangingAction(keptTools, g.for, ops) ? { use: 'gate:require_approval', for: g.for } : { ...g });
+      } else if (!toolActions.has(g.for) && known.has(g.for)) {
+        gates.push({ ...g });
+      }
+    }
+    const isOn = (t: string) => (ops(t) ?? []).some((o) => gates.some((g) => g.for === o.action && g.use !== 'gate:deny'));
+    const tools = m.tools.filter((t) => keep.has(t) && isOn(t));
+    return { ...structuredClone(m), format: MANIFEST_FORMAT, tools, gates };
   }
 
   function install(sourceDir: string, installOptions: InstallOptions = {}): Manifest {
@@ -688,14 +778,26 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
         `This agent already has a mission with the id ${id}${present === undefined ? '' : `, named ${present.name}`}. Nothing was added.`,
       ]);
     }
-    // Whoever uses a published mission decides which actions run without approval.
-    if (parsed.manifest.gates.some((g) => g.use === 'gate:allow')) {
-      throw new ManifestValidationError(['A mission that is added with its files must have no gate:allow.']);
+    const pending = installOptions.pendingTools ?? [];
+    const ops: OperationsOf = (tool) => catalog.toolOperations(tool) ?? pendingOperations(pending, tool);
+    // A legacy manifest, such as one in a shared file of an earlier version, gets its old defaults first (§D.3).
+    let m = convertLegacy(parsed.manifest, ops).manifest;
+    const access = installOptions.access ?? { kind: 'keep' };
+    if (access.kind === 'keep') {
+      // Whoever uses a published mission decides which changing actions run without approval (chapter 7.7).
+      const allows = m.gates.filter((g) => g.use === 'gate:allow' && isChangingAction(m, g.for, ops));
+      if (allows.length > 0) {
+        throw new ManifestValidationError([
+          `A mission that is added with its files must have no gate:allow for an operation that changes something. This one has it for ${allows.map((g) => g.for).join(', ')}.`,
+        ]);
+      }
+    } else {
+      m = limitAccess(m, access.kind === 'asked' ? access.tools : [], ops, pending);
     }
-    const manifest = checkForWrite(manifestToPlain(parsed.manifest), undefined, true, installOptions.pendingTools ?? []);
+    const manifest = checkForWrite(manifestToPlain(m), undefined, true, pending);
     makeFolder(manifest);
-    // The file keeps its text, with its comments.
-    writeManifest(manifest, text);
+    // The file keeps its text, with its comments, where the access did not change.
+    writeManifest(manifest, isDeepStrictEqual(manifestToPlain(manifest), manifestToPlain(parsed.manifest)) ? text : updateManifestText(text, manifest));
     // A link could lead outside the mission's folder, so none is copied.
     const noLinks = (src: string) => !lstatSync(src).isSymbolicLink();
     const readme = join(sourceDir, 'README.md');
@@ -741,12 +843,16 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     if (parsed.manifest.id !== id) {
       throw new ManifestValidationError([`id must stay ${id}: the id of a mission never changes.`]);
     }
-    const data = manifestToPlain(parsed.manifest);
+    // A text without `format: 2` is a legacy manifest, converted as at a load (§D.3).
+    const converted = convertLegacy(parsed.manifest, operationsOf);
+    const data = manifestToPlain(converted.manifest);
     data.version = current.version;
     const next = checkForWrite(data, id, parsed.manifest.name !== current.name);
     if (isDeepStrictEqual(manifestToPlain(next), manifestToPlain(current))) return structuredClone(current);
     next.version = current.version + 1;
-    writeManifest(next, bumpVersionText(text.endsWith('\n') ? text : `${text}\n`, next.version) ?? serializeManifest(next));
+    const full = text.endsWith('\n') ? text : `${text}\n`;
+    const written = converted.added.length > 0 || isLegacyManifest(parsed.manifest) ? updateManifestText(full, next) : (bumpVersionText(full, next.version) ?? serializeManifest(next));
+    writeManifest(next, written);
     reload();
     return structuredClone(next);
   }

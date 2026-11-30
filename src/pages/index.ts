@@ -87,7 +87,7 @@ function fileRoutes(): PageRoute[] {
     file(`${SETTINGS_PATH}/:section`, html, SETTINGS_HTML),
     file(`${SETTINGS_PATH}/:section/:part`, html, SETTINGS_HTML),
     file(`${SETTINGS_PATH}/:section/:part/:item`, html, SETTINGS_HTML),
-    // A part of the page of one MCP server, such as /settings/integrations/mcp/notes/tools (5.5).
+    // A part of the page of one MCP server, such as /settings/library/mcp/notes/tools (5.5).
     file(`${SETTINGS_PATH}/:section/:part/:item/:sub`, html, SETTINGS_HTML),
     // The install script and the setup command of earlier versions open /setup.
     {

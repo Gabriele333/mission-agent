@@ -19,7 +19,7 @@ import {
 } from './format.js';
 
 /**
- * Loads the user's own tools from `tools/` at the start of the harness (chapter 7.6). Each tool
+ * Loads the user's own tools from `library/tools/` at the start of the harness (chapter 7.6). Each tool
  * becomes a ToolDefinition with the same parts as a tool that comes with the harness. A tool that
  * cannot be loaded is refused with its reason, and never stops the harness.
  */
@@ -74,7 +74,7 @@ export interface LoadOptions {
   importTimeoutMs?: number;
 }
 
-/** The folders of `tools/` that the loader reads, in order: real folders whose name does not start with a dot. */
+/** The folders of `library/tools/` that the loader reads, in order: real folders whose name does not start with a dot. */
 export function toolFolderNames(toolsDir: string): string[] {
   if (!existsSync(toolsDir)) return [];
   return readdirSync(toolsDir)
@@ -137,7 +137,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   });
 }
 
-/** Loads every tool of `tools/`. Never throws for a tool: each problem is one broken tool. */
+/** Loads every tool of `library/tools/`. Never throws for a tool: each problem is one broken tool. */
 export async function loadOwnTools(options: LoadOptions): Promise<OwnToolsLoad> {
   const loaded: LoadedOwnTool[] = [];
   const broken: BrokenOwnTool[] = [];
@@ -146,7 +146,7 @@ export async function loadOwnTools(options: LoadOptions): Promise<OwnToolsLoad> 
   try {
     names = toolFolderNames(options.paths.toolsDir);
   } catch (err) {
-    return { loaded, broken: [{ name: 'tools', reason: `The folder tools/ cannot be read: ${errorText(err)}` }] };
+    return { loaded, broken: [{ name: 'tools', reason: `The folder library/tools/ cannot be read: ${errorText(err)}` }] };
   }
   for (const name of names) {
     try {
@@ -277,7 +277,7 @@ export function ownToolDefinition(
 }
 
 /**
- * The declarations of `tools/` as tool definitions, without importing any code. The command line
+ * The declarations of `library/tools/` as tool definitions, without importing any code. The command line
  * program uses them when the harness is not running, to list the credentials that the tools need.
  * Their `provide` gives nothing.
  */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import { checkManifestData } from './schema.js';
 import { EXAMPLE_YAML, exampleManifest } from './test-helpers.js';
-import { bumpVersionText, manifestToPlain, serializeManifest, updateManifestText } from './yaml-write.js';
+import { bumpVersionText, convertManifestText, manifestToPlain, serializeManifest, updateManifestText } from './yaml-write.js';
 
 const reparse = (text: string) => {
   const r = checkManifestData(YAML.parse(text));
@@ -16,7 +16,7 @@ describe('serializeManifest', () => {
     const text = serializeManifest(m);
     const keys = Object.keys(YAML.parse(text) as object);
     expect(keys).toEqual([
-      'id', 'name', 'description', 'version', 'status', 'triggers', 'tools',
+      'format', 'id', 'name', 'description', 'version', 'status', 'triggers', 'tools',
       'context', 'signals', 'gates', 'model', 'effort', 'limits',
     ]);
     expect(reparse(text)).toEqual(m);
@@ -63,15 +63,57 @@ describe('updateManifestText', () => {
     expect(reparse(out)).toEqual(m);
   });
 
-  it('writes a new file in the order of §A.4 when a key is added or removed', () => {
+  it('keeps the comments of the other keys when a key is added or removed', () => {
     const m = exampleManifest({ version: 4 });
     delete m.effort;
     const out = updateManifestText(EXAMPLE_YAML, m);
-    expect(out).toBe(serializeManifest(m));
+    expect(out).not.toMatch(/^effort:/m);
+    expect(out).toContain('# shown to the user; unique');
+    expect(out).toContain('# a ban: the action never runs');
     expect(manifestToPlain(reparse(out))).toEqual(manifestToPlain(m));
+    // A key that is new goes to its place in the order of §A.4.
+    const legacy = EXAMPLE_YAML.split('\n').slice(1).join('\n');
+    const back = updateManifestText(legacy, exampleManifest());
+    expect(back.startsWith('format: 2\nid: m_k7q3zp2xw9ha')).toBe(true);
+    expect(manifestToPlain(reparse(back))).toEqual(manifestToPlain(exampleManifest()));
   });
 
   it('returns the old text when nothing changed', () => {
     expect(updateManifestText(EXAMPLE_YAML, exampleManifest())).toBe(EXAMPLE_YAML);
+  });
+});
+
+describe('convertManifestText (§D.3)', () => {
+  const legacy = EXAMPLE_YAML.split('\n').slice(1).join('\n');
+  const added = [
+    { use: 'gate:allow' as const, for: 'action:email.search' },
+    { use: 'gate:require_approval' as const, for: 'action:calendar.create' },
+  ];
+  const converted = exampleManifest({ gates: [...exampleManifest().gates, ...added] });
+
+  it('adds format: 2 as the first line and the gates after the last one, and keeps every other line as it is', () => {
+    const out = convertManifestText(legacy, converted, added);
+    // Every line of the old file is still there, in the same order, with its comment and its spacing.
+    const inserted = '  - use: gate:allow\n    for: action:email.search\n  - use: gate:require_approval\n    for: action:calendar.create\n';
+    expect(out).toBe(`format: 2\n${legacy.replace('    for: action:email.delete\n', `    for: action:email.delete\n${inserted}`)}`);
+    expect(manifestToPlain(reparse(out))).toEqual(manifestToPlain(converted));
+  });
+
+  it('fills an empty list of gates, keeps its comment, and adds a list that is missing', () => {
+    const one = [{ use: 'gate:allow' as const, for: 'action:web.search' }];
+    const base = exampleManifest({ gates: [] });
+    const empty = serializeManifest({ ...base, format: undefined }).replace('gates: []', 'gates: []        # the default applies');
+    const m = { ...base, gates: one };
+    const out = convertManifestText(empty, m, one);
+    expect(out).toContain('gates:        # the default applies\n  - use: gate:allow\n    for: action:web.search\n');
+    expect(manifestToPlain(reparse(out))).toEqual(manifestToPlain(m));
+    const without = serializeManifest({ ...base, format: undefined }).replace('\ngates: []\n', '\n');
+    const out2 = convertManifestText(without, m, one);
+    expect(manifestToPlain(reparse(out2))).toEqual(manifestToPlain(m));
+  });
+
+  it('adds only format: 2 when no gate is needed', () => {
+    const out = convertManifestText(legacy, exampleManifest(), []);
+    expect(out).toBe(`format: 2\n${legacy}`);
   });
 });

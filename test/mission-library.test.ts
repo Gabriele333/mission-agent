@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { readMissionsFromFiles } from '../src/cli/offline.js';
 import { defaultConfig } from '../src/config/index.js';
 import { readLibrary } from '../src/library/index.js';
-import { createMissionRegistry, CODE_MANIFESTS, parseManifest, validateManifest } from '../src/manifest/index.js';
+import { createMissionRegistry, CODE_MANIFESTS, isChangingAction, operationState, parseManifest, validateManifest } from '../src/manifest/index.js';
 import { pathsFor } from '../src/paths.js';
 import { builtinTools, createCodeCatalog, createToolCatalog } from '../src/tools/index.js';
 import { chatTrigger, createTriggerCatalog, cronTrigger } from '../src/triggers/index.js';
@@ -69,11 +69,32 @@ describe('mission library', () => {
     expect(m.version).toBe(1);
     expect(m.status).toBe('active');
     expect(validateManifest(m, { catalog, config })).toEqual([]);
-    expect(m.gates.filter((g) => g.use === 'gate:allow'), 'a published mission has no gate:allow').toEqual([]);
+    expect(m.format, 'a published mission has format: 2').toBe(2);
+    const operationsOf = (id: string) => tools.get(id)?.operations;
+    const changingAllows = m.gates.filter((g) => g.use === 'gate:allow' && isChangingAction(m, g.for, operationsOf));
+    expect(changingAllows, 'a published mission has no gate:allow for an operation that changes something').toEqual([]);
+    // Every operation that the mission needs has an explicit gate: a listed tool with every operation off is a mistake.
+    for (const id of m.tools) {
+      const states = (tools.get(id)?.operations ?? []).map((o) => operationState(m, id, o.action));
+      expect(states.some((st) => st !== 'off'), `${id} is listed but every operation is off`).toBe(true);
+    }
     expect(existsSync(join(LIBRARY, folder, 'memory')), 'no memory/ folder').toBe(false);
     expect(existsSync(join(LIBRARY, folder, 'data')), 'no data/ folder').toBe(false);
     expect(existsSync(join(LIBRARY, folder, 'README.md')), 'a README.md is required').toBe(true);
     expect(linksIn(join(LIBRARY, folder)), 'no link to another file or folder').toEqual([]);
+  });
+
+  it('refuses to add a mission whose file has gate:allow for an operation that changes something', () => {
+    const dir = join(root, 'bad-library', 'bad-mission');
+    mkdirSync(dir, { recursive: true });
+    const text = readFileSync(join(LIBRARY, folders[0] as string, 'manifest.yaml'), 'utf8')
+      .replace(/^id: .*$/m, 'id: m_bbbbbbbbbbbb')
+      .replace(/^name: .*$/m, 'name: bad-mission')
+      .replace(/^tools:\n/m, 'tools:\n  - tool:shell\n')
+      .replace(/^gates:\n/m, 'gates:\n  - use: gate:allow\n    for: action:shell.run\n');
+    writeFileSync(join(dir, 'manifest.yaml'), text);
+    const registry = createMissionRegistry({ paths: pathsFor(join(root, 'bad-root')), catalog, config: () => config, codeManifests: CODE_MANIFESTS, memory: { get: () => undefined, set: () => {} } });
+    expect(() => registry.install(dir)).toThrow(/no gate:allow for an operation that changes something/);
   });
 
   it('gives every mission its own id', () => {
@@ -97,6 +118,8 @@ describe('mission library', () => {
     for (const mission of library.missions) {
       const added = registry.install(mission.dir);
       expect(added.id).toBe(mission.manifest.id);
+      // Added as published: the gates are the ones of the file.
+      expect(added.gates).toEqual(mission.manifest.gates);
       expect(existsSync(paths.memoryIndexFile(added.id))).toBe(true);
     }
     expect(registry.errors()).toEqual([]);

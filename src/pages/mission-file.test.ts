@@ -16,7 +16,6 @@ import {
   SHARE_FORMAT,
   setManifestKeys,
   shareBytes,
-  withoutAllows,
   writeSharedFiles,
 } from './mission-file.js';
 import { descriptorOf, zipContents } from './test-helpers.js';
@@ -107,7 +106,7 @@ describe('the shared file of a mission (§5.2)', () => {
     if (!all.ok) throw new Error(all.error);
     expect(all.value.files.map((f) => f.path).sort()).toEqual(['data/cache/x.json', 'manifest.yaml', 'memory/MEMORY.md', 'memory/a.md', 'skills/brief/SKILL.md']);
     const parsed = descriptorOf(shareBytes(all.value));
-    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 3, program_version: '0.2.4' });
+    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 4, program_version: '0.2.4' });
     expect(parsed.contains).toEqual({ manifest: true, skills: true, memory: true, data: true, tools: false });
   });
 
@@ -125,16 +124,14 @@ describe('the shared file of a mission (§5.2)', () => {
     expect([...entries.values()].some((b) => b.toString('utf8') === 'outside')).toBe(false);
   });
 
-  it('reads its own file back, and removes every gate:allow and names it', () => {
+  it('reads its own file back, with every gate of the manifest: the import decides the access', () => {
     const { paths, manifest } = seeded();
     const built = buildShareFile(paths, manifest, { memory: true, data: false }, '0.2.4');
     if (!built.ok) throw new Error(built.error);
     const read = readShareFile(shareBytes(built.value));
     if (!read.ok) throw new Error(read.error);
-    expect(read.value.removedAllows).toEqual(['action:email.draft_reply', 'action:calendar.create_event']);
-    expect(read.value.manifestText).not.toContain('gate:allow');
-    expect(read.value.manifestText).toContain('gate:require_approval');
-    expect(parseManifest(read.value.manifestText, 'x').gates).toEqual([{ use: 'gate:require_approval', for: 'action:email.apply_label' }]);
+    expect(read.value.manifestText).toBe(MANIFEST);
+    expect(parseManifest(read.value.manifestText, 'x').gates.map((g) => g.use)).toEqual(['gate:allow', 'gate:require_approval', 'gate:allow']);
     expect(read.value.files.map((f) => f.path).sort()).toEqual(['memory/MEMORY.md', 'memory/a.md', 'skills/brief/SKILL.md']);
     expect(read.value.contains).toEqual({ manifest: true, skills: true, memory: true, data: false, tools: false });
   });
@@ -202,7 +199,7 @@ describe('the shared file of a mission (§5.2)', () => {
     });
     expect(readShareFile('{"format":"other"}')).toEqual({ ok: false, error: expect.stringContaining('format') });
     const newer = JSON.stringify({ ...JSON.parse(file([entry('manifest.yaml', MANIFEST)])), format_version: 3 });
-    expect(readShareFile(newer)).toEqual({ ok: false, error: expect.stringContaining('format version 3. This program reads version 1 and 2') });
+    expect(readShareFile(newer)).toEqual({ ok: false, error: expect.stringContaining('format version 3. This program reads version 1 and 2 of the JSON form, and version 3 and 4 as a zip file.') });
     expect(readShareFile('not json')).toEqual({ ok: false, error: expect.stringContaining('not JSON') });
     expect(readShareFile(42)).toEqual({ ok: false, error: expect.stringContaining('format') });
   });
@@ -224,7 +221,5 @@ describe('the shared file of a mission (§5.2)', () => {
     const next = setManifestKeys(MANIFEST, { id: 'm_zzzzzzzzzzzy', name: 'daily-2', version: 1, status: 'frozen' });
     const m = parseManifest(next, 'x');
     expect(m).toMatchObject({ id: 'm_zzzzzzzzzzzy', name: 'daily-2', version: 1, status: 'frozen', description: 'Writes the daily brief' });
-    const stripped = withoutAllows('id: x\ngates: []\n');
-    expect(stripped).toEqual({ ok: true, value: { text: 'id: x\ngates: []\n', removed: [] } });
   });
 });

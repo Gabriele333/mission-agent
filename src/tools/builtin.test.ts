@@ -106,7 +106,12 @@ describe('the gate with this catalog', () => {
     const general = h.registry.get(SYS_GENERAL) as Manifest;
     expect(gate.check(call('mcp__mission_registry__delete_mission'), general).decision).toBe('deny');
     expect(gate.check(call('WebSearch', { query: 'x' }), general)).toEqual({ decision: 'allow' });
-    const withShell = { ...general, tools: [...general.tools, SHELL_TOOL_ID] };
-    expect(gate.check(call('Bash', { command: 'ls' }), withShell)).toEqual({ decision: 'ask', action: SHELL_ACTION, note: 'ls' });
+    // With no gate, the shell is off (§D.3). When it is on, every command asks, even with gate:allow.
+    const listed = { ...general, tools: [...general.tools, SHELL_TOOL_ID] };
+    expect(gate.check(call('Bash', { command: 'ls' }), listed).decision).toBe('deny');
+    for (const use of ['gate:allow', 'gate:require_approval'] as const) {
+      const withShell = { ...listed, gates: [...general.gates, { use, for: SHELL_ACTION }] };
+      expect(gate.check(call('Bash', { command: 'ls' }), withShell)).toEqual({ decision: 'ask', action: SHELL_ACTION, note: 'ls' });
+    }
   });
 });

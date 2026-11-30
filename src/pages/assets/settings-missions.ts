@@ -1,7 +1,8 @@
 /**
  * The browser code of the Missions section of the Settings page (§5.2). It lists the missions,
- * adds one from a form, the mission library or a shared file, edits one by form or as text, and
- * freezes, archives, restores, shares, transfers and deletes one. Every change is a POST to the
+ * adds one from a form, the mission library or a shared file, edits one by form or as text, sets
+ * its access to the tools of the library, and freezes, archives, restores, shares, transfers and
+ * deletes one. Every change is a POST to the
  * harness, which checks it with the registry of the mission admin. No model takes part.
  * Each row has a dot for the status, the shield of a system mission and a menu of actions, built
  * with the parts of the shell (MAS.ui). Every text from the harness is set with `textContent`
@@ -46,12 +47,15 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     MA.replace(node, el('p', { className: 'muted', text: 'Loading.' }));
   }
 
-  /** Sends a change. When the harness says that it adds a gate:allow, the page asks first, then sends it again. */
+  /**
+   * Sends a change. When the harness says that it lets an operation that changes something run with
+   * no approval, the page asks first, then sends it again.
+   */
   async function sendChange(path, body) {
     let r = await MA.api('POST', path, body);
     if (!r.ok && r.status === 409 && r.data && r.data.needsConfirm) {
       const list = r.data.allows.join(', ');
-      if (!window.confirm('This change adds gate:allow for ' + list + '. Those actions then run with no approval. Save anyway?')) {
+      if (!window.confirm('This change lets ' + list + ' run with no approval. Each of them changes something outside the agent. Save anyway?')) {
         return { ok: false, cancelled: true };
       }
       body.confirmAllow = true;
@@ -363,10 +367,11 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
   // ------------------------------------------------------------ the form of a manifest
 
   /**
-   * The fields of a manifest: name, description, instructions, the chat and the timers, the tools,
-   * the gates, the model and the effort. Returns the node and read(), which gives the manifest to send.
+   * The fields of a manifest: name, description, instructions, the chat and the timers, the model and
+   * the effort. The tools and the gates are set in the Access tab, so the form sends neither, and the
+   * harness keeps the ones of the manifest. Returns the node and read(), which gives the manifest to send.
    */
-  function manifestForm(m, catalog, missionId) {
+  function manifestForm(m, catalog) {
     const prefix = 'm-';
     const name = el('input', { id: prefix + 'name', type: 'text', value: m ? m.name : '', autocomplete: 'off', spellcheck: false });
     const description = el('input', { id: prefix + 'description', type: 'text', value: m ? m.description : '', autocomplete: 'off' });
@@ -383,55 +388,6 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       return row;
     }
     triggers.filter(function (t) { return t.use === 'trigger:cron'; }).forEach(function (t) { timerList.appendChild(timerRow(String(t.at || ''))); });
-
-    const toolBoxes = [];
-    const toolList = el('div', { className: 'tool-list' });
-    catalog.tools.forEach(function (t) {
-      if (t.reservedFor && (!missionId || t.reservedFor.indexOf(missionId) === -1)) return;
-      const id = prefix + 'tool-' + t.id.replace(/[^a-z0-9]+/g, '-');
-      const box = el('input', { id: id, type: 'checkbox', checked: !!(m && m.tools.indexOf(t.id) !== -1) });
-      toolBoxes.push({ id: t.id, box: box });
-      const acts = t.actions.map(function (a) { return a.action + (a.effect === 'change' ? ' (changes something)' : ''); }).join(', ');
-      toolList.appendChild(el('p', { className: 'check-box' }, [el('label', { htmlFor: id }, [box, ' ', el('code', { text: t.id })]), acts ? el('span', { className: 'muted small', text: ' ' + acts }) : null]));
-    });
-    if (toolBoxes.length === 0) toolList.appendChild(el('p', { className: 'muted', text: 'The harness has no tool to choose.' }));
-
-    const gateList = el('div', { className: 'rows' });
-    function gateRow(g) {
-      const kind = el('select', { attrs: { 'aria-label': 'Kind of gate' } });
-      [['gate:require_approval', 'Ask me first'], ['gate:deny', 'Never'], ['gate:allow', 'Allow with no approval']].forEach(function (k) {
-        const opt = el('option', { value: k[0], text: k[1] });
-        if (g && g.use === k[0]) opt.selected = true;
-        kind.appendChild(opt);
-      });
-      const action = el('select', { attrs: { 'aria-label': 'Action of the gate' } });
-      const actions = catalog.actions.slice();
-      if (g && actions.indexOf(g.for) === -1) actions.push(g.for);
-      actions.forEach(function (a) {
-        const opt = el('option', { value: a, text: a });
-        if (g && g.for === a) opt.selected = true;
-        action.appendChild(opt);
-      });
-      const noteInput = el('input', { type: 'text', value: g && g.note ? g.note : '', placeholder: 'The sentence shown in the approval request', attrs: { 'aria-label': 'Note of the gate' } });
-      const warn = el('p', { className: 'error small', attrs: { role: 'status' } });
-      function showWarn() {
-        warn.textContent = kind.value === 'gate:allow' ? 'This action will run with no approval.' : '';
-      }
-      kind.addEventListener('change', showWarn);
-      showWarn();
-      const row = el('div', { className: 'gate-row' }, [
-        el('div', { className: 'row' }, [kind, action, el('button', { type: 'button', className: 'quiet', text: 'Remove', on: { click: function () { gateList.removeChild(row); } } })]),
-        noteInput,
-        warn,
-      ]);
-      row.read = function () {
-        const out = { use: kind.value, for: action.value };
-        if (noteInput.value.trim() !== '') out.note = noteInput.value.trim();
-        return out;
-      };
-      return row;
-    }
-    (m ? m.gates : []).forEach(function (g) { gateList.appendChild(gateRow(g)); });
 
     const model = el('input', { id: prefix + 'model', type: 'text', value: m && m.model ? m.model : '', autocomplete: 'off', spellcheck: false, placeholder: catalog.defaults.model ? 'default: ' + catalog.defaults.model : 'default' });
     const effort = el('select', { id: prefix + 'effort' });
@@ -459,11 +415,9 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       el('button', { type: 'button', className: 'secondary', text: 'Add a timer', on: { click: function () { timerList.appendChild(timerRow('')); } } }),
       others.length > 0 ? el('p', { className: 'help', text: 'Other triggers are kept as they are: ' + others.map(function (t) { return t.use; }).join(', ') + '. Change them with Edit as text.' }) : null,
       el('h3', { text: 'Tools' }),
-      toolList,
-      el('h3', { text: 'Gates' }),
-      el('p', { className: 'help', text: 'An action that changes something outside the agent asks you first, unless a gate says otherwise.' }),
-      gateList,
-      el('button', { type: 'button', className: 'secondary', text: 'Add a gate', on: { click: function () { gateList.appendChild(gateRow(null)); } } }),
+      el('p', { className: 'help', text: m
+        ? 'The tools of the mission and what each one may do are set in the Access tab.'
+        : 'A new mission has no tools. After you create it, the page opens its Access tab, where you choose what it may use.' }),
       el('h3', { text: 'Model' }),
       el('div', { className: 'grid' }, [fieldOf(prefix + 'model', 'Model', model, 'Empty: the default model.'), fieldOf(prefix + 'effort', 'Effort', effort)]),
     ]);
@@ -480,8 +434,6 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         description: description.value.trim(),
         instructions: instructions.value,
         triggers: trig,
-        tools: toolBoxes.filter(function (t) { return t.box.checked; }).map(function (t) { return t.id; }),
-        gates: Array.prototype.slice.call(gateList.children).map(function (row) { return row.read(); }),
         signals: m ? m.signals : [],
         model: model.value.trim() === '' ? null : model.value.trim(),
         effort: effort.value === '' ? null : effort.value,
@@ -500,7 +452,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       return;
     }
     const d = r.data;
-    const form = manifestForm(null, d.catalog, null);
+    const form = manifestForm(null, d.catalog);
     const create = el('button', { type: 'button', text: 'Create the mission', on: { click: async function () {
       create.disabled = true;
       const res = await sendChange('/api/settings/missions', { manifest: form.read() });
@@ -511,8 +463,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         drawAddMessage();
         return;
       }
-      say('ok', 'The mission ' + res.data.mission.name + ' is created.' + (res.addedAllow ? ' It runs ' + res.addedAllow + ' with no approval.' : ''));
-      shell.go('/settings/missions/' + res.data.mission.id);
+      say('ok', 'The mission ' + res.data.mission.name + ' is created. It has no tools yet: choose below what it may use.');
+      shell.go('/settings/missions/' + res.data.mission.id + '/access');
     } } });
 
     const libRows = d.library.missions.map(function (m) {
@@ -543,7 +495,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       el('section', { className: 'card', id: 'add-form' }, [el('h2', { text: 'From an empty form' }), form.node, el('div', { className: 'actions' }, create)]),
       el('section', { className: 'card', id: 'add-library' }, [
         el('h2', { text: 'From the mission library' }),
-        el('p', { className: 'help', text: 'Missions that came with the program. You decide which of their actions run with no approval.' }),
+        el('p', { className: 'help', text: 'Missions that came with the program. Each one arrives with the access it is published with, and none of its operations that change something runs without your approval. Change its access in its Access tab.' }),
         d.library.problem ? el('p', { className: 'error', text: d.library.problem }) : null,
         libRows.length === 0 ? el('p', { className: 'muted', text: 'The library has no mission.' }) : ui.listTable([{ text: 'Name' }, { text: 'Description' }, { menu: true }], libRows),
       ]),
@@ -582,13 +534,11 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       });
       const layers = importLayers(p);
       const toolsBox = el('div');
-      const withoutTools = el('div');
+      const access = importAccess(p, function () { return !!(layers.boxes.tools && layers.boxes.tools.checked); });
       function drawToolsPart() {
         const take = layers.boxes.tools && layers.boxes.tools.checked;
         MA.replace(toolsBox, take && (p.tools || []).length > 0 ? toolsPart(p.tools, toolInputs) : null);
-        MA.replace(withoutTools, !take && (p.withoutTools || []).length > 0
-          ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, 'Without the tools, the mission cannot be added: it lists ' + p.withoutTools.join(', ') + ', which this agent does not have. Tick the tools, or add them in Tools first.')
-          : null);
+        access.draw();
       }
       if (layers.boxes.tools) layers.boxes.tools.addEventListener('change', drawToolsPart);
       drawToolsPart();
@@ -596,7 +546,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         add.disabled = true;
         const take = layers.chosen();
         const confirmTools = take.indexOf('tools') === -1 ? '' : toolInputs.map(function (t) { return t.input.value.trim(); }).join(',');
-        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools);
+        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools) + '&access=' + encodeURIComponent(access.ticked().join(','));
         const r = await MA.sendFile('/api/settings/missions/import' + q, file);
         add.disabled = false;
         if (!r.ok) {
@@ -605,12 +555,14 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         }
         const parts = ['The mission ' + r.data.mission.name + ' is added from the shared file.'];
         if (r.data.newId) parts.push('Its id was taken here, so it got a new id.');
-        if (r.data.removedAllows.length > 0) parts.push('gate:allow was removed for ' + r.data.removedAllows.join(', ') + '. Those actions ask you first.');
-        if (r.data.toolsAdded && r.data.toolsAdded.length > 0) parts.push('The own tools ' + r.data.toolsAdded.join(', ') + ' are added. They load at the next start of the agent, and the mission waits for them. Restart the agent in Tools.');
+        if (r.data.access && r.data.access.length > 0) parts.push('Access given: ' + r.data.access.join('; ') + '.');
+        else parts.push('It has no access to any tool: every operation is off. Choose what it may use below.');
+        if (r.data.toolsAdded && r.data.toolsAdded.length > 0) parts.push('The own tools ' + r.data.toolsAdded.join(', ') + ' are added. They load at the next start of the agent. Restart the agent in Library, Tools.');
+        if (r.data.restart && !(r.data.toolsAdded && r.data.toolsAdded.length > 0)) parts.push('The mission waits for the next start of the agent, which loads its own tools.');
         if (r.data.toolsKept && r.data.toolsKept.length > 0) parts.push('This agent has ' + r.data.toolsKept.join(', ') + ' already. Those tools are kept as they are here.');
-        if (r.data.missingServers && r.data.missingServers.length > 0) parts.push('The mission loads once you connect these MCP servers in Integrations: ' + r.data.missingServers.map(function (x) { return x.name; }).join(', ') + '.');
+        if (r.data.missingServers && r.data.missingServers.length > 0) parts.push('The mission loads once you connect these MCP servers in Library, MCP servers: ' + r.data.missingServers.map(function (x) { return x.name; }).join(', ') + '.');
         say('ok', parts.join(' '));
-        shell.go('/settings/missions/' + r.data.mission.id);
+        shell.go('/settings/missions/' + r.data.mission.id + '/access');
       } } });
       const fileRows = p.files.map(function (f) { return el('tr', null, [td(el('code', { text: f.path })), td(MA.bytes(f.size), 'num')]); });
       MA.replace(result, [
@@ -621,13 +573,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         el('p', null, ['The file holds the mission ', el('strong', { text: p.mission.name }), ', written by version ' + p.programVersion + (p.createdAt ? ' at ' + MA.time(p.createdAt) : '') + '. An import always adds a new mission. It never replaces one.']),
         el('h3', { text: 'What to add' }),
         layers.node,
-        withoutTools,
-        (p.lackingTools || []).length > 0
-          ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, 'The mission lists ' + p.lackingTools.join(', ') + ', which this agent does not have and the file does not hold. It cannot be added until you add the tool in Tools.')
-          : null,
-        p.removedAllows.length > 0
-          ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, 'gate:allow is removed for ' + p.removedAllows.join(', ') + '. Those actions will ask you first. You can allow them again after you add the mission.')
-          : null,
+        access.node,
         p.idTaken ? el('p', { className: 'help', text: 'This agent already has a mission with the id of the file, so the new mission gets a new id. Nothing is replaced.' }) : null,
         el('h3', { text: 'The manifest' }),
         el('pre', { className: 'log', text: p.manifestText }),
@@ -683,12 +629,72 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     };
   }
 
+  const SOURCE_WORDS = {
+    here: null,
+    'in-file': 'The tool is in the file. Tick Own tools above to add its code, or it stays off.',
+    waiting: 'This agent has the tool, but it loads at the next start of the agent. The mission waits for that start.',
+    'not-connected': 'This MCP server is not connected here. With access, the mission loads once you connect it.',
+    missing: 'This agent does not have this tool, so it stays off.',
+  };
+  const STATE_WORDS = { off: 'Off', ask: 'Ask', allowed: 'Allowed' };
+
+  /**
+   * The access that the shared mission asks for (§5.2). Each tool it lists has a box, which is not
+   * ticked: without a tick the mission gets no access to the tool. A ticked tool gets the states of the
+   * file, except that an operation that changes something and is Allowed in the file gets Ask.
+   */
+  function importAccess(p, toolsTaken) {
+    const a = p.access || { tools: [], problems: [], legacy: false };
+    const boxes = [];
+    const node = el('div', { id: 'import-access' });
+    function usable(t) {
+      if (!t.known) return false;
+      return t.source !== 'in-file' || toolsTaken();
+    }
+    const rows = a.tools.map(function (t, i) {
+      const box = el('input', { id: 'import-access-' + i, type: 'checkbox', checked: false });
+      boxes.push({ id: t.id, box: box, tool: t });
+      const ops = t.operations.length === 0 ? el('p', { className: 'muted small', text: 'No operation is known for it here.' })
+        : el('ul', { className: 'facts' }, t.operations.map(function (o) {
+          const lowered = o.inFile !== o.whenTicked ? ', lowered to ' + STATE_WORDS[o.whenTicked] + ' here' : '';
+          return el('li', null, [el('code', { text: o.label }), ' (' + (o.effect === 'change' ? 'changes something' : 'reads') + '): ' + STATE_WORDS[o.inFile] + ' in the file' + lowered + (o.note ? '. Note: ' + o.note : '') + '.']);
+        }));
+      const where = el('p', { className: 'help' });
+      return { box: box, tool: t, where: where, node: el('li', null, [
+        el('label', { htmlFor: 'import-access-' + i }, [box, ' Give access to ', el('code', { text: t.id })]),
+        where,
+        ops,
+      ]) };
+    });
+    function draw() {
+      rows.forEach(function (r) {
+        const ok = usable(r.tool);
+        r.box.disabled = !ok;
+        if (!ok) r.box.checked = false;
+        r.where.textContent = SOURCE_WORDS[r.tool.source] || '';
+      });
+      MA.replace(node, [
+        el('h3', { text: 'Access' }),
+        el('p', { className: 'help', text: 'The mission arrives with every operation off. Tick a tool to give it the access that the file asks for. An operation that changes something never arrives as Allowed: it asks you first. You can change the access later in the Access tab of the mission.' }),
+        a.legacy ? el('p', { className: 'help', text: 'The manifest in the file is from before version 0.2.10. The states below are the ones it had there.' }) : null,
+        a.problems.length > 0 ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [el('span', { text: 'The manifest in the file has problems, so the mission cannot be added:' }), el('ul', null, a.problems.map(function (x) { return el('li', { text: x }); }))]) : null,
+        rows.length === 0 ? el('p', { className: 'muted', text: 'The mission in the file lists no tool.' }) : el('ul', { className: 'access-ask' }, rows.map(function (r) { return r.node; })),
+      ]);
+    }
+    draw();
+    return {
+      node: node,
+      draw: draw,
+      ticked: function () { return boxes.filter(function (b) { return b.box.checked && !b.box.disabled; }).map(function (b) { return b.id; }); },
+    };
+  }
+
   /** The MCP servers that the shared mission lists and that are not connected here (§5.2). */
   function serversPart(servers) {
     return el('div', null, [
       el('h3', { text: 'MCP servers that are not connected here' }),
       el('div', { className: 'banner warn', attrs: { role: 'status' } }, [
-        el('span', { text: 'A shared file never holds a connection to an MCP server. The mission is added, but it loads only once you connect each of these servers under the same name, in Integrations:' }),
+        el('span', { text: 'A shared file never holds a connection to an MCP server. When you give the mission access to one of these servers, it loads only once you connect the server under the same name, in Library, MCP servers:' }),
         el('ul', null, servers.map(function (x) { return el('li', null, [el('strong', { text: x.name }), ' (', el('code', { text: x.id }), ')']); })),
       ]),
     ]);
@@ -716,7 +722,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
 
   // ------------------------------------------------------------ one mission
 
-  const TABS = [['edit', 'Edit'], ['text', 'Edit as text'], ['share', 'Share and transfer'], ['delete', 'Delete']];
+  const TABS = [['edit', 'Edit'], ['access', 'Access'], ['text', 'Edit as text'], ['share', 'Share and transfer'], ['delete', 'Delete']];
 
   async function drawMission(node, id, tab) {
     loading(node);
@@ -730,7 +736,9 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     const base = '/settings/missions/' + m.id;
     // The address of the tab of 0.2.7 and earlier still opens it.
     const asked = tab === 'remove' ? 'delete' : tab;
+    // Every mission has the Access tab. It shows a system mission whose manifest is part of the program, and changes nothing of it.
     const tabs = TABS.filter(function (t) {
+      if (t[0] === 'access') return true;
       if (t[0] === 'edit' || t[0] === 'text') return m.editable;
       return !m.system;
     });
@@ -752,6 +760,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     MA.replace(node, out);
     message = null;
     if (current === 'edit') drawEdit(body, d);
+    if (current === 'access') drawAccess(body, d);
     if (current === 'text') drawText(body, d);
     if (current === 'share') drawShare(body, d);
     if (current === 'delete') drawDelete(body, d);
@@ -820,7 +829,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
   }
 
   function drawEdit(body, d) {
-    const form = manifestForm(d.manifest, d.catalog, d.mission.id);
+    const form = manifestForm(d.manifest, d.catalog);
     const save = el('button', { type: 'button', text: 'Save', on: { click: async function () {
       save.disabled = true;
       const r = await sendChange('/api/settings/missions/' + d.mission.id + '/edit', { manifest: form.read() });
@@ -828,7 +837,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       if (r.cancelled) return;
       if (!r.ok) sayFailure(r);
       else if (r.data.unchanged) say('ok', 'The form has the same values as the manifest. Nothing changed.');
-      else say('ok', 'Saved. The mission is now version ' + r.data.mission.version + '. It applies from the next run.' + folderText(d.mission, r.data.mission) + (r.addedAllow ? ' ' + r.addedAllow + ' now runs with no approval.' : ''));
+      else say('ok', 'Saved. The mission is now version ' + r.data.mission.version + '. It applies from the next run.' + folderText(d.mission, r.data.mission));
       shell.go('/settings/missions/' + d.mission.id + '/edit');
     } } });
     MA.replace(body, el('section', { className: 'card', id: 'mission-edit' }, [el('h2', { text: 'Edit' }), form.node, el('div', { className: 'actions' }, save)]));
@@ -903,6 +912,126 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         openDelete(m, function (done) { if (done) shell.go('/settings/missions'); });
       } } }),
     ])));
+  }
+
+  // ------------------------------------------------------------ access
+
+  const KIND_TITLES = { builtin: 'Built-in tools', own: 'Own tools', mcp: 'MCP servers' };
+  const ACCESS_HELP = 'Each operation of a tool is Off, Ask or Allowed for this mission. Off: the mission cannot use it. Ask: it waits for your approval each time. Allowed: it runs with no approval. A command and an action of the mission registry always ask, so Allowed is not offered for them.';
+  const SHORTCUT_BUTTONS = [['reads', 'All reads on'], ['changes-ask', 'All on, changes ask'], ['off', 'All off']];
+
+  /** A part of an id that an element id may hold. */
+  function idPart(text) {
+    return String(text).replace(/[^a-zA-Z0-9]+/g, '-');
+  }
+
+  /** The words of the result of a change of access. */
+  function accessDone(toolId, data, allowed) {
+    if (data.unchanged) return 'Nothing changed for ' + toolId + '.';
+    const parts = ['Saved for ' + toolId + ': ' + (data.changes.length > 0 ? data.changes.join(', ') : 'no operation changed state') + '.'];
+    if (data.added) parts.push('The tool is now in the list of tools of the mission.');
+    if (data.removed) parts.push('Every operation is off, so the tool left the list of tools of the mission.');
+    if (allowed) parts.push(allowed + ' now runs with no approval.');
+    return parts.join(' ');
+  }
+
+  /**
+   * The Access tab (§5.2): every tool of the library that the mission may be given, grouped by kind,
+   * with a control for each operation and three shortcuts for each tool. Each change is saved at once.
+   */
+  async function drawAccess(body, d) {
+    loading(body);
+    const r = await MA.api('GET', '/api/settings/missions/' + encodeURIComponent(d.mission.id) + '/access');
+    if (!r.ok) {
+      MA.replace(body, el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }));
+      return;
+    }
+    showAccess(body, d, r.data.access, null);
+  }
+
+  function showAccess(body, d, access, result) {
+    const m = d.mission;
+    const path = '/api/settings/missions/' + m.id + '/access';
+    async function send(toolId, payload) {
+      const res = await sendChange(path, Object.assign({ toolId: toolId }, payload));
+      if (res.cancelled) return showAccess(body, d, access, null);
+      if (!res.ok) {
+        const f = failText(res);
+        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list });
+      }
+      showAccess(body, d, res.data.access, { kind: 'ok', text: accessDone(toolId, res.data, res.addedAllow) });
+    }
+
+    function operationRow(t, o) {
+      const key = idPart(t.id) + '-' + idPart(o.action);
+      const locked = access.locked !== null || t.locked !== null;
+      const select = el('select', { id: 'access-' + key, disabled: locked, attrs: { 'aria-label': 'Access of ' + t.id + ' to ' + o.action } });
+      const states = o.alwaysAsks ? ['off', 'ask'] : ['off', 'ask', 'allowed'];
+      states.forEach(function (st) {
+        const opt = el('option', { value: st, text: STATE_WORDS[st] });
+        if (o.state === st) opt.selected = true;
+        select.appendChild(opt);
+      });
+      select.addEventListener('change', function () { send(t.id, { changes: [{ action: o.action, state: select.value }] }); });
+      let noteNode = null;
+      if (o.state === 'ask') {
+        const note = el('input', { id: 'access-note-' + key, type: 'text', value: o.note || '', disabled: locked, placeholder: 'The sentence shown in the approval request', attrs: { 'aria-label': 'Note of ' + o.action } });
+        noteNode = el('div', { className: 'row input-row' }, [
+          note,
+          el('button', { type: 'button', className: 'secondary', text: 'Save the note', disabled: locked, on: { click: function () {
+            send(t.id, { changes: [{ action: o.action, state: 'ask', note: note.value.trim() }] });
+          } } }),
+        ]);
+      }
+      const facts = [
+        o.effect === 'change' ? 'Changes something.' : 'Reads.',
+        o.alwaysAsks ? 'Always asks when it is on.' : null,
+        o.denied ? 'Off by a gate:deny in the manifest.' : null,
+      ].filter(function (x) { return x !== null; }).join(' ');
+      return el('tr', null, [
+        td([el('label', { htmlFor: 'access-' + key }, el('strong', { text: o.label })), el('div', { className: 'muted small' }, el('code', { text: o.action }))]),
+        td(el('span', { className: 'cell-text', text: facts })),
+        td([select, noteNode]),
+      ]);
+    }
+
+    function toolCard(t) {
+      const locked = access.locked !== null || t.locked !== null;
+      const name = t.link ? shell.link(t.link, t.id, 'strong-link') : el('strong', { text: t.id });
+      const on = t.operations.filter(function (o) { return o.state !== 'off'; }).length;
+      const shortcuts = locked || t.operations.length === 0 ? null : el('div', { className: 'row' }, SHORTCUT_BUTTONS.map(function (b) {
+        return el('button', { type: 'button', className: 'secondary', text: b[1], attrs: { 'aria-label': b[1] + ' for ' + t.id }, on: { click: function () { send(t.id, { shortcut: b[0] }); } } });
+      }));
+      return el('div', { className: 'access-tool', id: 'access-tool-' + idPart(t.id) }, [
+        el('h4', { className: 'name-line' }, [name, el('span', { className: 'muted small', text: t.listed ? ' ' + on + ' of ' + t.operations.length + ' operation(s) on.' : ' Not given to this mission.' })]),
+        t.blocked ? el('p', { className: 'help', attrs: { role: 'status' }, text: t.blocked }) : null,
+        t.locked ? el('p', { className: 'help', text: t.locked }) : null,
+        shortcuts,
+        t.operations.length === 0 ? el('p', { className: 'muted', text: 'The tool declares no operation.' })
+          : ui.listTable([{ text: 'Operation' }, { text: 'What it does' }, { text: 'Access' }], t.operations.map(function (o) { return operationRow(t, o); })),
+      ]);
+    }
+
+    const groups = ['builtin', 'own', 'mcp'].map(function (kind) {
+      const list = access.tools.filter(function (t) { return t.kind === kind; });
+      if (list.length === 0) return null;
+      return el('div', { className: 'access-group' }, [el('h3', { text: KIND_TITLES[kind] })].concat(list.map(toolCard)));
+    });
+    const unknown = access.unknown.length === 0 ? null : el('div', { className: 'access-group', id: 'access-unknown' }, [
+      el('h3', { text: 'Listed, but not here now' }),
+      el('p', { className: 'help', text: 'The manifest lists these tools, and this agent does not have them now: an own tool that waits for a restart, an MCP server that is not connected, or a tool that was removed. Every operation of them is off.' }),
+      el('ul', null, access.unknown.map(function (u) { return el('li', null, el('code', { text: u.id })); })),
+    ]);
+    MA.replace(body, el('section', { className: 'card', id: 'mission-access' }, [
+      el('h2', { text: 'Access' }),
+      el('p', { className: 'help', text: ACCESS_HELP }),
+      access.locked ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, access.locked) : null,
+      result ? el('div', { className: 'banner ' + result.kind, attrs: { role: result.kind === 'bad' ? 'alert' : 'status' } }, [
+        el('span', { text: result.text }),
+        result.list && result.list.length > 0 ? el('ul', null, result.list.map(function (x) { return el('li', { text: x }); })) : null,
+      ]) : null,
+      access.tools.length === 0 ? el('p', { className: 'muted', text: 'The library has no tool that this mission may be given.' }) : null,
+    ].concat(groups).concat([unknown])));
   }
 
   // ------------------------------------------------------------ the section

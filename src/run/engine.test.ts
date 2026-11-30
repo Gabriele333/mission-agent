@@ -42,8 +42,10 @@ import {
   toolUseMsg,
   type FakeMcpAnswer,
   type Script,
+  type ScriptContext,
   type ToolOutcome,
 } from './test-helpers.js';
+import { createGate } from '../safety/index.js';
 import { mcpToolDefinition, MCP_FORMAT, type McpConnection } from '../tools/mcp/index.js';
 
 const ID = 'm_k7q3zp2xw9ha';
@@ -583,7 +585,8 @@ describe('the gate hook and the approval callback', () => {
       { behavior: 'allow', updatedInput: { to: 'bo' } },
     ]);
     expect(t.approvals.requests).toHaveLength(1);
-    expect(t.gateCalls.map((c) => c.toolName)).toEqual(['Read', 'mcp__gmail__delete', 'mcp__gmail__send']);
+    // After the approval the gate reads the current manifest once more, before the action runs (§D.3).
+    expect(t.gateCalls.map((c) => c.toolName)).toEqual(['Read', 'mcp__gmail__delete', 'mcp__gmail__send', 'mcp__gmail__send']);
   });
 
   it('checks the gate again when the input changed after the hook asked', async () => {
@@ -1246,5 +1249,85 @@ describe('a run with an MCP server that the user connected (§A.5)', () => {
     expect(result.status).toBe('failed');
     expect(result.error).toContain('The MCP server notes is disabled');
     expect(t.calls).toHaveLength(0);
+  });
+});
+
+describe('the access of a run in progress (§D.3)', () => {
+  const gmail: ToolDefinition = {
+    id: 'tool:gmail',
+    operations: [
+      { sdkToolName: 'mcp__gmail__search', action: 'action:email.search', effect: 'read' },
+      { sdkToolName: 'mcp__gmail__send', action: 'action:email.send', effect: 'change' },
+    ],
+    credentials: [],
+    provide: () => ({}),
+  };
+  const open = (): Manifest =>
+    manifest({
+      format: 2,
+      tools: ['tool:gmail'],
+      gates: [
+        { use: 'gate:allow', for: 'action:email.search' },
+        { use: 'gate:require_approval', for: 'action:email.send' },
+      ],
+    });
+
+  it('refuses the next call of an operation that the user switched off during the run', async () => {
+    const tools = catalogOf([gmail]);
+    const real = createGate({ paths, config: () => defaultConfig('Ada'), catalog: tools });
+    const outcomes: unknown[] = [];
+    let registry: ReturnType<typeof registryOf> | undefined;
+    const script: Script = async function* (ctx) {
+      yield initMsg('s1');
+      outcomes.push((await ctx.useTool('mcp__gmail__search', { q: 'a' })).hook);
+      // The user switches the search off in the Settings page. The registry has the new manifest.
+      (registry as ReturnType<typeof registryOf>).current = manifest({ format: 2, tools: ['tool:gmail'], gates: [{ use: 'gate:require_approval', for: 'action:email.send' }] });
+      const second = await ctx.useTool('mcp__gmail__search', { q: 'b' });
+      outcomes.push(second.hook, second.hookReason);
+      // The user removes the tool. Every operation is off.
+      (registry as ReturnType<typeof registryOf>).current = manifest({ format: 2, tools: [], gates: [] });
+      outcomes.push((await ctx.useTool('mcp__gmail__send', { to: 'bo' })).hook);
+      yield resultMsg();
+    };
+    const t = await setup({ scripts: [script], gate: (call, m) => real.check(call, m), tools, manifest: open() });
+    registry = t.registry;
+    await t.engine.run(chat());
+    expect(outcomes).toEqual(['allow', 'deny', 'The action action:email.search is refused: this mission has no access to it. The user can switch it on in the Settings page.', 'deny']);
+    expect(t.approvals.requests).toHaveLength(0);
+  });
+
+  it('does not run an approved action that the user switched off while it waited', async () => {
+    const tools = catalogOf([gmail]);
+    const real = createGate({ paths, config: () => defaultConfig('Ada'), catalog: tools });
+    let registry: ReturnType<typeof registryOf> | undefined;
+    const approvals = approvalsWith(() => {
+      // The user switches the send off, then approves the request that was already waiting.
+      (registry as ReturnType<typeof registryOf>).current = manifest({ format: 2, tools: ['tool:gmail'], gates: [{ use: 'gate:allow', for: 'action:email.search' }] });
+      return { kind: 'approved' };
+    });
+    let outcome: Awaited<ReturnType<ScriptContext['useTool']>> | undefined;
+    const script: Script = async function* (ctx) {
+      yield initMsg('s1');
+      outcome = await ctx.useTool('mcp__gmail__send', { to: 'bo' });
+      yield resultMsg();
+    };
+    const t = await setup({ scripts: [script], gate: (call, m) => real.check(call, m), tools, manifest: open(), approvals });
+    registry = t.registry;
+    await t.engine.run(chat());
+    expect(t.approvals.requests).toHaveLength(1);
+    expect(outcome?.hook).toBe('ask');
+    expect(outcome?.ran).toBe(false);
+    expect(outcome?.permission).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/no access to it/) });
+  });
+
+  it('leaves the operations that are off out of the tools the model sees', async () => {
+    const tools = catalogOf([gmail]);
+    const t = await setup({
+      scripts: [ok()],
+      tools,
+      manifest: manifest({ format: 2, tools: ['tool:gmail'], gates: [{ use: 'gate:allow', for: 'action:email.search' }] }),
+    });
+    await t.engine.run(chat());
+    expect(t.calls[0]?.options.disallowedTools).toEqual(['Task', 'Agent', 'PowerShell', 'mcp__gmail__send']);
   });
 });

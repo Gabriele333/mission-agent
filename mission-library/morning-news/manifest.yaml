@@ -1,3 +1,4 @@
+format: 2                               # the access rule of version 0.2.10: an operation with no gate is off
 id: m_4t8kx2n7w9qd
 name: morning-news
 description: Sends me a short summary of the news on the topics I follow, every morning
@@ -28,4 +29,8 @@ context:
 
 signals: []
 
-gates: []
+gates:
+  - use: gate:allow                     # a web search only reads, so it runs with no approval
+    for: action:web.search
+  - use: gate:allow                     # reading a web page only reads, so it runs with no approval
+    for: action:web.fetch

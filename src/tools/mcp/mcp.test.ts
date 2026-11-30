@@ -137,7 +137,7 @@ describe('the file of a connection', () => {
     expect(parseConnection('{not json', 'notes').ok).toBe(false);
     const root = mkdtempSync(join(tmpdir(), 'mcp-store-'));
     const paths = pathsFor(root);
-    mkdirSync(paths.mcpServersDir);
+    mkdirSync(paths.mcpServersDir, { recursive: true });
     writeFileSync(join(paths.mcpServersDir, 'broken.json'), '{');
     const read = readConnections(paths);
     expect(read).toEqual([{ ok: false, name: 'broken', problem: expect.stringContaining('not valid JSON') }]);
@@ -176,7 +176,7 @@ describe('the catalog entry and the gate (§A.5, §D.3)', () => {
     expect(def.blocked).toBeUndefined();
   });
 
-  it('asks for a call marked change, runs a call marked read, and denies a tool that is not in the stored list', () => {
+  it('gives a legacy manifest the old defaults of the marks, and denies a tool that is not in the stored list', () => {
     const c = connection();
     (c.tools as NonNullable<McpConnection['tools']>)[0]!.effect = 'read';
     const catalog = createToolCatalog([mcpToolDefinition(c, { home })]);
@@ -192,6 +192,9 @@ describe('the catalog entry and the gate (§A.5, §D.3)', () => {
     expect(gate.check({ toolUseId: 't', toolName: 'mcp__mcp_notes__read_note', input: {} }, manifest({ gates: [{ for: 'action:mcp_notes.read_note', use: 'gate:deny' }] })).decision).toBe('deny');
     // A mission that does not list the server cannot call it.
     expect(gate.check({ toolUseId: 't', toolName: 'mcp__mcp_notes__read_note', input: {} }, manifest({ tools: [] })).decision).toBe('deny');
+    // Under format 2 the mark is only a label: with no gate, a call marked read is off too (§D.3).
+    expect(gate.check({ toolUseId: 't', toolName: 'mcp__mcp_notes__read_note', input: {} }, manifest({ format: 2 })).decision).toBe('deny');
+    expect(gate.check({ toolUseId: 't', toolName: 'mcp__mcp_notes__read_note', input: {} }, manifest({ format: 2, gates: [{ for: 'action:mcp_notes.read_note', use: 'gate:allow' }] }))).toEqual({ decision: 'allow' });
   });
 
   it('denies every call of a disabled server, and a run of it does not start', () => {

@@ -3,12 +3,12 @@ import type {
   AgentConfig,
   Gate,
   GateDecision,
-  GateKind,
   Manifest,
   ToolCall,
   ToolCatalog,
   ToolDefinition,
 } from '../types.js';
+import { convertLegacy, strictestGate } from '../manifest/access.js';
 import { checkMemoryContent, contentAfterEdit, memoryFileKind } from './memory-limits.js';
 import { checkFilePath, errorText, missionAreas, type PathAccess } from './path-rules.js';
 
@@ -42,10 +42,26 @@ export interface GateOptions {
 const FILE_TOOLS = new Set<string>(FILE_TOOL_NAMES);
 const DENIED = new Set<string>(DENIED_SDK_TOOLS);
 const REGISTRY = new Set<string>(REGISTRY_ACTIONS);
-const STRICTNESS: Record<GateKind, number> = { 'gate:allow': 0, 'gate:require_approval': 1, 'gate:deny': 2 };
+
+/** True for an action that waits for the user's approval whenever it is on: a shell command and the four registry actions (§C.5, §4.2). */
+export function alwaysAsks(action: string): boolean {
+  return action === SHELL_ACTION || REGISTRY.has(action);
+}
+
+/** What the model reads when an operation is off for its mission (§D.3). */
+export function offMessage(action: string): string {
+  return `The action ${action} is refused: this mission has no access to it. The user can switch it on in the Settings page.`;
+}
 
 export function createGate(options: GateOptions): Gate {
   const { paths, config, catalog } = options;
+
+  /** The operations of a tool. The shell has its fixed action when the catalog declares no tool for it. */
+  function operationsOf(id: string) {
+    const ops = catalog.get(id)?.operations;
+    if (ops === undefined && id === SHELL_TOOL_ID) return [{ action: SHELL_ACTION, effect: 'change' as const }];
+    return ops;
+  }
 
   function check(call: ToolCall, manifest: Manifest): GateDecision {
     try {
@@ -56,7 +72,10 @@ export function createGate(options: GateOptions): Gate {
     }
   }
 
-  function decide(call: ToolCall, manifest: Manifest): GateDecision {
+  function decide(call: ToolCall, given: Manifest): GateDecision {
+    // A legacy manifest keeps the access it had before version 0.2.10 (§D.3). The registry converts
+    // the files when it loads them, so this covers a manifest that did not come from the registry.
+    const manifest = convertLegacy(given, operationsOf).manifest;
     if (!isSafeMissionId(manifest.id)) {
       return deny(`The tool call is refused: the mission id "${manifest.id}" is not valid.`);
     }
@@ -170,20 +189,19 @@ export function createGate(options: GateOptions): Gate {
   }
 
   function checkShell(input: Record<string, unknown>, manifest: Manifest): GateDecision {
+    const declared = catalog.findOperation(SHELL_TOOL_NAME);
+    const action = declared?.operation.action ?? SHELL_ACTION;
     if (!manifest.tools.includes(SHELL_TOOL_ID)) {
-      return deny('The shell command is refused: this mission does not have the shell tool.');
+      return deny(`The shell command is refused: this mission has no access to the shell tool. The user can switch it on in the Settings page.`);
     }
     const command = input.command;
     if (typeof command !== 'string' || command.trim() === '') {
       return deny('The shell command is refused: the call gives no command.');
     }
-    const declared = catalog.findOperation(SHELL_TOOL_NAME);
-    const action = declared?.operation.action ?? SHELL_ACTION;
-    // Every shell command waits for approval, so an allow gate cannot remove the approval (§C.5).
-    // A deny gate is stricter than that, so it holds.
-    if (strictestGate(manifest, action)?.kind === 'gate:deny') {
-      return deny(`The shell command is refused: this mission's gates forbid the action ${action}.`);
-    }
+    const gate = strictestGate(manifest.gates, action);
+    // With no gate, or with a deny gate, the shell is off (§D.3).
+    if (gate === undefined || gate.kind === 'gate:deny') return deny(offMessage(action));
+    // Every shell command waits for approval when the shell is on, so an allow gate cannot remove the approval (§C.5).
     return { decision: 'ask', action, note: command };
   }
 
@@ -195,30 +213,32 @@ export function createGate(options: GateOptions): Gate {
     const { tool, operation } = found;
     // A disabled MCP server, for example (§A.5, §D.3).
     if (tool.blocked !== undefined) return deny(`The tool ${toolName} is refused: ${tool.blocked}`);
+    const action = operation.action;
     const alwaysOn = isAlwaysOn(tool);
     if (!alwaysOn) {
       const toolId = tool.id as string;
-      if (!manifest.tools.includes(toolId)) {
-        return deny(`The tool ${toolName} is refused: it belongs to ${toolId}, which this mission does not list.`);
-      }
+      // A tool that the manifest does not list is off for every operation (§D.3).
+      if (!manifest.tools.includes(toolId)) return deny(offMessage(action));
       const reserved = tool.reservedFor ?? catalog.toolReservedFor(toolId);
       if (reserved !== undefined && !reserved.includes(manifest.id)) {
         return deny(`The tool ${toolName} is refused: ${toolId} is reserved for other missions.`);
       }
     }
 
-    const action = operation.action;
-    const gate = strictestGate(manifest, action);
-
-    if (gate?.kind === 'gate:deny') {
-      return deny(`The action ${action} is refused: this mission's gates forbid it.`);
+    const gate = strictestGate(manifest.gates, action);
+    if (gate?.kind === 'gate:deny') return deny(offMessage(action));
+    // The message tool and the delete tool need no gate (§A.5). The delete tool checks its own path.
+    // A gate on one of their actions still holds.
+    if (alwaysOn) {
+      if (gate?.kind === 'gate:require_approval') return ask(action, gate.note);
+      return { decision: 'allow' };
     }
-    if (REGISTRY.has(action)) return ask(action, gate?.note);
-    if (gate?.kind === 'gate:require_approval') return ask(action, gate.note);
-    if (gate?.kind === 'gate:allow') return { decision: 'allow' };
-    // The message tool and the delete tool need no approval (§A.5). The delete tool checks its own path.
-    if (alwaysOn) return { decision: 'allow' };
-    return operation.effect === 'read' ? { decision: 'allow' } : ask(action, undefined);
+    // An operation with no gate is off (§D.3).
+    if (gate === undefined) return deny(offMessage(action));
+    // The four registry actions wait for the user's approval whenever they are on (§4.2).
+    if (REGISTRY.has(action)) return ask(action, gate.note);
+    if (gate.kind === 'gate:require_approval') return ask(action, gate.note);
+    return { decision: 'allow' };
   }
 
   function isAlwaysOn(tool: ToolDefinition): boolean {
@@ -226,20 +246,6 @@ export function createGate(options: GateOptions): Gate {
   }
 
   return { check };
-}
-
-/** The most restrictive gate of the manifest for one action, with the first note of that kind. */
-function strictestGate(manifest: Manifest, action: string): { kind: GateKind; note?: string } | undefined {
-  let best: { kind: GateKind; note?: string } | undefined;
-  for (const rule of manifest.gates) {
-    if (rule.for !== action || !(rule.use in STRICTNESS)) continue;
-    if (best === undefined || STRICTNESS[rule.use] > STRICTNESS[best.kind]) {
-      best = { kind: rule.use, note: rule.note };
-    } else if (rule.use === best.kind && best.note === undefined) {
-      best.note = rule.note;
-    }
-  }
-  return best;
 }
 
 /** Refuses a glob that is absolute, starts at the home folder, or climbs out with `..`. */

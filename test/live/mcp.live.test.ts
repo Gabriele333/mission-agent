@@ -25,7 +25,7 @@ afterAll(async () => {
 });
 
 describe.skipIf(!LIVE)('a connected MCP server in a real run', () => {
-  it('runs a tool marked read at once, asks for a tool marked change, and keeps the value off the command line', async () => {
+  it('runs an Allowed tool at once, asks for an Ask tool, and keeps the value off the command line', async () => {
     tmp = mkdtempSync(join(tmpdir(), 'mission-agent-live-mcp-'));
     const root = join(tmp, 'root');
     const notes = join(tmp, 'notes');
@@ -51,7 +51,7 @@ describe.skipIf(!LIVE)('a connected MCP server in a real run', () => {
     expect((await post('/api/setup/secret', { id: 'credential:mcp_notes.notes_key', value: KEY })).status).toBe(200);
     expect((await post('/api/settings/mcp/notes/read', {})).data).toMatchObject({ ok: true, count: 2 });
     expect((await post('/api/settings/mcp/notes/marks', { marks: { read_note: 'read' } })).status).toBe(200);
-    const m = harness.registry.create({ name: 'note-keeper', description: 'Keeps notes', triggers: [{ use: 'trigger:chat' }], tools: ['tool:mcp_notes'], context: { instructions: 'You keep the notes of the user with the tools of the notes server. Always use those tools.' }, signals: [], gates: [] });
+    const m = harness.registry.create({ name: 'note-keeper', description: 'Keeps notes', triggers: [{ use: 'trigger:chat' }], tools: ['tool:mcp_notes'], context: { instructions: 'You keep the notes of the user with the tools of the notes server. Always use those tools.' }, signals: [], gates: [{ use: 'gate:allow', for: 'action:mcp_notes.read_note' }, { use: 'gate:require_approval', for: 'action:mcp_notes.write_note' }] });
     expect((await post('/api/chat/message', { text: '/note_keeper Read the note todo.txt with read_note. Then write a note named done.txt with the text "Milk bought." with write_note.' })).status).toBe(202);
 
     const starts = () => (existsSync(report) ? readFileSync(report, 'utf8').split('\n').filter((l) => l.includes('"start"')).length : 0);

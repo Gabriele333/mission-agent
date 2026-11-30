@@ -15,7 +15,7 @@ import { shellQuote } from '../shell.js';
 import { GROUP_TITLES, runSystemChecks, type SystemCheck, type SystemCheckDeps } from '../system/index.js';
 
 /**
- * The routes of the first setup, the Integrations section and the Admin pages of the Settings
+ * The routes of the first setup, the Integrations page of the Library and the Admin pages of the Settings
  * page (chapter 5, §J.1). Every changing route is a POST with a JSON body, and writes one row of
  * the record of changes (§E.2.2).
  * A credential value comes in one POST, goes to the secret store through the harness, and is

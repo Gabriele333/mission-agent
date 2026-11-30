@@ -1,4 +1,4 @@
-import { SYS_CHAT, SYS_MISSION_ADMIN, type Manifest } from '../types.js';
+import { MANIFEST_FORMAT, SYS_CHAT, SYS_MISSION_ADMIN, type Manifest } from '../types.js';
 
 /**
  * The general agent's manifest file (§4.1), written by `initRootFolder` when it is missing. An
@@ -6,7 +6,8 @@ import { SYS_CHAT, SYS_MISSION_ADMIN, type Manifest } from '../types.js';
  * the sentence about staging facts for core memory, because the self-improvement loop (§I) is
  * not built yet.
  */
-export const GENERAL_MANIFEST_YAML = `id: sys-general
+export const GENERAL_MANIFEST_YAML = `format: 2                               # the access rule: an operation with no gate is off (§D.3)
+id: sys-general
 name: sys-general
 description: Handles requests that need web search, current facts or longer work, and that fit no other mission
 version: 1
@@ -29,13 +30,18 @@ context:
 
 signals: []                             # no rating buttons under its answers (§A.4.7)
 
-gates: []                               # the default applies: a changing action waits for approval (§D.3)
+gates:
+  - use: gate:allow                     # a web search runs with no approval; it only reads
+    for: action:web.search
+  - use: gate:allow                     # reading a web page runs with no approval
+    for: action:web.fetch
 
 model: default
 `;
 
 /** The mission admin's manifest (§4.2). It is part of the code and has no file. */
 export const MISSION_ADMIN_MANIFEST: Manifest = {
+  format: MANIFEST_FORMAT,
   id: SYS_MISSION_ADMIN,
   name: SYS_MISSION_ADMIN,
   description: 'Creates, edits, freezes and deletes missions, and adds missions from the mission library',
@@ -56,13 +62,23 @@ published, when the user asks for it.
 You cannot change the manifest of a system mission, your own
 included. You may suggest a change to the user, and a developer
 makes it.
+A mission has access only to the operations of a tool that it needs.
+Every other operation is off. An operation that only reads may run
+with no approval. An operation that changes something asks for the
+user's approval, unless the user asked to let it run.
 Done well means: the manifest runs as the user intended on the first
-try, uses the fewest tools that do the job, and has an allow gate only
-where the user asked for one.
+try, uses the fewest tools and operations that do the job, and lets a
+changing operation run with no approval only where the user asked for
+it.
 `,
   },
   signals: [],
   gates: [
+    { use: 'gate:allow', for: 'action:registry.list' },
+    { use: 'gate:allow', for: 'action:registry.read' },
+    { use: 'gate:allow', for: 'action:catalog.list' },
+    { use: 'gate:allow', for: 'action:library.list' },
+    { use: 'gate:allow', for: 'action:library.read' },
     { use: 'gate:require_approval', for: 'action:registry.create' },
     { use: 'gate:require_approval', for: 'action:registry.edit' },
     { use: 'gate:require_approval', for: 'action:registry.freeze' },
@@ -79,6 +95,7 @@ export const MISSION_CALL_TOOL_ID = 'tool:mission_call';
  * triage model and effort of the agent configuration (§A.1), not on the default model.
  */
 export const CHAT_MANIFEST: Manifest = {
+  format: MANIFEST_FORMAT,
   id: SYS_CHAT,
   name: SYS_CHAT,
   description: 'The first contact of the user: answers simple messages and hands the others over to a mission',
@@ -106,7 +123,8 @@ delay and no answer of your own.
 `,
   },
   signals: [],
-  gates: [],
+  // The hand-over only queues the user's message for a mission, so it runs with no approval.
+  gates: [{ use: 'gate:allow', for: 'action:mission.call' }],
 };
 
 /** Every manifest that is part of the code (§4). */

@@ -10,7 +10,7 @@ export * from './format.js';
 export * from './folder.js';
 export * from './loader.js';
 
-/** What the harness loaded from `tools/` at its last start (chapter 7.6). */
+/** What the harness loaded from `library/tools/` at its last start (chapter 7.6). */
 export interface OwnToolsState extends OwnToolsLoad {
   /** When the load ended. Undefined before the first start. */
   loadedAt?: string;

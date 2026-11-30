@@ -3,7 +3,7 @@ import { isCredentialId } from '../../secrets/ids.js';
 
 /**
  * A connection to an MCP server that the user connects (§A.5). It is one JSON file,
- * `mcp-servers/<name>.json`, in the agent's root folder. It holds no secret value: the values of
+ * `library/mcp-servers/<name>.json`, in the agent's root folder. It holds no secret value: the values of
  * its variables or headers are credentials in the Keychain. This module only reads and checks
  * the file. It starts nothing.
  */

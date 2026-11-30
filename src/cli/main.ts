@@ -21,12 +21,15 @@ import {
 } from '../harness/index.js';
 import { findLibraryMission, LibraryMissingError, readLibrary } from '../library/index.js';
 import {
+  accessLines,
+  convertLegacy,
   createMissionRegistry,
   ManifestValidationError,
   CODE_MANIFESTS,
   MissionNotFoundError,
   SystemMissionError,
 } from '../manifest/index.js';
+import { alwaysAsks } from '../safety/index.js';
 import { attachPages, DASHBOARD_PATH, SETTINGS_PATH } from '../pages/index.js';
 import { DEFAULT_ROOT, pathsFor, type Paths } from '../paths.js';
 import { libraryDir, programDir, programVersion } from '../program.js';
@@ -896,9 +899,14 @@ async function libraryCommand(
   }
 
   const m = found.manifest;
+  const catalog = codeCatalog(paths, config);
   out(`Mission ${m.name} (${m.id}): ${m.description}`);
   out(`  It runs on:   ${m.triggers.map((t) => JSON.stringify(t)).join(', ') || 'nothing'}`);
   out(`  Its tools:    ${m.tools.join(', ') || 'none besides the ones every mission has'}`);
+  // The access of each operation, as the mission gets it (§D.3). An operation that is not named is off.
+  for (const line of accessLines(convertLegacy(m, (t) => catalog.toolOperations(t)).manifest, (t) => catalog.toolOperations(t), alwaysAsks, { withOff: true })) {
+    out(`  Access:       ${line}`);
+  }
   if (found.skills.length > 0) out(`  Its skills:   ${found.skills.join(', ')}`);
   out('  What the model is told on every run:');
   for (const line of m.context.instructions.trimEnd().split('\n')) out(`    ${line}`);
@@ -912,12 +920,13 @@ async function libraryCommand(
   const hashes = new Map<string, string>();
   const registry = createMissionRegistry({
     paths,
-    catalog: codeCatalog(paths, config),
+    catalog,
     config: () => config,
     codeManifests: CODE_MANIFESTS,
     memory: { get: (k) => hashes.get(k), set: (k, v) => void hashes.set(k, v) },
-    // A harness may run on this root. Only the harness moves a mission's folder (§A.4).
+    // A harness may run on this root. Only the harness moves a mission's folder (§A.4) or writes a converted manifest (§D.3).
     moveFolders: false,
+    convertFiles: false,
   });
   const added = registry.install(found.dir);
   out(`Added the mission ${added.name}.`);

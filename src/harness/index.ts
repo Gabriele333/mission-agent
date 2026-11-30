@@ -16,6 +16,7 @@ export {
 } from './harness.js';
 export { createDispatcher, type Dispatcher, type DispatcherDeps } from './dispatcher.js';
 export { approvalDetails, type ApprovalDetailsContext } from './approval-details.js';
+export { moveToLibrary, type LibraryClash, type LibraryMove } from './library-move.js';
 export {
   isTerminalOnlyCredential,
   missingCredentialText,

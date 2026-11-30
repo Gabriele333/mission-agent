@@ -668,6 +668,12 @@ mark { background: var(--warn-bg); color: var(--fg); outline: 1px solid var(--wa
 .name-line .muted { white-space: normal; }
 table.list td { vertical-align: middle; }
 table.list td.name-cell { min-width: 10rem; }
+/* The tables of the Access tab and of the Access part of a tool: the same columns for every tool. */
+@media (min-width: 761px) {
+  .access-tool table.list, .access-mission table.list { table-layout: fixed; }
+  .access-tool table.list th:nth-child(1), .access-mission table.list th:nth-child(1) { width: 40%; }
+  .access-tool table.list th:nth-child(2), .access-mission table.list th:nth-child(2) { width: 28%; }
+}
 th.menu-cell, td.menu-cell { width: 1%; text-align: right; white-space: nowrap; padding-top: 2px; padding-bottom: 2px; }
 .card-head-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .card-head a.button.new-button, .card-head button.new-button { margin: 0; min-height: 36px; padding: 6px 14px; }
