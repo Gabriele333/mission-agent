@@ -68,7 +68,13 @@ export function validateManifest(m: Manifest, ctx: ValidationContext): string[] 
     if (seenTriggers.has(key)) problems.push(`triggers[${i}] "${sub.use}" is listed twice with the same parameters.`);
     seenTriggers.add(key);
     const error = catalog.validateTriggerParams(sub);
-    if (error !== null) problems.push(`triggers[${i}] "${sub.use}": ${error}`);
+    if (error !== null) {
+      problems.push(`triggers[${i}] "${sub.use}": ${error}`);
+      return;
+    }
+    // Such as the mail trigger, which needs the mail tool of its account with read_message on (§A.6).
+    const needs = catalog.triggerProblem?.(sub, m) ?? null;
+    if (needs !== null) problems.push(`triggers[${i}] "${sub.use}": ${needs}`);
   });
 
   const actionIds = new Set(catalog.actionIds());

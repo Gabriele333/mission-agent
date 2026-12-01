@@ -103,6 +103,10 @@ export interface Paths {
   legacyMcpServersDir: string;
   /** The file of one connected MCP server: `library/mcp-servers/<name>.json`. */
   mcpServerFile(name: string): string;
+  /** The Google accounts that the user connected, one file each: `library/integrations/google/` (§A.6). It may not exist. */
+  googleAccountsDir: string;
+  /** The file of one Google account: `library/integrations/google/<name>.json`. It holds no secret. */
+  googleAccountFile(name: string): string;
   /** Where each user mission's folder is, by id. The mission registry fills it (§A.4). */
   missionFolders: MissionFolders;
   /**
@@ -170,6 +174,8 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
     mcpServersDir,
     legacyMcpServersDir: join(r, 'mcp-servers'),
     mcpServerFile: (name) => join(mcpServersDir, `${name}.json`),
+    googleAccountsDir: join(libraryDir, 'integrations', 'google'),
+    googleAccountFile: (name) => join(libraryDir, 'integrations', 'google', `${name}.json`),
     missionFolders,
     missionFolderName: folderName,
     newMissionDir: (name) => join(missionsDir, name),

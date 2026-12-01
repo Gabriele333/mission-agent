@@ -27,6 +27,11 @@ export interface ApprovalDetailsContext {
   libraryDir?: () => string;
   /** The names of the valid skills of the skill library. Without it, the skill names are not checked. */
   librarySkills?: () => readonly string[];
+  /**
+   * The text of a request of a tool that is not a registry tool, such as the mail that a Gmail tool
+   * would send (§A.6). Undefined when the tool adds nothing.
+   */
+  toolDetails?: (req: ApprovalRequest) => Promise<string | undefined>;
 }
 
 /** Undefined for a request that needs nothing beyond its input. */
@@ -41,7 +46,7 @@ export async function approvalDetails(req: ApprovalRequest, ctx: ApprovalDetails
     case REGISTRY_ACTION_IDS.delete:
       return deleteDetails(req.input, ctx);
     default:
-      return undefined;
+      return ctx.toolDetails === undefined ? undefined : ctx.toolDetails(req);
   }
 }
 

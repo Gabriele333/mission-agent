@@ -87,6 +87,8 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     restart: ['warn', 'Waits for a restart of the agent.'],
     broken: ['bad', 'Broken.'],
     archived: ['off', 'Archived. The agent does not load it.'],
+    not_signed_in: ['warn', 'The account is not signed in yet.'],
+    blocked: ['bad', 'Runs cannot use it now.'],
   };
 
   function toolDot(t) {
@@ -159,7 +161,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
 
   /** The menu of an own tool: Open, Share, Transfer, Archive or Restore, Delete. A tool of the program offers Open only. */
   function toolMenu(t, after) {
-    const items = [{ text: 'Open', run: function () { shell.go(pageOf(t.name)); } }];
+    const items = [{ text: 'Open', run: function () { shell.go(t.link || pageOf(t.name)); } }];
     if (t.kind === 'own') {
       if (t.state !== 'archived') {
         items.push({ text: 'Share', run: function () { openShare(t, false, after); } });
@@ -183,6 +185,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     const d = r.data;
     const own = d.tools.filter(function (t) { return t.kind === 'own'; });
     const builtin = d.tools.filter(function (t) { return t.kind === 'builtin'; });
+    const integration = d.tools.filter(function (t) { return t.kind === 'integration'; });
     const waiting = own.filter(function (t) { return t.state === 'restart'; }).length;
     const redraw = function () { drawList(node); };
     function rowsOf(list) {
@@ -190,7 +193,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
         const builtIn = t.kind === 'builtin';
         return el('tr', { className: t.state === 'archived' ? 'archived' : '' }, [
           el('td', { className: 'name-cell' }, [
-            el('div', { className: 'name-line' }, [toolDot(t), shell.link(pageOf(t.name), t.id, 'strong-link'), builtIn ? ui.shieldMark('Comes with the program') : null]),
+            el('div', { className: 'name-line' }, [toolDot(t), shell.link(t.link || pageOf(t.name), t.id, 'strong-link'), builtIn ? ui.shieldMark('Comes with the program') : null]),
             t.description ? el('div', { className: 'muted small', text: t.description }) : null,
             t.state === 'broken' && t.reason ? el('div', { className: 'cell-text small error', text: t.reason }) : null,
           ]),
@@ -216,6 +219,11 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       el('h2', { text: 'Tools that come with the agent' }),
       el('p', { className: 'help', text: 'Part of the program. You can give them to missions, but not delete, archive, share or transfer them. Each mission gets access to each operation in the page of the tool. MCP servers have their own page in the Library.' }),
       table(headers, rowsOf(builtin)),
+    ]));
+    out.push(el('section', { className: 'card', id: 'tools-integration' }, [
+      el('h2', { text: 'Integrations' }),
+      el('p', { className: 'help', text: 'The tools of the Google accounts that you connected, one per account and service. Each row opens the page of its account, in Integrations, where you sign in and set the access of each mission.' }),
+      integration.length === 0 ? el('p', { className: 'muted', text: 'No Google account with Gmail on is connected.' }) : table(headers, rowsOf(integration)),
     ]));
     MA.replace(node, out);
     message = null;

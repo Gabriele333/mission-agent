@@ -1,0 +1,390 @@
+/**
+ * The browser code of the Google accounts in Library, Integrations of the Settings page (§A.6). It
+ * draws the card "Google accounts" with one row per account, the form of a new account, and the
+ * page of one account: its state, the sign-in, the access of each mission, its settings, real-time
+ * push, and the disconnect. Every change is a POST to the harness. No model takes part. The mail
+ * address of an account and the texts of Google are set with `textContent` through `MA.el`.
+ * The text below is JavaScript, not TypeScript, and has no backtick.
+ */
+export const SETTINGS_GOOGLE_JS = `'use strict';
+(function () {
+  const el = MA.el;
+  let shell = null;
+  let message = null;
+  const LIST = '/settings/library/integrations';
+  const BASE = LIST + '/google';
+  const UNCONFIRMED = 'Real-time push is new in this version and has not been confirmed with a real Google account by the author. If a step fails, the page shows the error of Google, and the agent goes on checking for new mail at its interval.';
+
+  function ui() { return window.MAS.ui; }
+  function pageOf(name) { return BASE + '/' + name; }
+
+  function say(kind, text) { message = { kind: kind, text: text }; }
+
+  function messageNode() {
+    if (!message) return null;
+    const m = message;
+    message = null;
+    return el('div', { className: 'banner ' + m.kind, attrs: { role: m.kind === 'bad' ? 'alert' : 'status' } }, el('span', { text: m.text }));
+  }
+
+  function errorNode(r) {
+    const list = r.data && Array.isArray(r.data.problems) ? r.data.problems : [];
+    return el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [
+      el('span', { text: MA.errorText(r) }),
+      list.length > 0 ? el('ul', null, list.map(function (t) { return el('li', { text: t }); })) : null,
+    ]);
+  }
+
+  const STATES = {
+    ready: ['ready', 'ok'],
+    not_signed_in: ['not signed in yet', 'warn'],
+    ended: ['sign-in ended', 'bad'],
+    error: ['error', 'bad'],
+    broken: ['broken', 'bad'],
+  };
+  function stateOf(s) { return STATES[s] || [s, '']; }
+
+  function accountDot(a) {
+    const u = ui();
+    if (a.state === 'ready') return u.statusDot('ok', 'Signed in and working.');
+    if (a.state === 'not_signed_in') return u.statusDot('warn', 'Not signed in yet.');
+    return u.statusDot('bad', a.stateText || 'With a problem.');
+  }
+
+  function servicesText(a) {
+    if (!a.services) return '-';
+    return a.services.map(function (s) { return s.title + ': ' + s.levelTitle; }).join(', ');
+  }
+
+  /** The note when the page is not open at 127.0.0.1, where Google sends the browser back. */
+  function hostNote(uri) {
+    if (window.location.hostname === '127.0.0.1') return null;
+    return el('div', { className: 'banner warn', attrs: { role: 'note' } }, el('span', { text: 'Google sends the browser back to ' + (uri || 'http://127.0.0.1') + '. Open the Settings page at that address (with 127.0.0.1, not localhost) before you sign in, or the agent cannot finish the sign-in.' }));
+  }
+
+  async function signIn(name, result) {
+    if (result) MA.replace(result, el('p', { className: 'muted', attrs: { role: 'status' }, text: 'Opening the sign-in page of Google.' }));
+    const r = await MA.api('POST', '/api/settings/google/' + name + '/sign-in', {});
+    if (!r.ok) {
+      if (result) MA.replace(result, errorNode(r));
+      else { say('bad', MA.errorText(r)); }
+      return;
+    }
+    // The same tab goes to Google, and comes back to the page of the account.
+    window.location.href = r.data.url;
+  }
+
+  function openDisconnect(a, gone) {
+    const u = ui();
+    const used = []
+      .concat((a.listedBy || []).map(function (m) { return m.name; }))
+      .concat((a.subscribers || []).map(function (m) { return m.name; }))
+      .filter(function (n, i, all) { return all.indexOf(n) === i; });
+    const also = el('input', { id: 'dialog-google-also', type: 'checkbox' });
+    u.typedNameDialog({
+      title: 'Disconnect ' + a.name,
+      body: [
+        el('p', { text: 'The agent asks Google to revoke its access, deletes the sign-in and the client secret from the Keychain, and deletes the file of the account. If Google does not confirm the revoke, the rest still happens, and the page tells you to remove the access in your Google account settings.' }),
+        used.length > 0
+          ? el('div', null, [
+            el('p', { text: 'These missions use the account: ' + used.join(', ') + '. The disconnect is refused while they use it.' }),
+            el('p', { className: 'check-box' }, [el('label', { htmlFor: 'dialog-google-also' }, [also, ' Also remove its tool, the gates of its operations and the subscriptions to its mail from these missions'])]),
+          ])
+          : null,
+      ],
+      name: a.name,
+      label: 'Type the name of the account, ' + a.name + ', to disconnect it',
+      confirmText: 'Disconnect the account',
+      run: async function (typed) {
+        const r = await MA.api('POST', '/api/settings/google/' + a.name + '/disconnect', { name: typed, alsoFromMissions: !!also.checked });
+        if (!r.ok) return MA.errorText(r);
+        const text = 'The account ' + a.name + ' is disconnected.' + (r.data.unlisted.length > 0 ? ' It was removed from ' + r.data.unlisted.join(', ') + ' first.' : '') +
+          (r.data.revokeError ? ' Google did not confirm the revoke: ' + r.data.revokeError + ' Remove the access of the app in your Google account settings.' : ' Google revoked its access.');
+        say(r.data.revokeError ? 'warn' : 'ok', text);
+        gone(text);
+        return null;
+      },
+    });
+  }
+
+  function accountMenu(a, after) {
+    const u = ui();
+    const items = [{ text: 'Open', run: function () { shell.go(pageOf(a.name)); } }];
+    if (!a.broken) items.push({ text: a.signedInAt ? 'Sign in again' : 'Sign in', run: function () { signIn(a.name, null).then(after); } });
+    items.push({ text: 'Disconnect', danger: true, run: function () { openDisconnect(a, after); } });
+    return u.rowMenu(a.name, items);
+  }
+
+  // ------------------------------------------------------------ the card of the Integrations page
+
+  async function drawCard(node) {
+    const u = ui();
+    const plus = function () { return u.newButton('Google account', BASE + '/new'); };
+    MA.replace(node, shell.card('part-google', 'Google accounts', [el('p', { className: 'muted', text: 'Loading.' })], { action: plus() }));
+    const r = await MA.api('GET', '/api/settings/google');
+    if (!r.ok) {
+      MA.replace(node, shell.card('part-google', 'Google accounts', [el('p', { className: 'error', text: MA.errorText(r) })], { action: plus() }));
+      return;
+    }
+    const list = r.data.accounts;
+    const redraw = function () { drawCard(node); };
+    const unknown = /[?&]google=unknown/.test(window.location.search) ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: 'Google sent back a sign-in that this agent does not know: it was used already, it was replaced by a newer one, or it was started on another agent. Start the sign-in again on the page of the account.' })) : null;
+    const rows = list.map(function (a) {
+      return el('tr', null, [
+        u.nameCell(accountDot(a), shell.link(pageOf(a.name), a.name, 'strong-link')),
+        u.td(a.address || (a.broken ? 'broken file' : 'not signed in')),
+        u.td(servicesText(a)),
+        u.td(a.missions && a.missions.length > 0 ? a.missions.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })),
+        u.menuCell(accountMenu(a, redraw)),
+      ]);
+    });
+    const bad = list.filter(function (a) { return a.state === 'ended' || a.state === 'error' || a.state === 'broken'; }).length;
+    MA.replace(node, shell.card('part-google', 'Google accounts', [
+      unknown,
+      messageNode(),
+      el('p', { className: 'help', text: 'A Google account gives missions a Gmail tool and the trigger for new mail. You sign in with your own sign-in app (OAuth client) of Google Cloud, so the access goes from Google to this computer only. Nothing is on until you set the access of a mission on the page of the account.' }),
+      list.length === 0 ? el('p', { className: 'muted', text: 'No Google account is connected.' })
+        : u.listTable([{ text: 'Account' }, { text: 'Address' }, { text: 'Services' }, { text: 'Missions' }, { menu: true }], rows),
+    ], { kind: list.length === 0 ? '' : bad > 0 ? 'bad' : 'ok', text: list.length === 0 ? '' : bad > 0 ? bad + ' with a problem' : list.length + ' connected', action: plus() }));
+  }
+
+  // ------------------------------------------------------------ the fields of an account
+
+  function levelChoices(prefix, services, a) {
+    const selects = {};
+    const nodes = services.map(function (s) {
+      const current = a ? (a.services.find(function (x) { return x.id === s.id; }) || {}).level || 'off' : 'off';
+      const select = el('select', { id: prefix + 'level-' + s.id }, s.levels.map(function (l) {
+        return el('option', { value: l.id, text: l.title + (l.scopes.length > 0 ? ' (' + l.scopes.join(', ') + ')' : ''), selected: l.id === current });
+      }));
+      selects[s.id] = select;
+      return el('div', { className: 'field' }, [el('label', { htmlFor: select.id, text: s.title }), select,
+        s.id === 'gmail' ? el('p', { className: 'help', text: 'Read only lets missions search and read mail. Read and write also lets them save drafts, send, change labels and move mail to the trash. Nothing deletes mail for good.' }) : null]);
+    });
+    return { nodes: nodes, read: function () { const o = {}; Object.keys(selects).forEach(function (k) { o[k] = selects[k].value; }); return o; } };
+  }
+
+  function pushFields(prefix, a) {
+    const p = a ? a.push : { enabled: false, project: '', topic: '', subscription: '', byHand: false };
+    const on = el('input', { id: prefix + 'push', type: 'checkbox', checked: !!p.enabled });
+    const project = el('input', { id: prefix + 'project', type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'my-project-123', value: p.project || '' });
+    const byHand = el('input', { id: prefix + 'byhand', type: 'checkbox', checked: !!p.byHand });
+    const topic = el('input', { id: prefix + 'topic', type: 'text', autocomplete: 'off', spellcheck: false, value: a ? p.topic : '' , placeholder: 'leave empty for the default name' });
+    const sub = el('input', { id: prefix + 'sub', type: 'text', autocomplete: 'off', spellcheck: false, value: a ? p.subscription : '', placeholder: 'leave empty for the default name' });
+    const nodes = el('fieldset', { className: 'choices' }, [
+      el('legend', { text: 'Real-time push (optional)' }),
+      el('p', { className: 'help', text: 'Without push, the agent asks Gmail for new mail at a fixed interval. With push, Google tells the agent through Pub/Sub of your Google Cloud project when mail arrives. The sign-in then also asks for the pubsub scope. ' + UNCONFIRMED }),
+      el('p', { className: 'check-box' }, [el('label', { htmlFor: on.id }, [on, ' Use real-time push'])]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: project.id, text: 'The Google Cloud project id' }), project]),
+      el('p', { className: 'check-box' }, [el('label', { htmlFor: byHand.id }, [byHand, ' I made the topic and the subscription by hand'])]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: topic.id, text: 'Topic name' }), topic]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: sub.id, text: 'Subscription name' }), sub]),
+    ]);
+    return { nodes: nodes, read: function () { return { enabled: on.checked, project: project.value.trim(), byHand: byHand.checked, topic: topic.value.trim(), subscription: sub.value.trim() }; } };
+  }
+
+  async function drawNew(node) {
+    MA.replace(node, el('p', { className: 'muted', text: 'Loading.' }));
+    const r = await MA.api('GET', '/api/settings/google');
+    const back = el('p', null, shell.link(LIST, 'Back to Integrations', 'quiet-link'));
+    if (!r.ok) { MA.replace(node, [back, el('p', { className: 'error', text: MA.errorText(r) })]); return; }
+    const name = el('input', { id: 'google-name', type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'work' });
+    const clientId = el('input', { id: 'google-client', type: 'text', autocomplete: 'off', spellcheck: false, placeholder: '1234-abc.apps.googleusercontent.com' });
+    const secret = el('input', { id: 'google-secret', type: 'password', autocomplete: 'new-password', spellcheck: false, placeholder: 'only for a client that has one' });
+    const levels = levelChoices('google-', r.data.services, null);
+    const push = pushFields('google-', null);
+    const result = el('div');
+    const button = el('button', { type: 'button', text: 'Save the account', on: { click: async function () {
+      button.disabled = true;
+      const body = { name: name.value.trim(), clientId: clientId.value.trim(), clientSecret: secret.value, services: levels.read(), push: push.read() };
+      secret.value = '';
+      const x = await MA.api('POST', '/api/settings/google/new', body);
+      button.disabled = false;
+      if (!x.ok) { MA.replace(result, errorNode(x)); return; }
+      say('ok', 'The account ' + x.data.name + ' is saved. Sign in now to give the agent access.');
+      shell.go(pageOf(x.data.name));
+    } } });
+    MA.replace(node, [back, shell.card('google-new', 'Connect a Google account', [
+      hostNote(r.data.redirectUri),
+      el('p', { className: 'help', text: 'You need a sign-in app (OAuth client) in your own Google Cloud project. The steps are in docs/configure.md, "Connect a Google account". Choose the type "Desktop app". Google then accepts the return address of this agent on any port.' }),
+      el('p', { className: 'help' }, ['The return address of this agent: ', el('code', { text: r.data.redirectUri || '(not known yet)' }), '. A client of the type "Web application" needs exactly this address in its list of return addresses, and its client secret.']),
+      el('div', { className: 'field' }, [el('label', { htmlFor: name.id, text: 'A name for the account' }), name,
+        el('p', { className: 'help', text: 'Lowercase letters, digits and underscores, starting with a letter, at most ' + r.data.maxNameChars + ' characters. Its Gmail tool gets the id tool:gmail_ and this name.' })]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret (optional)' }), secret,
+        el('p', { className: 'help', text: 'It goes to the macOS Keychain. No file holds it, and the page never shows it.' })]),
+      levels.nodes,
+      push.nodes,
+      result,
+      el('div', { className: 'actions' }, button),
+    ])]);
+  }
+
+  // ------------------------------------------------------------ one account
+
+  const TABS = [['overview', 'Overview'], ['access', 'Access'], ['edit', 'Edit'], ['push', 'Push'], ['disconnect', 'Disconnect']];
+
+  async function drawAccount(node, name, tab) {
+    MA.replace(node, el('p', { className: 'muted', text: 'Loading.' }));
+    const r = await MA.api('GET', '/api/settings/google/' + encodeURIComponent(name));
+    const back = el('p', null, shell.link(LIST, 'Back to Integrations', 'quiet-link'));
+    if (!r.ok) { MA.replace(node, [back, el('p', { className: 'error', text: MA.errorText(r) })]); return; }
+    const d = r.data;
+    const a = d.account;
+    const tabs = TABS.filter(function (x) { return x[0] !== 'push' || a.push.enabled; });
+    const current = tabs.some(function (x) { return x[0] === tab; }) ? tab : 'overview';
+    const redraw = function (next) { drawAccount(node, name, next || current); };
+    const st = stateOf(a.state);
+    const result = el('div');
+    const signButton = el('button', { type: 'button', text: a.signedInAt ? 'Sign in again' : 'Sign in', on: { click: function () { signButton.disabled = true; signIn(a.name, result).then(function () { signButton.disabled = false; }); } } });
+    const last = a.lastSignIn;
+    const facts = [
+      el('li', null, ['The address ', a.address ? el('strong', { text: a.address }) : el('span', { className: 'muted', text: 'not known before the first sign-in' })]),
+      el('li', null, ['The Gmail tool ', el('code', { text: a.tool.id }), a.tool.inCatalog ? '' : ' (not available until the first sign-in with Gmail on)']),
+      el('li', { text: 'Services: ' + servicesText(a) + '.' }),
+      el('li', { text: a.signedInAt ? 'Signed in ' + MA.time(a.signedInAt) + '.' : 'Never signed in.' }),
+      el('li', { text: 'Checks for new mail every ' + a.checkSeconds + ' seconds' + (a.push.enabled && a.push.setUpAt && !a.push.error ? ', and every 10 minutes while real-time push works.' : '.') }),
+      el('li', null, ['The return address of the sign-in: ', el('code', { text: d.redirectUri || '(not known yet)' })]),
+    ];
+    const missing = (a.services || []).filter(function (s) { return s.level !== 'off' && s.missing.length > 0 && a.scopes; });
+    const head = [
+      back,
+      messageNode(),
+      last ? el('div', { className: 'banner ' + (last.ok ? 'ok' : 'bad'), attrs: { role: last.ok ? 'status' : 'alert' } }, el('span', { text: 'Sign-in, ' + MA.time(last.at) + ': ' + last.text })) : null,
+      hostNote(d.redirectUri),
+      shell.card('google-account', a.name, [
+        el('p', { className: 'summary-line' }, [accountDot(a), el('span', { className: 'status-word', text: st[0] + '.' })]),
+        a.state !== 'ready' || missing.length > 0 ? el('p', { className: a.state === 'ready' ? 'help' : 'error', text: a.stateText }) : null,
+        el('ul', { className: 'facts' }, facts),
+        a.tool.blocked ? el('p', { className: 'help', text: 'Runs cannot use the tool now: ' + a.tool.blocked }) : null,
+        result,
+        el('div', { className: 'actions' }, signButton),
+      ], { kind: st[1], text: st[0] }),
+      el('nav', { className: 'tabs', attrs: { 'aria-label': 'Parts of the account' } }, tabs.map(function (x) {
+        return shell.link(pageOf(a.name) + '/' + x[0], x[1], 'tab' + (x[0] === current ? ' current' : ''));
+      })),
+    ];
+    const body = el('div');
+    MA.replace(node, head.concat([body]));
+    if (current === 'overview') drawOverview(body, a);
+    if (current === 'access') drawAccess(body, a, d.access, redraw);
+    if (current === 'edit') drawEdit(body, a, redraw);
+    if (current === 'push') drawPush(body, a, redraw);
+    if (current === 'disconnect') drawDisconnect(body, a);
+  }
+
+  function drawOverview(body, a) {
+    const ops = a.tool.operations;
+    const rows = ops.map(function (o) {
+      return el('tr', null, [ui().td(el('code', { text: o.action })), ui().td(o.effect === 'read' ? 'reads' : 'changes something')]);
+    });
+    MA.replace(body, shell.card('google-overview', 'Operations', [
+      el('p', { className: 'help', text: 'The operations of the Gmail tool of this account. Each one is Off for every mission until you set its access in Access. Mail comes from other people: the tool marks its text as data from a mail, and a change to the mailbox should stay on Ask.' }),
+      ops.length === 0 ? el('p', { className: 'muted', text: 'Gmail is off for this account.' }) : ui().listTable([{ text: 'Action' }, { text: 'Effect' }], rows),
+      el('p', null, ['Missions that subscribe to its new mail: ', a.subscribers.length > 0 ? a.subscribers.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })]),
+      el('p', { className: 'help', text: 'A mission subscribes with the trigger trigger:gmail.received and the parameter account: ' + a.name + '. It also needs the operation read_message set to Ask or Allowed.' }),
+    ]));
+  }
+
+  function drawAccess(body, a, access, redraw) {
+    if (!a.tool.inCatalog) {
+      MA.replace(body, shell.card('google-access', 'Access', [el('p', { className: 'muted', text: 'The Gmail tool of this account exists after the first sign-in with Gmail on. Sign in first.' })]));
+      return;
+    }
+    MA.replace(body, shell.card('google-access', 'Access', ui().accessPart({
+      prefix: 'google-access-',
+      tool: 'gmail_' + a.name,
+      access: access,
+      done: function (kind, text, list) {
+        say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
+        redraw('access');
+      },
+    })));
+  }
+
+  async function drawEdit(body, a, redraw) {
+    const r = await MA.api('GET', '/api/settings/google');
+    if (!r.ok) { MA.replace(body, el('p', { className: 'error', text: MA.errorText(r) })); return; }
+    const clientId = el('input', { id: 'google-edit-client', type: 'text', autocomplete: 'off', spellcheck: false, value: a.clientId });
+    const secret = el('input', { id: 'google-edit-secret', type: 'password', autocomplete: 'new-password', spellcheck: false, placeholder: a.hasClientSecret ? 'Type a new value to replace it' : 'only for a client that has one' });
+    const clear = el('input', { id: 'google-edit-clear', type: 'checkbox' });
+    const seconds = el('input', { id: 'google-edit-seconds', type: 'number', min: 30, max: 3600, value: String(a.checkSeconds) });
+    const levels = levelChoices('google-edit-', r.data.services, a);
+    const push = pushFields('google-edit-', a);
+    const result = el('div');
+    const save = async function (confirm) {
+      const b = { clientId: clientId.value.trim(), clientSecret: secret.value, clearClientSecret: clear.checked, services: levels.read(), checkSeconds: seconds.value, push: push.read(), confirm: confirm };
+      const x = await MA.api('POST', '/api/settings/google/' + a.name + '/edit', b);
+      if (!x.ok && x.status === 409 && x.data && x.data.needsConfirm) {
+        const yes = await ui().confirmDialog('Save the change?', MA.errorText(x), 'Save', true);
+        if (yes) return save(true);
+        return;
+      }
+      secret.value = '';
+      if (!x.ok) { MA.replace(result, errorNode(x)); return; }
+      say('ok', x.data.note + (x.data.changed.length > 0 ? ' Changed first: ' + x.data.changed.join(', ') + '.' : ''));
+      redraw('edit');
+    };
+    const button = el('button', { type: 'button', text: 'Save the change', on: { click: function () { button.disabled = true; save(false).then(function () { button.disabled = false; }); } } });
+    MA.replace(body, shell.card('google-edit', 'Edit', [
+      el('p', { className: 'help', text: 'A level that needs a scope that Google has not granted yet takes effect after you sign in again. A lower level removes at once the access of the missions to the operations that go.' }),
+      el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret' + (a.hasClientSecret ? ' (one is in the Keychain)' : '') }), secret]),
+      a.hasClientSecret ? el('p', { className: 'check-box' }, [el('label', { htmlFor: clear.id }, [clear, ' Delete the client secret from the Keychain'])]) : null,
+      levels.nodes,
+      el('div', { className: 'field' }, [el('label', { htmlFor: seconds.id, text: 'Seconds between two checks for new mail' }), seconds]),
+      push.nodes,
+      result,
+      el('div', { className: 'actions' }, button),
+    ]));
+  }
+
+  function drawPush(body, a, redraw) {
+    const p = a.push;
+    const result = el('div');
+    const steps = (p.steps || []).map(function (s) { return el('li', { className: s.ok ? '' : 'error', text: (s.ok ? 'Done: ' : 'Failed: ') + s.text }); });
+    const button = el('button', { type: 'button', text: p.byHand ? 'Start push' : 'Set up push', on: { click: async function () {
+      button.disabled = true;
+      MA.replace(result, el('p', { className: 'muted', attrs: { role: 'status' }, text: 'Asking Google. This takes a few seconds.' }));
+      const x = await MA.api('POST', '/api/settings/google/' + a.name + '/push', {});
+      button.disabled = false;
+      if (!x.ok && !(x.data && x.data.steps)) { MA.replace(result, errorNode(x)); return; }
+      say(x.data.ok ? 'ok' : 'bad', x.data.ok ? 'Real-time push is set up.' : 'The set-up stopped at a step. The agent goes on checking for new mail at its interval.');
+      redraw('push');
+    } } });
+    MA.replace(body, shell.card('google-push', 'Real-time push', [
+      el('div', { className: 'banner warn', attrs: { role: 'note' } }, el('span', { text: UNCONFIRMED })),
+      el('ul', { className: 'facts' }, [
+        el('li', null, ['Project ', el('code', { text: p.project }), ', topic ', el('code', { text: p.topic }), ', subscription ', el('code', { text: p.subscription })]),
+        el('li', { text: p.setUpAt ? 'Set up ' + MA.time(p.setUpAt) + '.' : 'Not set up yet.' }),
+        el('li', { text: p.watchedAt ? 'Gmail was last asked to publish ' + MA.time(p.watchedAt) + (p.watchExpiration ? ', until ' + MA.time(p.watchExpiration) : '') + '. The agent asks again once a day.' : 'Gmail was never asked to publish.' }),
+      ]),
+      p.error ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [el('strong', { text: 'The last error of push, ' + MA.time(p.error.at) + '. ' }), el('span', { text: p.error.text })]) : null,
+      steps.length > 0 ? el('div', null, [el('p', { text: 'The steps of the last set-up:' }), el('ul', null, steps)]) : null,
+      el('p', { className: 'help', text: p.byHand ? 'With names that you made by hand, the button only asks Gmail to publish to your topic. Give gmail-api-push@system.gserviceaccount.com the role Pub/Sub Publisher on the topic first.' : 'The button creates the topic and the subscription in your project, lets Gmail publish to the topic, and asks Gmail to publish. A topic or a subscription that exists already is used.' }),
+      result,
+      el('div', { className: 'actions' }, button),
+    ]));
+  }
+
+  function drawDisconnect(body, a) {
+    MA.replace(body, shell.card('google-disconnect', 'Disconnect', [
+      el('p', { text: 'The agent asks Google to revoke its access, deletes the sign-in and the client secret from the Keychain, and deletes the file of the account. Sign in again instead if you only want a new sign-in: it keeps the settings and the access of the missions.' }),
+      el('button', { type: 'button', className: 'danger', text: 'Disconnect the account', on: { click: function () {
+        openDisconnect(a, function () { shell.go(LIST); });
+      } } }),
+    ]));
+  }
+
+  window.MAS.google = {
+    /** The card of the Integrations page. */
+    card: function (node, _name, s) { shell = s; drawCard(node); },
+    /** rest is ["new"], or the name and the part of one account. */
+    page: function (node, rest, s) {
+      shell = s;
+      if (rest[0] === 'new') drawNew(node);
+      else drawAccount(node, rest[0], rest[1] || 'overview');
+    },
+  };
+})();
+`;

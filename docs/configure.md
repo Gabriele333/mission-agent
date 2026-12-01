@@ -19,7 +19,7 @@ mission-agent settings --root ~/agents/ada
 - Library, Tools: your own tools and the tools that come with the harness, with their operations, credentials, missions and state. Add your own tool from a folder or a shared file, set which missions may use which operations, set its credentials, and share, transfer, archive or remove an own tool. See [Own tools](tools.md).
 - Library, Skills: the skill library. Write a new skill, add one from a shared file, edit its text, set which missions may use it, and share or delete it. See [Skills](#skills).
 - Library, MCP servers: the MCP servers that you connected. See [MCP servers](#mcp-servers).
-- Library, Integrations: the model login, Telegram and the credentials.
+- Library, Integrations: the model login, Telegram, the Google accounts and the credentials. See [Connect a Google account](#connect-a-google-account).
 - Cost center: the cost by mission, by model and by day, and a download of the runs.
 - Audit: the runs, the approvals, the record of changes, the log, and how fast and how reliable each mission is.
 - Admin, Agent: the agent name, the default surface, the core text, the paragraph about notes, how to reach the agent, pause and resume, whether the dashboard opens at a start, and a button that ends every page session.
@@ -160,6 +160,85 @@ You can also disable a server and enable it again, on its page or from the menu 
 A change applies at once, with no restart. The next run uses it, and a run in progress uses the new list from its next call. A server that cannot start in a run leaves the run without its tools, and the page of the server shows the error.
 
 Each connection is a file in `library/mcp-servers/` in the root folder. A mission that you share holds the id of the server, such as `tool:mcp_notes`, but never the connection. When you add such a mission, the page names the servers that are missing here. Their tools stay off for the mission. Connect each server under the same name, then give the mission access to it.
+
+## Connect a Google account
+
+A Google account gives your missions a Gmail tool and a trigger for new mail. You can connect several accounts. Only you can do this, in person, on the page Library, Integrations, in the Settings page. No model can connect, change or remove an account.
+
+The agent uses a sign-in app of your own, an OAuth client in your own Google Cloud project. The access then goes from Google to your computer only. Nothing is on until you give a mission access.
+
+### Create the sign-in app
+
+Do this once, in the Google Cloud console, with the Google account that you want to connect or with another one of yours.
+
+1. Create a project, or choose one of yours.
+2. Turn on the Gmail API for the project, in APIs and services, Library. For real-time push (below), turn on the Cloud Pub/Sub API too.
+3. Set up the consent screen of the project, in Google Auth Platform, and choose the audience:
+   - Personal, when Google offers it and only the Google account that made the project will sign in. Google asks for no review and shows no warning, and the sign-in does not end after 7 days. The choice cannot be changed later for that project.
+   - Internal, when the project belongs to an organization and you only connect accounts of that organization. Google asks for no review and shows no warning.
+   - External, for any other case. Add each Google account that you will connect as a test user.
+4. Create a client, in Google Auth Platform, Clients. Choose the type "Desktop app". Copy the client id and the client secret.
+
+While an External project is in the state "Testing", Google ends each sign-in after 7 days. The account page then says that the sign-in ended, and you sign in again. To avoid this, publish the app in Google Auth Platform, Audience. For an app that only you use, Google may still show a screen that says the app is not verified. You can go on from that screen for your own app.
+
+A Desktop app client accepts the return address of the agent on any port of `127.0.0.1`. You do not need to enter an address in Google Cloud.
+
+### Add the account
+
+1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`. The sign-in needs the same address that Google sends the browser back to.
+2. On the page Library, Integrations, press "+ New" on the card Google accounts.
+3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. The Gmail tool of the account will be `tool:gmail_work`.
+4. Paste the client id and the client secret. The secret goes to the macOS Keychain. Google's page says that a "Desktop app" client may work without it. Paste it anyway: when the sign-in fails at its last step, a missing secret is the first thing to check.
+5. Choose the level of Gmail: Read only, to search and read mail, or Read and write, to also save drafts, send, change labels and move mail to the trash. No level deletes mail for good.
+6. Save, then press "Sign in". The browser opens the sign-in page of Google. Choose the account and allow the access. Google sends the browser back to the agent, and the page of the account opens.
+
+The sign-in stores a refresh token in the Keychain, as `credential:google_work.refresh_token`. No file holds a token. If Google granted less than you chose, the page names what is missing. Sign in again and tick every box on the page of Google.
+
+### Give a mission access
+
+The Gmail tool appears in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+
+The tool reads mail with these operations: `search`, `read_message`, `read_thread`, `list_labels` and `save_attachment`, which saves an attachment in the mission's `data/` folder. With Read and write, it also has `create_draft`, `send`, `modify_labels`, `trash` and `untrash`. A mail that the tool sends can attach files of the mission's `data/` folder, at most 3 MB in all.
+
+Mail comes from other people, and its text can try to mislead the model. The tool marks the text of each mail as data, but that does not make it safe. Keep `send` and the other changes on Ask: then each one waits for your approval, which shows the recipients, the subject and the text.
+
+### Start a mission when mail arrives
+
+A mission can start a run for each new mail of an account. Add this trigger to its manifest:
+
+```yaml
+triggers:
+  - use: trigger:gmail.received
+    account: work
+    label: INBOX                  # optional, a label name or id; INBOX is the default
+    from: [anna@example.com, example.org]   # optional, addresses or domains
+    subject_contains: invoice     # optional
+```
+
+The mission must have the tool of the account with `read_message` on. The run receives the sender, the subject, the date, a short part of the text, and the ids of the mail. It reads the rest with the tool.
+
+The agent asks Gmail for new mail every 60 seconds. You can change this on the page of the account, in its tab Edit, from 30 to 3,600 seconds. At its first start, the trigger delivers no mail that was there before. After a restart it goes on from where it stopped. One check delivers at most 50 mails, and the mission gets a notice when it skipped some.
+
+### Real-time push
+
+With push, Google tells the agent within seconds when mail arrives, through the Pub/Sub service of your project. Push is new in this version and has not been confirmed with a real Google account.
+
+1. Turn on the Cloud Pub/Sub API in the project.
+2. In the form of a new account, or on the page of the account in its tab Edit, tick real-time push and give the project id. The page proposes names for the topic and the subscription.
+3. Sign in again. The sign-in now also asks for the scope `pubsub`.
+4. In the tab Push, press "Set up push". The agent creates the topic, lets Gmail publish to it, creates the subscription, and asks Gmail to publish the changes of the inbox. The tab shows each step with its result.
+
+Your Google account needs the right to create topics and subscriptions in the project, and to change the access of a topic. The owner of the project has them. If you made the topic and the subscription yourself, give their names and tick "I made the topic and the subscription by hand". Then give `gmail-api-push@system.gserviceaccount.com` the role Pub/Sub Publisher on the topic yourself. The button is then named "Start push", and it only asks Gmail to publish.
+
+The agent renews the request to Gmail once a day. When push works, it still checks every 10 minutes. When anything fails, the tab shows the error of Google, and the agent goes back to checking at its interval.
+
+### Sign in again, change, disconnect
+
+- When the page says that the sign-in ended, press "Sign in again". The settings and the access of the missions stay. Until then, the tools of the account refuse every call, and the trigger does not check.
+- A lower level of Gmail removes the access of the missions to the operations that go. The page asks first. A higher level takes effect after you sign in again.
+- Disconnect asks you to type the name of the account. The page names the missions that use it, and can remove the account from them. The agent asks Google to revoke its access, then deletes the token and the client secret from the Keychain and the file of the account. If Google does not confirm the revoke, remove the access in the security settings of your Google account.
+
+Each account is a file in `library/integrations/google/` in the root folder. A mission that you share names the accounts it uses, but never holds one. When you add such a mission, the page asks which account here takes the place of each one, or none.
 
 ## Missions
 

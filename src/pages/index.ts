@@ -23,6 +23,8 @@ import { missionRoutes } from './settings-missions.js';
 import { recordRoutes } from './settings-records.js';
 import { toolRoutes } from './settings-tools.js';
 import { mcpRoutes } from './settings-mcp.js';
+import { googleRoutes } from './settings-google.js';
+import { SETTINGS_GOOGLE_JS } from './assets/settings-google.js';
 import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { memoryRoutes } from './settings-memory.js';
 import { memoryViewRoutes } from './memory-views.js';
@@ -91,6 +93,8 @@ function fileRoutes(): PageRoute[] {
     file(`${SETTINGS_PATH}/:section/:part/:item`, html, SETTINGS_HTML),
     // A part of the page of one MCP server, such as /settings/library/mcp/notes/tools (5.5).
     file(`${SETTINGS_PATH}/:section/:part/:item/:sub`, html, SETTINGS_HTML),
+    // A part of the page of one Google account, such as /settings/library/integrations/google/work/access (§A.6).
+    file(`${SETTINGS_PATH}/:section/:part/:item/:sub/:tab`, html, SETTINGS_HTML),
     // The install script and the setup command of earlier versions open /setup.
     {
       method: 'GET',
@@ -111,6 +115,7 @@ function fileRoutes(): PageRoute[] {
     file('/pages/settings-tools.js', js, SETTINGS_TOOLS_JS),
     file('/pages/settings-skills.js', js, SETTINGS_SKILLS_JS),
     file('/pages/settings-mcp.js', js, SETTINGS_MCP_JS),
+    file('/pages/settings-google.js', js, SETTINGS_GOOGLE_JS),
     file('/pages/settings-records.js', js, SETTINGS_RECORDS_JS),
     file('/pages/settings-start.js', js, SETTINGS_START_JS),
     file('/pages/dashboard.js', js, DASHBOARD_JS),
@@ -171,6 +176,8 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
     // The three views of the Memory section only read (5.3).
     ['settings', memoryViewRoutes(harness)],
     ['settings', mcpRoutes(harness, { now })],
+    // The Google accounts, and the return address of their sign-in at the root (§A.6).
+    ['settings', googleRoutes(harness, { now })],
     ['settings', skillRoutes(harness, { now })],
     ['settings', toolRoutes(harness, { now, ...(options.restart !== undefined ? { restart: options.restart } : {}) }, options.service ?? {})],
     // The Version part only reads. Its two buttons are the routes of the update group.

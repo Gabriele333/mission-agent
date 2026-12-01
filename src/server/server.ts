@@ -44,6 +44,14 @@ export interface LocalServerOptions {
   maxBodyBytes?: number;
   /** Time between two keep-alive lines on an event stream. Default 15 seconds. */
   heartbeatMs?: number;
+  /**
+   * Paths that a page from another site sends the browser back to, such as the return address of a
+   * sign-in with Google (§A.6). The page session cookie is `SameSite=Strict`, so the browser does
+   * not send it on that navigation. A GET of such a path without a valid page session gets a small
+   * page that loads the same address once more, from this site, with `bounce=1`. That load carries
+   * the cookie. Without a session even then, the answer is 401 with a text that says what to do.
+   */
+  bouncePaths?: readonly string[];
 }
 
 export interface RouteRequest {
@@ -224,6 +232,15 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
         // An old address with the token of an earlier start, from a page that has a session.
         if (check !== 'bad') return redirectWithoutToken(res, url);
         return sendText(res, 401, 'Unauthorized');
+      }
+      if (check === 'bad' && method === 'GET' && (options.bouncePaths ?? []).includes(url.pathname)) {
+        if (url.searchParams.get('bounce') !== '1') return bounce(res, url);
+        return sendText(
+          res,
+          401,
+          'This address needs the Settings page open in this browser, at the address that starts with http://127.0.0.1. ' +
+            'Open the Settings page with "mission-agent settings", then start the sign-in again.',
+        );
       }
       if (check === 'bad') return sendText(res, 401, 'Unauthorized');
       // A use moved the end of the session: the browser gets the cookie again, with a new life.
@@ -418,6 +435,19 @@ function isPortTaken(err: unknown): boolean {
 /** The cookie of a page session. It ends in the browser when the session would end without use. */
 function sessionCookie(sessions: PageSessions, value: string): string {
   return `${sessions.cookieName}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${sessions.maxAgeSeconds}`;
+}
+
+/** A page that loads the same address again from this site, so the browser sends the page session cookie. */
+function bounce(res: ServerResponse, url: URL): void {
+  url.searchParams.set('bounce', '1');
+  const target = `/${url.pathname.replace(/^\/+/, '')}${url.search}`.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  send(
+    res,
+    200,
+    'text/html; charset=utf-8',
+    `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${target}"><title>mission-agent</title></head>` +
+      `<body><p>Going back to the Settings page. If nothing happens, <a href="${target}">continue</a>.</p></body></html>`,
+  );
 }
 
 /** Answers with a redirect to the same path and query, without the token. */

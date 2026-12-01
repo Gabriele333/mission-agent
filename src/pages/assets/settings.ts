@@ -1811,9 +1811,11 @@ window.MAS = window.MAS || { sections: {} };
     // The Library group: the Integrations page. Tools and MCP servers are in their own files.
     'library/integrations': {
       title: 'Integrations',
-      description: 'The connections of the agent: the model login, Telegram and the credentials. A credential goes to the macOS Keychain, and the page never shows it. MCP servers have their own page in the Library.',
+      description: 'The connections of the agent: the model login, Telegram, Google accounts and the credentials. A credential goes to the macOS Keychain, and the page never shows it. MCP servers have their own page in the Library.',
       draw: function () {
-        return [loginCard(), telegramPart(), credentialsPart()];
+        // The page of one Google account, or the form of a new one: /settings/library/integrations/google/<name>.
+        if (route.rest[0] === 'google' && route.rest.length > 1) return [googlePart('page', route.rest.slice(1))];
+        return [loginCard(), telegramPart(), googlePart('card', []), credentialsPart()];
       },
     },
     // The Admin group: four pages (§5.8).
@@ -1880,6 +1882,23 @@ window.MAS = window.MAS || { sections: {} };
   }
 
   let route = { key: null, rest: [] };
+  // The node of the Google part of the Integrations page. It is kept while the address stays the
+  // same, so a reload of the state of the page does not load it again.
+  let googleMounted = null;
+
+  function googlePart(kind, rest) {
+    const id = kind + '/' + rest.join('/');
+    if (googleMounted === null || googleMounted.id !== id) {
+      const node = el('div', { className: 'section-root' });
+      googleMounted = { id: id, node: node };
+      try {
+        if (window.MAS.google) window.MAS.google[kind](node, rest, shell);
+      } catch (err) {
+        MA.replace(node, el('p', { className: 'error', text: 'This part could not be drawn: ' + String(err && err.message ? err.message : err) }));
+      }
+    }
+    return googleMounted.node;
+  }
   // The node of a section from another file. It is kept while the address stays the same, so a
   // reload of the state of the page does not draw it again.
   let mounted = null;
@@ -1901,6 +1920,7 @@ window.MAS = window.MAS || { sections: {} };
     if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', addressOf(route));
     // An address that is opened is drawn again, even when it is the same address.
     mounted = null;
+    googleMounted = null;
     if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
     render();
   }

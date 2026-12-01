@@ -166,6 +166,11 @@ export interface CodeCatalog {
   /** Returns an error text, or null when the parameters of a subscription are valid. */
   validateTriggerParams(sub: TriggerSubscription): string | null;
   /**
+   * What a subscription needs from the rest of the manifest, such as the mail trigger, which needs
+   * the mail tool of its account (§A.6). Returns an error text, or null. Optional.
+   */
+  triggerProblem?(sub: TriggerSubscription, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null;
+  /**
    * Why a tool id that a manifest lists is not loaded, when the harness knows: an own tool that is
    * broken, archived or waits for a restart (chapter 7.6). Undefined when it knows nothing.
    */
@@ -373,6 +378,12 @@ export interface TriggerEvent {
   /** One line in plain words that says what happened. */
   summary: string;
   data: Record<string, unknown>;
+  /**
+   * Set when the summary and the data hold text from outside the agent, such as the sender and the
+   * subject of a mail (§A.6). It names where the text comes from, such as `a mail`. The run's input
+   * then says that this text is data, not instructions (§C.4).
+   */
+  outside?: string;
 }
 
 export interface Subscription {
@@ -386,6 +397,24 @@ export interface TriggerContext {
   credentials: Record<string, string>;
   /** ISO time at which the harness last stopped, for a timer run that was missed (§B.2). */
   lastStoppedAt?: string;
+  /**
+   * Small values that a trigger keeps across restarts, such as the point in a mailbox up to which
+   * it has looked (§B.2). The harness keeps them in the `state` table, under keys of this trigger
+   * only. Optional for tests.
+   */
+  position?: TriggerPosition;
+  /**
+   * Tells the user, and adds the same text as a notice to the next run of each named mission, such
+   * as mail that may have been missed (§C.4). Optional for tests. Must not throw.
+   */
+  notify?(text: string, missionIds: MissionId[]): void;
+}
+
+/** The saved values of one trigger. Each key belongs to this trigger only. */
+export interface TriggerPosition {
+  get(key: string): string | undefined;
+  set(key: string, value: string): void;
+  delete(key: string): void;
 }
 
 export interface TriggerInstance {
@@ -400,6 +429,11 @@ export interface TriggerDefinition {
   credentials: string[];
   /** Returns an error text, or null when the parameters are valid. */
   validateParams(params: Record<string, unknown>): string | null;
+  /**
+   * What the subscription needs from the rest of the manifest, such as a tool that must be on.
+   * Returns an error text, or null. Optional.
+   */
+  checkManifest?(params: Record<string, unknown>, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null;
   /** `trigger:chat` watches nothing and returns null. */
   create(ctx: TriggerContext): TriggerInstance | null;
 }

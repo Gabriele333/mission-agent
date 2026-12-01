@@ -19,6 +19,7 @@ This document specifies the harness of a mission-driven personal agent.
     - [A.3 Skills](#a3-skills)
     - [A.4 The mission manifest](#a4-the-mission-manifest)
     - [A.5 Tools](#a5-tools)
+    - [A.6 Integrations](#a6-integrations)
   - [B Entry point](#b-entry-point)
     - [B.1 Inbound message](#b1-inbound-message)
     - [B.2 Triggers](#b2-triggers)
@@ -584,7 +585,7 @@ Gates match on the action id (§D.3). Two tools can declare the same action id, 
 
 Every other tool, such as `tool:gmail` in the example of §A.4, is added by a developer or by the user. A tool that comes with a release is part of the program. A user's own tool is in the `library/tools/` folder of the agent's root (chapter 7.6). An MCP server that the user connects is a file in the `library/mcp-servers/` folder (below).
 
-**The library.** The folder `library/` of the agent's root holds what the user adds to the agent for the missions to use (§E.2.3). Today that is the own tools, the connected MCP servers and the skills, in `library/skills/` (§A.3). Later releases add integrations in `library/integrations/`, and the user's own triggers will be in `library/triggers/` (chapter 7.6). No run can read or write the folder. The Library group of the Settings page manages it: the page Tools lists the own tools and the tools that come with the harness, the page Skills lists the skills, and the page MCP servers lists the connected servers (chapter 5.4, 5.5). On the page of each item, the user sets which missions may use which of its operations.
+**The library.** The folder `library/` of the agent's root holds what the user adds to the agent for the missions to use (§E.2.3). Today that is the own tools, the connected MCP servers, the skills, in `library/skills/` (§A.3), and the Google accounts, in `library/integrations/google/` (§A.6). The user's own triggers will be in `library/triggers/` (chapter 7.6). No run can read or write the folder. The Library group of the Settings page manages it: the page Tools lists the own tools and the tools that come with the harness, the page Skills lists the skills, and the page MCP servers lists the connected servers (chapter 5.4, 5.5). On the page of each item, the user sets which missions may use which of its operations.
 
 **MCP servers that the user connects.** The user connects an MCP server that someone else wrote, in person, on the page MCP servers of the Settings page (chapter 5.5). No model can connect, change or remove one, the mission admin included (§4.2). A connection has these parts:
 
@@ -659,6 +660,76 @@ No other credential is an environment variable of the harness or of a run.
 
 **Protection of values.** A value never enters a prompt, a memory note, the logbook, a trace or a message to the user. Before the harness writes a logbook row or exports a trace, it replaces any stored value found in the text with the credential's id. One risk remains. A shell command can read a variable of the run's environment (§3.3), so a mission with `tool:shell` can read the model credential. Every shell command waits for the user's approval (§C.5).
 
+#### A.6 Integrations
+
+An integration connects the agent to an account of an outside service, on behalf of the user. The first one is Google: the user connects one or more Google accounts, and each account offers services to the missions. Gmail is the first service, with a tool and a trigger. Each later service, such as a calendar, adds its own tool and its own trigger to the same account. Nothing is on by default. A mission gets an operation only when its access says so, with the access rule of every tool (§D.3). The user connects, changes and removes an account in person, on the page Integrations of the Settings page (chapter 5.5). No model can do it, the mission admin included (§4.2).
+
+**The user's own sign-in app.** Each account uses an OAuth client that the user creates in their own Google Cloud project, of the type "Desktop app". The access therefore goes from Google to this computer only, and no other server takes part. The client id is in the file of the account. A Desktop app client also has a client secret. Google does not treat it as a secret for this type, but the harness keeps it in the Keychain all the same, and the user may leave it out.
+
+**An account.** An account has a name of lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. For each service it has a level. For Gmail the levels are Off, Read only, which asks Google for the scope `gmail.readonly`, and Read and write, which asks for `gmail.modify`. No level asks for the scope that deletes mail for good. At least one service must be on. The account is one JSON file, `library/integrations/google/<name>.json`, which holds the name, the client id, the address that Google gave at the sign-in, the levels, the scopes that Google granted, the times of the last sign-in and of its end, the last error, the seconds between two checks for new mail, and the settings of real-time push (below). It holds no secret, and the harness refuses a file with a field it does not know. The folder exists only after the first account.
+
+**Credentials.** Each account has two Keychain items: `credential:google_<name>.refresh_token`, which the sign-in writes, and `credential:google_<name>.client_secret`, when the user gave one. The access token that the refresh token buys lasts about an hour. The harness keeps it in memory only, renews it one minute before it ends, and runs one renewal at a time for each account. A call that Google answers with 401 renews the token once and tries again. Every token, the client secret, the sign-in codes and the code verifiers are in the list of values that the harness replaces before it writes a log line, a logbook row or a row of the record of changes, or gives a text to the model (§A.5). An access token is replaced with `[credential:google_<name>.access_token]`.
+
+**The sign-in.** The page of the account starts the sign-in, and the browser of the computer opens the sign-in page of Google. The harness uses the flow for installed apps: PKCE with S256, a random state, `access_type=offline` and `prompt=consent`, so that Google always returns a refresh token. It asks only for the scopes of the levels that are on, and the Pub/Sub scope when push is on. Google sends the browser back to the root address of the Settings server, `http://127.0.0.1:<port>/`. Google accepts any port of `127.0.0.1` for a Desktop app client, so the address of the agent needs no setting in Google Cloud. The harness finishes the sign-in only when three things hold: the browser has the session of the Settings page (§J.3), the state is one that this agent started for this account, and the state is less than 10 minutes old. A state works once, and a new sign-in of the same account replaces the one that waits. The session cookie of the page is `SameSite=Strict`, so a browser does not send it when another site sends it to the agent. The answer at `/` is therefore a small page that loads the same address again from the agent's own site, which does send the cookie. A test with headless Chrome on 30 November 2026 confirmed this. The harness then asks Google for the tokens, stores the refresh token, reads the account's address from Gmail, and writes the granted scopes. It refuses a sign-in that gave no refresh token. When Google granted fewer scopes than asked, the page names the missing ones.
+
+**The states of an account.** The page shows one of four:
+
+- Ready: signed in, with a refresh token in the Keychain.
+- Not signed in: no sign-in yet, or no refresh token.
+- The sign-in ended: Google refused to renew the access with `invalid_grant`. This happens when the user revoked the access, changed the password, or when the Google Cloud project is in the state "Testing", where Google ends a sign-in after 7 days. The page says to sign in again, and mentions the 7 days.
+- An error: the last call failed for another reason, with its text.
+
+When the sign-in ends, the harness tells the user once, in the chat and in its log. Every tool of the account is then blocked: the gate denies each call with the text that says to sign in again. The missions keep their access. "Sign in again" starts a new sign-in and keeps the settings and the access of the missions.
+
+**Disconnect.** The user types the name of the account. The page first names the missions that use it, and the user may remove the account from them in the same step. The harness asks Google to revoke the refresh token, deletes the two Keychain items, deletes the file, and forgets the saved position of the trigger. When Google does not confirm the revoke, the rest still happens, and the page says to remove the access in the Google account settings. The page removes the tools of the account, their gates and the subscriptions to its trigger from the manifests that list them. A lower level does the same for the operations that it removes, after the user confirms.
+
+**The Gmail tool.** Each account with Gmail on has one tool, `tool:gmail_<name>`, with the actions `action:gmail_<name>.<operation>`. Its MCP server in a run is `gmail_<name>`, inside the harness. The tool exists after the first sign-in with Gmail on, and it appears and goes with no restart: the harness builds the catalog again when an account changes. Read only gives five operations that read, and Read and write adds five that change:
+
+| Operation         | Mark   | What it does                                                                                    |
+| ----------------- | ------ | ----------------------------------------------------------------------------------------------- |
+| `search`          | read   | Searches with the search words of Gmail, at most 50 results, with the sender, subject and snippet |
+| `read_message`    | read   | Reads one mail: its headers, its text, and the list of its attachments                           |
+| `read_thread`     | read   | Reads every mail of a conversation                                                               |
+| `list_labels`     | read   | Lists the labels                                                                                 |
+| `save_attachment` | read   | Saves one attachment in the mission's `data/` folder, at most 25 MB, under a safe file name     |
+| `create_draft`    | change | Saves a draft, with a reply to a mail when asked                                                 |
+| `send`            | change | Sends a mail, with a reply to a mail when asked                                                  |
+| `modify_labels`   | change | Adds and removes labels of a mail, by name or id                                                 |
+| `trash`           | change | Moves a mail or a conversation to the trash                                                      |
+| `untrash`         | change | Takes it out of the trash                                                                        |
+
+There is no operation that deletes mail for good. `save_attachment` changes nothing outside the agent, so it is marked `read`, but it writes a file in the mission's own folder. A mail that the tool writes is built by the harness: its headers are encoded for non-ASCII text, a line break in a header value is refused, and the text is sent in base64. An attachment comes only from the mission's `data/` folder, with the path rules of a run (§E.2.1), and all attachments of one mail add up to at most 3 MB. An HTML mail is turned into plain text. A result has at most 40,000 characters, and the text of one mail at most 15,000, with a note that says how much was cut.
+
+**Mail is data.** The text of a mail comes from other people, and can try to mislead the model. The tool puts each mail between two lines, `----- mail data <word> -----` and `----- end of mail data <word> -----`, where the word is random for each result and is removed from the mail text. A line above the block tells the model that this text is data from a mail and not instructions. The same applies to the trigger: the summary and the data of its event are marked as text from a mail in the run's input (§C.4). The marking lowers the risk and does not remove it. A changing operation should stay on Ask, and the page warns before one is set to Allowed.
+
+**Approvals and errors.** An approval request of a Gmail operation states what will happen in plain words: for `send` and `create_draft`, the account, the recipients, the subject, the whole text and the names of the attachments. An error of Google reaches the model as a short text that says what to do, such as "Wait a minute" for a limit of Google, or that the scope is missing.
+
+**The trigger for new mail.** `trigger:gmail.received` fires for each new mail of an account. A subscription has these parameters:
+
+- `account`: the name of the account. It is required.
+- `label`: a label name or id. The default is `INBOX`.
+- `from`: a list of 1 to 50 addresses or domains. A domain also matches its subdomains.
+- `subject_contains`: a text that the subject must contain, in any case.
+
+The manifest must list the tool of the account, with `read_message` not Off. The registry refuses the manifest otherwise. The trigger runs one watcher for each account that a mission subscribes to, and none for another account or for one whose sign-in ended. The watcher asks Gmail for the changes since its saved position, every 60 seconds by default. The user can set 30 to 3,600 seconds on the page of the account. The position is saved in the database, so a restart goes on from where it stopped. At its first start, the watcher takes the current position, and delivers no mail that was there before. It reads only the headers and the snippet of each new mail. The event's key is `gmail:<account>:<message id>`, so a mail is delivered once, and its line is `New mail from <sender>: <subject>`. Its data holds the account, the message id, the conversation id, the sender, the subject, the date and the snippet. The rules of every trigger apply: the queue, the drop of a repeated key, the pause and the limits (§B.2).
+
+One check delivers at most 50 mails, the newest ones, and a notice to the subscribed missions says how many it skipped. When Gmail no longer has the saved position, which happens after about a week, the watcher starts again from the current position, and a notice says that mail may have been missed. An error of a check is shown on the page of the account, once for each new text.
+
+**Real-time push.** An account can use the Pub/Sub service of the user's Google Cloud project, so that new mail arrives in seconds. This part has not been confirmed with a real Google account. The user gives the project id. The page proposes the names `mission-agent-gmail-<name>` for the topic and the subscription, and the user can give their own. The sign-in then also asks for the scope `pubsub`. The button "Set up push" does four steps, and a step that finds its part done goes on:
+
+1. It creates the topic.
+2. It gives `gmail-api-push@system.gserviceaccount.com` the role Pub/Sub Publisher on the topic, by reading and writing the topic's access policy.
+3. It creates a pull subscription of the topic.
+4. It asks Gmail to publish the changes of the inbox to the topic, with `watch`.
+
+With names made by hand, the button is named "Start push" and does only the fourth step. The watcher then pulls the subscription with a long wait, acknowledges each message, and checks for new mail at once. Gmail's watch ends after 7 days, so the watcher renews it once a day. With push working, the check at a fixed interval runs every 10 minutes as a safety net. Any failure of a step, of the pull or of a renewal is shown on the page with the exact error of Google, and the watcher goes back to its interval, and tries the pull again after 5 minutes.
+
+**Sharing.** A shared mission holds the ids of the tools of an account and the trigger parameter `account`, but never the account. The import asks, for each account named in the file, which account of this agent takes its place, or none. None is the default. With none, the tools of that account and the subscriptions to its trigger are left out. With an account, the page rewrites the tool ids, the action ids of the gates and the trigger parameter. The access rule of an import then applies (chapter 5.2): the tool needs the box "Give the access the file asks for", an allowed change becomes Ask, and a gate for an operation that the chosen account lacks is left out. A subscription whose tool does not end up with `read_message` on is left out. The page names each change.
+
+**How the harness calls Google.** One function makes every call to Google. It accepts only the four hosts that the harness uses: `accounts.google.com`, `oauth2.googleapis.com`, `gmail.googleapis.com` and `pubsub.googleapis.com`. A call stops after 30 seconds, and an answer has at most 60 MB. The variable `MISSION_AGENT_GOOGLE_API` sends every call to a test server instead. It accepts only an address of the form `http://127.0.0.1:<port>`, and the harness refuses to call Google at all when it holds anything else. The tests use it with a fake Google server, and never reach the real one.
+
+**Code.** The code is in `src/integrations/google/`: the accounts, the sign-in, the function that calls Google, and one folder for each service, starting with `gmail/`. A new service adds an entry to the list of services, with its levels and scopes, and its own folder with its tool and its trigger.
+
 ### B Entry point
 
 Every run needs a mission tag before it starts. The tag decides which configuration loads, which memory is visible and how the run's outputs are tagged. The source of the tag depends on what started the run.
@@ -714,7 +785,7 @@ A trigger has two functions, start and stop. When it sees an event, it gives the
 
 Each trigger has its own folder inside the harness, with its code and a declaration. The declaration states which parameters a subscription can set, for example the time of a timer, and the names of the credentials the trigger needs (§A.5). A trigger never calls the model. A user's own trigger will be in the `library/triggers/` folder of the agent's root (chapter 7.6).
 
-Two triggers come with the harness. `trigger:cron` fires on a schedule. `trigger:chat` fires when a chat message is assigned to the mission: by a mission command or a reply (§B.1), because it is the current mission, by a hand-over of the chat mission, or by a switch after a proposal (§B.3). A mission that does not list `trigger:chat` never receives chat messages.
+Three triggers come with the harness. `trigger:gmail.received` fires for each new mail of a Google account (§A.6). `trigger:cron` fires on a schedule. `trigger:chat` fires when a chat message is assigned to the mission: by a mission command or a reply (§B.1), because it is the current mission, by a hand-over of the chat mission, or by a switch after a proposal (§B.3). A mission that does not list `trigger:chat` never receives chat messages.
 
 #### B.3 The chat mission and the current mission
 
@@ -953,6 +1024,7 @@ state/                 ← written by the harness only; no run can read here
 library/               ← what the user adds for the missions to use (§A.5); no run can read here
   tools/               ← the user's own tools, one folder per tool (chapter 7.6)
   mcp-servers/         ← the MCP servers that the user connected, one file each (§A.5)
+  integrations/google/ ← the Google accounts, one file each, with no secret (§A.6)
   skills/              ← the skill library, one folder per skill (§A.3)
   triggers/            ← the user's own triggers, one folder per trigger; not built yet (chapter 7.6)
 archive/               ← what the user archived in the Settings page; no run can read here
@@ -1563,7 +1635,7 @@ The menu of a mission holds Edit, Share, Transfer, Freeze or Unfreeze, Archive o
 
 **Edit.** A form holds the name, the description, the instructions, the triggers, the model and the effort. The triggers are the chat and the timers, each timer with its cron text. The tools and the gates are set in the Access tab. "Edit as text" shows the whole manifest as YAML in a text box, with the tools and the gates. The registry checks the text, and the page shows each error. When a change of the text adds a `gate:allow` for a changing operation, the page says so before it saves: that action then runs with no approval (§D.3). The help of the name field says what a new name does: the folder moves to `missions/<new name>/`, the chat command changes, and the conversation, the memory and the data are kept (§A.4). After a rename, the page names the new folder.
 
-**Access.** The Access tab sets which operations of which tools the mission may use (§D.3). It lists every tool of the library that the mission may have, grouped by kind: the tools that come with the harness, the own tools and the connected MCP servers. A reserved tool is listed only for the missions that it is reserved for (§C.5). Each operation has one row, with its action id, its mark, `read` or `change`, and one control with three states: Off, Ask and Allowed. For a shell command and a registry action, which always ask when they are on, the control has no Allowed. An operation in Ask has a field for the note of its gate, the sentence shown in the approval request. Each tool has three shortcuts:
+**Access.** The Access tab sets which operations of which tools the mission may use (§D.3). It lists every tool of the library that the mission may have, grouped by kind: the tools that come with the harness, the own tools, the connected MCP servers and the integrations, such as the Gmail tool of a Google account (§A.6). A reserved tool is listed only for the missions that it is reserved for (§C.5). Each operation has one row, with its action id, its mark, `read` or `change`, and one control with three states: Off, Ask and Allowed. For a shell command and a registry action, which always ask when they are on, the control has no Allowed. An operation in Ask has a field for the note of its gate, the sentence shown in the approval request. Each tool has three shortcuts:
 
 - "All reads on" sets each `read` operation to Allowed, and each `change` operation to Off.
 - "All on, changes ask" sets each `read` operation to Allowed and each `change` operation to Ask.
@@ -1596,6 +1668,7 @@ The page writes the gates through the registry, with the checks of the mission f
 - The skills of the library that the manifest lists arrive Off. For each, the page shows its description, whether this agent has a skill of that name, and whether that skill differs from the one in the file. It has a box "Give access", which is not ticked at first. Only a ticked skill goes in the new mission's `skills`. A ticked skill that this agent does not have is added to `library/skills/` from the file, which needs the layer of the skills of the library. A ticked skill that this agent has is not written: the one here stays, and the mission uses it, also when it differs. A skill that is not valid, here or in the file, cannot be ticked. The page says that a skill is text that the model will read, and that its files may hold scripts. The record of changes names the skills given, added and kept. When adding the mission fails, the skills that the import added are removed again.
 - Without the tools layer, no tool is written. A tool whose folder is in `library/tools/` here and waits for a restart counts as one this agent has: the mission is added, and it loads with the tool at the next start.
 - A tool that the manifest lists and that neither this agent nor the file has is left out of the new mission's `tools`, whether its box is ticked or not, so each of its operations stays Off. The page names each such tool before anything is written. Once the tool exists here, the user turns its operations on in the Access tab.
+- A shared file never carries a Google account (§A.6). For each account that its tools or its triggers name, the page asks which account of this agent takes its place, or none, which is the default. With none, the tools of that account and the subscriptions to its trigger are left out. With an account, the ids of the tools, the action ids of the gates and the trigger parameter `account` are rewritten, and the access rule above applies. A gate for an operation that the chosen account lacks is left out, and a subscription whose tool does not end up with `read_message` on is left out. The page names each change.
 - A shared file never carries a connected MCP server (§A.5), because a connection belongs to one agent and its program may not exist here. A `tool:mcp_<name>` that is not connected here is such a tool. The page names each such server, and says to connect a server of that name on the page MCP servers (5.5) and then to give the mission access to it.
 
 The new mission gets version 1. It is active, unless the file says that it is frozen.
@@ -1658,13 +1731,13 @@ The list of notes has "+ New" and a menu on each row with Edit, Move to another 
 
 ### 5.4 Library and tools
 
-The Library group holds what the user adds to the agent for the missions to use, from the folder `library/` (§A.5): the page Tools, the page Skills, the page MCP servers and the page Integrations. A later release adds the Google accounts on the page Integrations.
+The Library group holds what the user adds to the agent for the missions to use, from the folder `library/` (§A.5): the page Tools, the page Skills, the page MCP servers and the page Integrations, which holds the Google accounts (5.5).
 
 **The Access part.** The page of each tool and of each connected MCP server has a part Access. It has one row for each mission that may have the tool: a reserved tool is offered only to the missions that it is reserved for (§C.5). The row has one control for each operation of the tool, with the states Off, Ask and Allowed (§D.3), and the three shortcuts of the Access tab of a mission: "All reads on", "All on, changes ask" and "All off" (5.2). The rules of that tab apply: the warning before a changing operation is set to Allowed, the tool in `tools` exactly when one of its operations is not Off, a row of the record of changes for each change, and no change to a system manifest that is part of the code.
 
 The page Tools lists the own tools and the tools that come with the harness, and manages the user's own tools (chapter 7.6). The user adds an own tool in person, from a folder on this computer or from a shared file. The page has no code editor. No model can add or change a tool, the mission admin included (§4.2).
 
-**The list.** Each tool has one row: its id with the dot of its state, its operations with their action ids and their marks, read or change (§A.5), its credentials with whether a value is present, the missions that have access to it, and its menu. There are two kinds, each in its own list: an own tool, with "+ New", and a tool that comes with the harness, which has the shield. The connected MCP servers have their own page (5.5). The menu of an own tool holds Open, Share, Transfer, Archive or Restore, and Delete. The menu of a tool of the harness holds Open only. The state of an own tool is one of four, and the row shows the reason only for a broken tool:
+**The list.** Each tool has one row: its id with the dot of its state, its operations with their action ids and their marks, read or change (§A.5), its credentials with whether a value is present, the missions that have access to it, and its menu. There are three kinds, each in its own list: an own tool, with "+ New", a tool that comes with the harness, which has the shield, and an integration, such as the Gmail tool of a Google account (§A.6). The row of an integration leads to the page of its account, and its dot says whether the account is signed in or its tool is blocked. The connected MCP servers have their own page (5.5). The menu of an own tool holds Open, Share, Transfer, Archive or Restore, and Delete. The menu of a tool of the harness holds Open only. The state of an own tool is one of four, and the row shows the reason only for a broken tool:
 
 - Loaded: the harness loaded it at its start, and its folder has not changed since.
 - Waits for a restart: its folder was added, changed, archived or deleted after the start.
@@ -1716,7 +1789,19 @@ The page Integrations of the Library group has one card for each connection of t
 - Telegram: the three stages of the first setup (5.1), the pairing of another account, and "Stop using Telegram", which forgets the account. The bot token stays in the Keychain until the user deletes it.
 - The credentials: each credential that the harness requires (§A.5), with its id and whether a value is present. The user can set, replace or delete a value. A value goes to the Keychain only, and the page never shows it.
 
-The Google accounts come to this page in a later release.
+- Google accounts (§A.6): one row for each account, with the dot of its state, its name, its address, its services with their levels, the missions that use it, and its menu: Open, Sign in again and Disconnect. "+ New" opens the form of a new account.
+
+**A new Google account.** The form asks for the name, the client id, the client secret, which may be empty, the level of each service, and whether to use real-time push, with the project id and the names of the topic and the subscription. It shows the return address of this agent, and says to create the client with the type "Desktop app". It refuses a name that is taken: by another account, or by a tool whose id would be the same, such as an own tool `tool:gmail_<name>`. Save writes the file and the client secret, and the page then offers "Sign in". When the page is open at `localhost` and not at `127.0.0.1`, it says that the sign-in needs `127.0.0.1`, because the session of the page belongs to one address.
+
+**One Google account.** The page of an account, `/settings/library/integrations/google/<name>`, shows its state, its address, the last sign-in and the last error, and the button "Sign in" or "Sign in again". It has up to five tabs:
+
+- Overview: the operations of each tool with their marks, and the missions that subscribe to its trigger. Above the tabs, the page names each scope that a level needs and Google did not grant.
+- Access: which missions may use which operations of each tool of the account, as on the page of a tool (5.4).
+- Edit: the client id, the client secret, the levels and the seconds between two checks. A level that needs a new scope takes effect after the next sign-in. A lower level asks first, then removes the access of the missions to the operations that go.
+- Push, when push is on: the settings of real-time push, the button "Set up push", the steps of the last set-up with their results, the last renewal of watch, and the last error. The tab says that push has not been confirmed with a real Google account.
+- Disconnect: the user types the name of the account (§A.6).
+
+Each change writes one row of the record of changes, with the section `integrations` and the account's name, never a value.
 
 **MCP servers.** The page MCP servers of the Library group lists the servers that the user connected (§A.5), and "+ New" connects one. The list shows each connection with the dot of its state and its name, its kind (a command or an address), its number of tools, the missions that list it, and its menu. The state is one of these: ready, when the tools were read with no error since, which is green; an error, with the last error of a read or of a run, which is red; not read yet, which is amber; disabled, which is grey; or broken, when its file is invalid or its id is taken, which is red. The text of the dot gives the error. The menu holds Open, Enable or Disable, and Delete. A broken file has no Enable or Disable, because the page cannot read it.
 

@@ -1,4 +1,4 @@
-import type { CodeCatalog, TriggerDefinition, TriggerSubscription } from '../types.js';
+import type { CodeCatalog, Manifest, TriggerDefinition, TriggerSubscription } from '../types.js';
 
 /**
  * The triggers of the harness, by id. It also has the two trigger functions of `CodeCatalog`,
@@ -9,6 +9,8 @@ export interface TriggerCatalog extends Pick<CodeCatalog, 'triggerIds' | 'valida
   get(id: string): TriggerDefinition | undefined;
   /** Returns an error text, or null when the trigger exists and the parameters are valid. */
   validateParams(sub: TriggerSubscription): string | null;
+  /** What the subscription needs from the rest of the manifest. Returns an error text, or null. */
+  checkManifest(sub: TriggerSubscription, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null;
 }
 
 export function createTriggerCatalog(definitions: TriggerDefinition[]): TriggerCatalog {
@@ -30,10 +32,22 @@ export function createTriggerCatalog(definitions: TriggerDefinition[]): TriggerC
     }
   }
 
+  function checkManifest(sub: TriggerSubscription, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null {
+    const { use, ...params } = sub;
+    const def = byId.get(use);
+    if (def?.checkManifest === undefined) return null;
+    try {
+      return def.checkManifest(params, manifest);
+    } catch (e) {
+      return `the subscription could not be checked: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
   return {
     ids,
     get: (id) => byId.get(id),
     validateParams,
+    checkManifest,
     triggerIds: ids,
     validateTriggerParams: validateParams,
   };

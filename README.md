@@ -15,7 +15,7 @@ Built and tested:
 - The agent configuration and the mission manifests, with validation. Each mission's folder is named after the mission and holds a generated overview note, so the root folder can be read in a Markdown notes app.
 - One run of one mission through the SDK: its own prompt, memory folder, tools and session.
 - The safety layer. A run reads only its own folder, `core/`, and the skills of the library that its mission may use. Every tool call passes one check. Each operation of a tool is Off, Ask or Allowed for each mission, and starts Off. You decide which ones ask for your approval and which ones run with no approval. See [Access](docs/configure.md#access).
-- Triggers (a timer and the chat), triage of chat messages, and the commands `/mission`, `/stop`, `/pause` and `/resume`.
+- Triggers (a timer, the chat and new mail of a Google account), triage of chat messages, and the commands `/mission`, `/stop`, `/pause` and `/resume`.
 - The mission admin, a system mission that creates, edits, freezes and deletes missions from the chat. Every change waits for your approval.
 - The Settings page, where you manage the agent in person: missions (including archive, share and transfer) and their access to each tool, memory, the library of tools, skills, MCP servers and integrations, cost, the record of changes, and the configuration. A shared mission or tool is one zip file, and you choose which parts of a mission go in it.
 - Skills: a mission's own skills, and a skill library in `library/skills/`. A mission gets a skill of the library only when you switch it on for that mission. The Settings page writes, adds from a shared file, edits, shares and deletes a skill of the library. See [Skills](docs/configure.md#skills).
@@ -30,6 +30,7 @@ Built and tested:
 
 Built, but never run against the real service:
 
+- Google accounts and Gmail. You connect one or more Google accounts in the Settings page, each with a sign-in app (OAuth client) of your own Google Cloud project. Each account gives the missions a Gmail tool, which searches, reads, drafts, sends, labels and moves mail to the trash, and a trigger for new mail, with the same access rule as any other tool. Its tests use a fake Google server. It has never signed in to a real Google account, and real-time push through Pub/Sub is the least checked part. See [Connect a Google account](docs/configure.md#connect-a-google-account).
 - The Telegram surface. Its tests use a fake Bot API. It has never met a real bot.
 - The start of the macOS service at login, and its restart after a crash. Installing, starting, stopping and removing the service were run with the real `launchctl`. The restart after a crash could not be checked: on the test Mac, launchd started no service by itself ([Install](docs/install.md), "Start at login").
 - The two web pages. Their scripts are tested in a fake DOM, and no person has looked at them in a browser.
@@ -37,15 +38,15 @@ Built, but never run against the real service:
 Not built yet:
 
 - The self-improvement loop of the design (chapter I), signals and the rating buttons.
-- Any tool for an outside system, such as mail or a calendar, that comes with the program. You can write one as an [own tool](docs/tools.md).
+- A calendar and a file store of a Google account. Other outside systems can be added as an [own tool](docs/tools.md) or an MCP server.
 - A tool of your own that runs as its own process. A program that is already an MCP server can be connected instead.
 - The sign-in in a browser (OAuth) of an MCP server, and the older SSE transport of MCP.
-- The data format number, the `library/triggers/` folder for a user's own triggers (design, chapter 7.6), and the integrations of the library.
+- The data format number, and the `library/triggers/` folder for a user's own triggers (design, chapter 7.6).
 
 ## Documentation
 
 - [Install](docs/install.md): what you need, the install script, and the service that starts the agent at login.
-- [Configure](docs/configure.md): the model login, the secrets, Telegram, the MCP servers and the missions.
+- [Configure](docs/configure.md): the model login, the secrets, Telegram, the MCP servers, the Google accounts and the missions.
 - [Own tools](docs/tools.md): how to write a tool of your own, with an example, and how to add it.
 - [Update](docs/update.md): how to move to a newer version, how to repair the program, and how to go back.
 - [Mission library](mission-library/README.md): missions that people publish, how to add one to your agent, and how to publish yours.

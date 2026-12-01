@@ -1,4 +1,4 @@
-import type { MissionId, MissionRegistry, Subscription, TriggerEvent, TriggerInstance } from '../types.js';
+import type { MissionId, MissionRegistry, Subscription, TriggerEvent, TriggerInstance, TriggerPosition } from '../types.js';
 import type { TriggerCatalog } from './catalog.js';
 
 export interface SchedulerDeps {
@@ -11,6 +11,10 @@ export interface SchedulerDeps {
   /** Receives every event. The harness stores it with `store.enqueueEvent` and starts the run. */
   onEvent(missionId: MissionId, event: TriggerEvent): void;
   onError(triggerId: string, error: Error): void;
+  /** The saved values of one trigger, kept across restarts (§B.2). Optional for tests. */
+  position?(triggerId: string): TriggerPosition;
+  /** Tells the user, and adds a notice to the next run of each named mission (§C.4). Optional for tests. */
+  notify?(triggerId: string, text: string, missionIds: MissionId[]): void;
 }
 
 export interface Scheduler {
@@ -113,6 +117,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         },
         credentials,
         ...(atStart && deps.lastStoppedAt !== undefined ? { lastStoppedAt: deps.lastStoppedAt } : {}),
+        ...(deps.position !== undefined ? { position: deps.position(triggerId) } : {}),
+        ...(deps.notify !== undefined
+          ? {
+              notify(text: string, missionIds: MissionId[]) {
+                if (stopped || running.get(triggerId)?.allowed !== allowed) return;
+                try {
+                  deps.notify?.(triggerId, text, missionIds.filter((id) => allowed.missions.has(id)));
+                } catch (e) {
+                  report(triggerId, e);
+                }
+              },
+            }
+          : {}),
       });
     } catch (e) {
       report(triggerId, e);

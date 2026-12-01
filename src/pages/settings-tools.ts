@@ -9,6 +9,7 @@ import type { RouteHandler, RouteRequest, RouteResponse } from '../server/index.
 import { serviceStatus, type ServiceOptions } from '../service/index.js';
 import { checkToolFolder, isToolName, toolFolderNames, toolName, type ToolDeclaration } from '../tools/own/index.js';
 import { mcpToolId } from '../tools/mcp/index.js';
+import { gmailAccountOf, gmailAction, gmailOperations, gmailToolId } from '../integrations/google/index.js';
 import { brokenSummary, connectionSummary } from './settings-mcp.js';
 import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile, unlistTool } from './tool-missions.js';
 import { AccessError, applyAccess, newChangingAllows, operationsFor, parseChanges } from './tool-access.js';
@@ -211,6 +212,28 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
       const x = brokenSummary(h, b);
       rows.push({ kind: 'mcp' as const, id: x.id ?? b.name, name: b.name, description: null, state: 'broken', reason: x.error, operations: [], credentials: [], reservedFor: null, missions: x.missions, listedBy: x.listedBy, transport: null });
     }
+    // The tools of the Google accounts (§A.6). Their page is the page of the account, in Integrations.
+    for (const s of h.google.integration.manager.list()) {
+      if (!s.ok || (s.account.services.gmail ?? 'off') === 'off') continue;
+      const id = gmailToolId(s.name);
+      const def = h.catalogs.tools.get(id);
+      const st2 = h.google.integration.manager.state(s.name);
+      const ops = def !== undefined ? def.operations.map((o) => ({ name: o.sdkToolName, action: o.action, effect: o.effect })) : gmailOperations(s.account.services.gmail ?? 'off').map((o) => ({ name: o.name, action: gmailAction(s.name, o.name), effect: o.effect }));
+      rows.push({
+        kind: 'integration' as const,
+        id,
+        name: `gmail_${s.name}`,
+        description: `Gmail of the Google account ${s.name}${s.account.address !== null ? `, ${s.account.address}` : ''}.`,
+        state: def === undefined ? 'not_signed_in' : def.blocked !== undefined ? 'blocked' : 'loaded',
+        reason: def === undefined ? st2.text : def.blocked ?? null,
+        operations: ops,
+        credentials: [],
+        reservedFor: null,
+        missions: missionsWithAccess(h, id),
+        listedBy: missionsListing(h, id),
+        link: `/settings/library/integrations/google/${s.name}`,
+      });
+    }
     return rows;
   }
 
@@ -384,7 +407,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
       return fail(res, 409, `With Allowed, ${displayName(m)} runs these operations without asking you, and each one changes something: ${allows.join(', ')}. Confirm to save.`, { needsConfirm: true, allows });
     }
     try {
-      const done = await applyAccess(h, m.id, id, changes, connection !== undefined ? 'integrations' : 'tools');
+      const done = await applyAccess(h, m.id, id, changes, connection !== undefined || gmailAccountOf(id) !== undefined ? 'integrations' : 'tools');
       const ops = h.catalogs.tools.get(id)?.operations ?? [];
       res.json({ ok: true, changes: done.changes, added: done.added, removed: done.removed, operations: operationsFor(h, done.manifest, id, ops) });
     } catch (err) {

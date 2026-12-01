@@ -506,6 +506,34 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     ]);
   }
 
+  /**
+   * The Google accounts of a shared mission (§A.6). A shared file never carries an account: for each
+   * account that the mission names, the user picks an account of this agent, or none. None leaves out
+   * its Gmail tool and its subscriptions to new mail.
+   */
+  function importAccounts(p) {
+    const g = p.googleAccounts || { inFile: [], here: [] };
+    if (g.inFile.length === 0) return { node: null, chosen: function () { return ''; } };
+    const selects = g.inFile.map(function (a, i) {
+      const select = el('select', { id: 'import-account-' + i }, [el('option', { value: '', text: 'None: leave out its tool and its subscriptions', selected: true })].concat(g.here.map(function (x) {
+        return el('option', { value: x.name, text: x.name + (x.address ? ' (' + x.address + ')' : '') + (x.level === 'read' ? ', read only' : '') });
+      })));
+      const uses = [a.tool ? 'the tool tool:gmail_' + a.name : null, a.triggers > 0 ? a.triggers + ' subscription(s) to new mail' : null].filter(function (x) { return x !== null; }).join(' and ');
+      return { name: a.name, select: select, node: el('div', { className: 'field' }, [
+        el('label', { htmlFor: select.id, text: 'The account ' + a.name + ' of the file, used by ' + uses }),
+        select,
+      ]) };
+    });
+    return {
+      node: el('div', null, [
+        el('h3', { text: 'Google accounts' }),
+        el('p', { className: 'help', text: 'The mission uses Google accounts by their name on the agent it came from. Pick an account of this agent for each one, or none. The access to its operations then follows the ticks below: the Gmail tool keeps the name of the file in that list.' }),
+        g.here.length === 0 ? el('p', { className: 'muted', text: 'This agent has no signed-in Google account with Gmail on. Connect one in Library, Integrations, then add the mission again, or add it without.' }) : null,
+      ].concat(selects.map(function (x) { return x.node; }))),
+      chosen: function () { return selects.map(function (x) { return x.name + ':' + x.select.value; }).join(','); },
+    };
+  }
+
   /** Add a mission from a shared file. The page shows what is in it before anything is written. */
   function importCard(limits) {
     const input = el('input', { id: 'import-file', type: 'file' });
@@ -538,6 +566,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       const layers = importLayers(p);
       const toolsBox = el('div');
       const access = importAccess(p, function () { return !!(layers.boxes.tools && layers.boxes.tools.checked); });
+      const accounts = importAccounts(p);
       const skillAccess = importSkills(p, function () { return !!(layers.boxes['library-skills'] && layers.boxes['library-skills'].checked); });
       if (layers.boxes['library-skills']) layers.boxes['library-skills'].addEventListener('change', skillAccess.draw);
       function drawToolsPart() {
@@ -551,7 +580,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         add.disabled = true;
         const take = layers.chosen();
         const confirmTools = take.indexOf('tools') === -1 ? '' : toolInputs.map(function (t) { return t.input.value.trim(); }).join(',');
-        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools) + '&access=' + encodeURIComponent(access.ticked().join(',')) + '&skills=' + encodeURIComponent(skillAccess.ticked().join(','));
+        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools) + '&access=' + encodeURIComponent(access.ticked().join(',')) + '&skills=' + encodeURIComponent(skillAccess.ticked().join(',')) + '&accounts=' + encodeURIComponent(accounts.chosen());
         const r = await MA.sendFile('/api/settings/missions/import' + q, file);
         add.disabled = false;
         if (!r.ok) {
@@ -568,6 +597,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         if (r.data.toolsAdded && r.data.toolsAdded.length > 0) parts.push('The own tools ' + r.data.toolsAdded.join(', ') + ' are added. They load at the next start of the agent. Restart the agent in Library, Tools.');
         if (r.data.restart && !(r.data.toolsAdded && r.data.toolsAdded.length > 0)) parts.push('The mission waits for the next start of the agent, which loads its own tools.');
         if (r.data.toolsKept && r.data.toolsKept.length > 0) parts.push('This agent has ' + r.data.toolsKept.join(', ') + ' already. Those tools are kept as they are here.');
+        if (r.data.accounts && r.data.accounts.length > 0) parts.push(r.data.accounts.join(' '));
         if (r.data.missingServers && r.data.missingServers.length > 0) parts.push('The mission loads once you connect these MCP servers in Library, MCP servers: ' + r.data.missingServers.map(function (x) { return x.name; }).join(', ') + '.');
         say('ok', parts.join(' '));
         shell.go('/settings/missions/' + r.data.mission.id + '/access');
@@ -581,6 +611,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         el('p', null, ['The file holds the mission ', el('strong', { text: p.mission.name }), ', written by version ' + p.programVersion + (p.createdAt ? ' at ' + MA.time(p.createdAt) : '') + '. An import always adds a new mission. It never replaces one.']),
         el('h3', { text: 'What to add' }),
         layers.node,
+        accounts.node,
         access.node,
         skillAccess.node,
         p.idTaken ? el('p', { className: 'help', text: 'This agent already has a mission with the id of the file, so the new mission gets a new id. Nothing is replaced.' }) : null,
@@ -970,7 +1001,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
 
   // ------------------------------------------------------------ access
 
-  const KIND_TITLES = { builtin: 'Built-in tools', own: 'Own tools', mcp: 'MCP servers' };
+  const KIND_TITLES = { builtin: 'Built-in tools', own: 'Own tools', mcp: 'MCP servers', integration: 'Integrations' };
   const ACCESS_HELP = 'Each operation of a tool is Off, Ask or Allowed for this mission. Off: the mission cannot use it. Ask: it waits for your approval each time. Allowed: it runs with no approval. A command and an action of the mission registry always ask, so Allowed is not offered for them.';
   const SHORTCUT_BUTTONS = [['reads', 'All reads on'], ['changes-ask', 'All on, changes ask'], ['off', 'All off']];
 
@@ -1124,7 +1155,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       ]);
     }
 
-    const groups = ['builtin', 'own', 'mcp'].map(function (kind) {
+    const groups = ['builtin', 'own', 'mcp', 'integration'].map(function (kind) {
       const list = access.tools.filter(function (t) { return t.kind === kind; });
       if (list.length === 0) return null;
       return el('div', { className: 'access-group' }, [el('h3', { text: KIND_TITLES[kind] })].concat(list.map(toolCard)));

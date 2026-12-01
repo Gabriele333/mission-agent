@@ -59,6 +59,7 @@ import { manifestsOnDisk } from './tool-missions.js';
 type SharedLibrarySkillFiles = { path: string; size: number; content: Buffer }[];
 import YAML from 'yaml';
 import { connectionNameOf } from '../tools/mcp/index.js';
+import { gmailAccountOf, gmailAction, gmailToolId, GMAIL_TRIGGER_ID } from '../integrations/google/index.js';
 import { installTool } from './tool-file.js';
 import { checkDeclaration, toolName } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
@@ -93,9 +94,9 @@ export const IMPORT_RAW_BODY = { types: ['application/zip'], maxBytes: MAX_SHARE
 
 const STATUSES: MissionStatus[] = ['active', 'frozen', 'archived'];
 
-type ToolKind = 'builtin' | 'own' | 'mcp';
+type ToolKind = 'builtin' | 'own' | 'mcp' | 'integration';
 /** The order of the groups of the Access tab. */
-const KIND_ORDER: readonly ToolKind[] = ['builtin', 'own', 'mcp'];
+const KIND_ORDER: readonly ToolKind[] = ['builtin', 'own', 'mcp', 'integration'];
 
 /**
  * The shortcuts of the Access tab for one tool: `reads` sets every reading operation to Allowed and
@@ -409,11 +410,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   /** The kind of a tool of the library, for the groups of the Access tab. */
   function kindOf(id: string): ToolKind {
     if (h.builtinToolIds().includes(id)) return 'builtin';
+    if (gmailAccountOf(id) !== undefined && h.google.integration.manager.list().some((s) => s.name === gmailAccountOf(id))) return 'integration';
     return connectionNameOf(id) !== undefined ? 'mcp' : 'own';
   }
 
   /** The address of the page of a tool in the library. */
   function linkOf(id: string, kind: ToolKind): string | null {
+    if (kind === 'integration') return `/settings/library/integrations/google/${gmailAccountOf(id) ?? ''}`;
     const name = kind === 'mcp' ? connectionNameOf(id) : toolName(id);
     if (name === undefined) return null;
     return kind === 'mcp' ? `/settings/library/mcp/${name}` : `/settings/library/tools/${name}`;
@@ -780,6 +783,137 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   }
 
   /**
+   * The Google accounts that the shared mission uses, by their name in the file: from the Gmail tools
+   * that it lists and from its subscriptions to new mail (§A.6). A shared file never carries an
+   * account. The user picks an account of this agent for each one, or none.
+   */
+  function fileAccountsOf(read: ReadShare): { name: string; tool: boolean; triggers: number }[] {
+    const obj = plainManifestOf(read);
+    const out = new Map<string, { name: string; tool: boolean; triggers: number }>();
+    for (const id of listedToolsOf(read)) {
+      const name = gmailAccountOf(id);
+      if (name !== undefined) out.set(name, { name, tool: true, triggers: 0 });
+    }
+    for (const t of Array.isArray(obj.triggers) ? obj.triggers : []) {
+      if (t === null || typeof t !== 'object') continue;
+      const sub = t as Record<string, unknown>;
+      if (sub.use !== GMAIL_TRIGGER_ID || typeof sub.account !== 'string') continue;
+      const x = out.get(sub.account) ?? { name: sub.account, tool: false, triggers: 0 };
+      x.triggers++;
+      out.set(sub.account, x);
+    }
+    return [...out.values()];
+  }
+
+  /** The accounts of this agent that a shared mission can be given: valid, with Gmail on and its tool in the catalog. */
+  function accountsHere(): { name: string; address: string | null; level: string }[] {
+    return h.google.integration.manager
+      .list()
+      .flatMap((s) => (s.ok && (s.account.services.gmail ?? 'off') !== 'off' && h.catalogs.tools.get(gmailToolId(s.name)) !== undefined ? [{ name: s.name, address: s.account.address, level: s.account.services.gmail ?? 'off' }] : []));
+  }
+
+  /** The account picked for each account of the file, from the address: "work:mine,home:" means work to mine, home to none. None by default. */
+  function accountsAsked(req: RouteRequest, read: ReadShare): Map<string, string | null> | { error: string } {
+    const inFile = fileAccountsOf(read);
+    const out = new Map<string, string | null>(inFile.map((a) => [a.name, null]));
+    const here = new Set(accountsHere().map((a) => a.name));
+    const raw = req.query.get('accounts') ?? '';
+    for (const pair of raw.split(',').map((x) => x.trim()).filter((x) => x !== '')) {
+      const [from, to] = pair.split(':');
+      if (from === undefined || !out.has(from)) return { error: `The mission in the file does not use a Google account named ${from ?? ''}.` };
+      if (to === undefined || to === '') continue;
+      if (!here.has(to)) return { error: `There is no Google account named ${to} here with Gmail on and signed in.` };
+      out.set(from, to);
+    }
+    return out;
+  }
+
+  /**
+   * Writes the accounts that the user picked into the manifest text: the Gmail tool ids, the action
+   * ids of the gates and the parameter "account" of the subscriptions. An account mapped to none
+   * loses its tool, its gates and its subscriptions. A gate of an operation that the account here
+   * does not have, such as send on a read-only account, goes too. Returns the text and what was left out.
+   */
+  function mapAccounts(text: string, mapping: ReadonlyMap<string, string | null>): { text: string; notes: string[] } {
+    const notes: string[] = [];
+    if (mapping.size === 0) return { text, notes };
+    const doc = YAML.parseDocument(text);
+    if (!YAML.isMap(doc.contents)) return { text, notes };
+    const actionsHere = (to: string) => new Set((h.catalogs.tools.get(gmailToolId(to))?.operations ?? []).map((o) => o.action));
+    const tools = doc.contents.get('tools', true);
+    if (YAML.isSeq(tools)) {
+      tools.items = tools.items.flatMap((item) => {
+        const from = YAML.isScalar(item) && typeof item.value === 'string' ? gmailAccountOf(item.value) : undefined;
+        if (from === undefined || !mapping.has(from)) return [item];
+        const to = mapping.get(from) ?? null;
+        if (to === null) {
+          notes.push(`Left out ${gmailToolId(from)}: no account of this agent was picked for ${from}.`);
+          return [];
+        }
+        return [doc.createNode(gmailToolId(to))];
+      });
+    }
+    const gates = doc.contents.get('gates', true);
+    if (YAML.isSeq(gates)) {
+      gates.items = gates.items.filter((item) => {
+        if (!YAML.isMap(item)) return true;
+        const target = item.get('for');
+        const m = typeof target === 'string' ? /^action:gmail_([a-z][a-z0-9_]{0,29})\.([a-z_]+)$/.exec(target) : null;
+        if (m === null || !mapping.has(m[1] ?? '')) return true;
+        const to = mapping.get(m[1] ?? '') ?? null;
+        if (to === null) return false;
+        const action = gmailAction(to, m[2] ?? '');
+        if (!actionsHere(to).has(action)) {
+          notes.push(`Left out the gate of ${target}: the Gmail of ${to} here does not have the operation ${m[2]}.`);
+          return false;
+        }
+        item.set('for', action);
+        return true;
+      });
+    }
+    const triggers = doc.contents.get('triggers', true);
+    if (YAML.isSeq(triggers)) {
+      triggers.items = triggers.items.filter((item) => {
+        if (!YAML.isMap(item) || item.get('use') !== GMAIL_TRIGGER_ID) return true;
+        const from = item.get('account');
+        if (typeof from !== 'string' || !mapping.has(from)) return true;
+        const to = mapping.get(from) ?? null;
+        if (to === null) {
+          notes.push(`Left out a subscription to the new mail of ${from}: no account of this agent was picked for it.`);
+          return false;
+        }
+        item.set('account', to);
+        return true;
+      });
+    }
+    return { text: doc.toString(), notes };
+  }
+
+  /**
+   * Leaves out each subscription to new mail whose Gmail tool the mission does not get, or gets with
+   * read_message off: the registry refuses such a subscription (§A.6).
+   */
+  function dropUnreadyTriggers(text: string, ticked: readonly string[], ops: OperationsOf): { text: string; notes: string[] } {
+    const notes: string[] = [];
+    const parsed = parseManifest(text, 'manifest.yaml');
+    if (!parsed.ok) return { text, notes };
+    const m = convertLegacy(parsed.manifest, ops).manifest;
+    const doc = YAML.parseDocument(text);
+    const triggers = YAML.isMap(doc.contents) ? doc.contents.get('triggers', true) : undefined;
+    if (!YAML.isSeq(triggers)) return { text, notes };
+    const before = triggers.items.length;
+    triggers.items = triggers.items.filter((item) => {
+      if (!YAML.isMap(item) || item.get('use') !== GMAIL_TRIGGER_ID) return true;
+      const account = String(item.get('account') ?? '');
+      const toolId = gmailToolId(account);
+      if (ticked.includes(toolId) && operationState(m, toolId, gmailAction(account, 'read_message')) !== 'off') return true;
+      notes.push(`Left out the subscription to the new mail of ${account}: the mission does not get ${toolId} with read_message on. Tick the tool, then subscribe again in the manifest.`);
+      return false;
+    });
+    return triggers.items.length === before ? { text, notes } : { text: doc.toString(), notes };
+  }
+
+  /**
    * The own tools that the manifest lists, that the file does not hold, and whose folder is in
    * library/tools/ here but is not loaded yet. A mission that keeps one waits for the restart that loads it (§A.4).
    */
@@ -909,6 +1043,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       access: askedAccessOf(read, tools),
       librarySkills: librarySkillsOf(read),
       missingServers: missingServersOf(read).map((x) => ({ id: x.id, name: x.name })),
+      // The Google accounts that the mission uses, and the ones of this agent that can take their place (§A.6).
+      googleAccounts: { inFile: fileAccountsOf(read), here: accountsHere() },
       formatVersion: read.formatVersion,
       idTaken: takenId || !isValidMissionId(read.mission.id),
       name: nameInManifest,
@@ -1023,8 +1159,21 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const preview = previewOf(read.value);
     const layers = layersAsked(req, read.value);
     if ('error' in layers) return fail(res, 400, layers.error);
-    const ticked = accessAsked(req, listedToolsOf(read.value));
-    if ('error' in ticked) return fail(res, 400, ticked.error);
+    const tickedInFile = accessAsked(req, listedToolsOf(read.value));
+    if ('error' in tickedInFile) return fail(res, 400, tickedInFile.error);
+    // The Google accounts: the file names its own, and the user picked one of this agent or none (§A.6).
+    const accounts = accountsAsked(req, read.value);
+    if ('error' in accounts) return fail(res, 400, accounts.error);
+    const mappedText = mapAccounts(read.value.manifestText, accounts);
+    const ticked = tickedInFile.flatMap((id) => {
+      const from = gmailAccountOf(id);
+      if (from === undefined || !accounts.has(from)) return [id];
+      const to = accounts.get(from) ?? null;
+      return to === null ? [] : [gmailToolId(to)];
+    });
+    const readyText = dropUnreadyTriggers(mappedText.text, ticked, importOperations({ ...read.value, manifestText: mappedText.text }, toolsOf(read.value)));
+    read.value.manifestText = readyText.text;
+    const accountNotes = [...mappedText.notes, ...readyText.notes];
     const skillsTicked = skillsAsked(req, read.value, layers);
     if ('error' in skillsTicked) return fail(res, 400, skillsTicked.error);
     const asked = req.query.get('name')?.trim() ?? '';
@@ -1143,7 +1292,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
         (access.length > 0 ? ` Access given: ${access.join('; ')}.` : ' It was given no access: every operation is off.') +
         (written.length > 0 ? ` Added the own tools ${fresh.map((t) => t.id).join(', ')}, which load at the next start.` : '') +
         (tools.some((t) => t.exists) ? ` Kept the tools that this agent has: ${tools.filter((t) => t.exists).map((t) => t.id).join(', ')}.` : '') +
-        (waitingServers.length > 0 ? ` It loads once these MCP servers are connected: ${waitingServers.map((x) => x.name).join(', ')}.` : ''),
+        (waitingServers.length > 0 ? ` It loads once these MCP servers are connected: ${waitingServers.map((x) => x.name).join(', ')}.` : '') +
+        ([...accounts].some(([, to]) => to !== null) ? ` Google accounts: ${[...accounts].map(([from, to]) => `${from} to ${to ?? 'none'}`).join(', ')}.` : '') +
+        (accountNotes.length > 0 ? ` ${accountNotes.join(' ')}` : ''),
     );
     for (const n of skillsWritten) {
       h.recordChange({ source: 'settings', section: 'skills', action: 'add-from-mission-file', target: n, summary: `Added the skill ${n} to the library with the mission ${name}.` });
@@ -1166,6 +1317,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       skillsKept,
       toolsKept: tools.filter((t) => t.exists).map((t) => t.id),
       missingServers: waitingServers,
+      accounts: accountNotes,
       // An own tool that was written loads at the next start, and so does one that the mission keeps and that waits. An MCP server loads when it is connected.
       restart: written.length > 0 || added.tools.some((t) => waitingOwn.includes(t)),
     });

@@ -1,0 +1,362 @@
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { FakeGoogle } from '../../test/fixtures/google/fake-google.js';
+import { clientSecretId, GOOGLE_API_VARIABLE, refreshTokenId } from '../integrations/google/index.js';
+import { pathsFor } from '../paths.js';
+import type { GateRule, Manifest } from '../types.js';
+import { COMMON_JS } from './assets/common.js';
+import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
+import { SETTINGS_GOOGLE_JS } from './assets/settings-google.js';
+import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
+import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
+import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
+import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
+import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
+import { pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
+
+/**
+ * The Google accounts in the Settings page (§A.6), against a real harness and the fake Google:
+ * the card, the form, the sign-in through the return address, the tool that appears and goes with
+ * no restart, the access, the Tools list, the Access tab, the import, and the disconnect.
+ */
+
+type Json = Record<string, any>;
+let fake: FakeGoogle;
+let rigs: PagesRig[] = [];
+beforeAll(async () => {
+  fake = new FakeGoogle();
+  process.env[GOOGLE_API_VARIABLE] = await fake.start();
+});
+afterAll(async () => {
+  await fake.stop();
+});
+afterEach(async () => {
+  for (const r of rigs) await r.stop();
+  rigs = [];
+  fake.invalidGrant = false;
+  fake.revokeFails = false;
+  fake.authError = undefined;
+});
+
+async function rig(options: RigOptions = {}): Promise<PagesRig> {
+  const r = await pagesRig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', ...options });
+  rigs.push(r);
+  await r.harness.settle();
+  return r;
+}
+async function post(r: PagesRig, path: string, body: unknown = {}): Promise<{ status: number; data: Json }> {
+  const res = await r.post(path, body);
+  return { status: res.status, data: await r.json<Json>(res) };
+}
+async function get(r: PagesRig, path: string): Promise<{ status: number; data: Json }> {
+  const res = await r.get(path);
+  return { status: res.status, data: await r.json<Json>(res) };
+}
+const changes = (r: PagesRig) => r.harness.store.listChanges({ limit: 1000 }).reverse();
+
+/** A page session, as a browser gets it from the address with the token. */
+async function pageCookie(r: PagesRig): Promise<string> {
+  const res = await fetch(`${r.base}/settings?token=${encodeURIComponent(r.token)}`, { redirect: 'manual' });
+  return (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+}
+
+const NEW = { name: 'work', clientId: 'client-123.apps.googleusercontent.com', clientSecret: 'client-secret-abc123', services: { gmail: 'write' } };
+
+/** Adds the account and signs it in through the return address, as a browser does. */
+async function connect(r: PagesRig, body: Json = NEW): Promise<void> {
+  expect((await post(r, '/api/settings/google/new', body)).status).toBe(200);
+  const start = await post(r, `/api/settings/google/${body.name}/sign-in`);
+  expect(start.status).toBe(200);
+  const back = await fake.approve(start.data.url);
+  const done = await fetch(back, { headers: { cookie: await pageCookie(r) }, redirect: 'manual' });
+  expect(done.status).toBe(303);
+  expect(done.headers.get('location')).toBe(`/settings/library/integrations/google/${body.name}`);
+}
+
+function mission(r: PagesRig, name: string, tools: string[], gates: GateRule[], triggers: Manifest['triggers'] = [{ use: 'trigger:chat' }]) {
+  return r.harness.registry.create({ name, description: `The mission ${name}`, triggers, tools, context: { instructions: 'x' }, signals: [], gates });
+}
+
+describe('the Google accounts of the Settings page (§A.6)', () => {
+  it('lists nothing at first, and shows the return address of this agent', async () => {
+    const r = await rig();
+    const d = (await get(r, '/api/settings/google')).data;
+    expect(d.accounts).toEqual([]);
+    expect(d.redirectUri).toBe(`${r.base}/`);
+    expect(d.services).toEqual([{ id: 'gmail', title: 'Gmail', levels: [
+      { id: 'off', title: 'Off', scopes: [] },
+      { id: 'read', title: 'Read only', scopes: ['gmail.readonly'] },
+      { id: 'write', title: 'Read and write', scopes: ['gmail.modify'] },
+    ] }]);
+    expect(existsSync(pathsFor(r.root).googleAccountsDir)).toBe(false);
+  });
+
+  it('saves a new account with its client secret in the Keychain only, and refuses a bad or taken name', async () => {
+    const r = await rig({ before: (root) => mkdirSync(join(root, 'library', 'tools', 'gmail_mine'), { recursive: true }) });
+    expect((await post(r, '/api/settings/google/new', NEW)).data).toEqual({ ok: true, name: 'work' });
+    const text = readFileSync(pathsFor(r.root).googleAccountFile('work'), 'utf8');
+    expect(text).not.toContain('client-secret-abc123');
+    expect(await r.secrets.get(clientSecretId('work'))).toBe('client-secret-abc123');
+    expect((await post(r, '/api/settings/google/new', NEW)).status).toBe(409);
+    expect((await post(r, '/api/settings/google/new', { ...NEW, name: 'Work' })).status).toBe(400);
+    expect((await post(r, '/api/settings/google/new', { ...NEW, name: 'mine' })).data.error).toContain('An own tool has the id tool:gmail_mine');
+    // No tool before the sign-in.
+    expect(r.harness.catalogs.tools.get('tool:gmail_work')).toBeUndefined();
+    const one = (await get(r, '/api/settings/google/work')).data;
+    expect(one.account).toMatchObject({ name: 'work', state: 'not_signed_in', hasClientSecret: true, tool: { inCatalog: false } });
+    expect(changes(r).at(-1)).toMatchObject({ section: 'integrations', action: 'google-new' });
+    expect(JSON.stringify(changes(r))).not.toContain('client-secret-abc123');
+  });
+
+  it('finishes the sign-in at the return address with the page session, and the tool appears with no restart', async () => {
+    const r = await rig();
+    expect((await post(r, '/api/settings/google/new', NEW)).status).toBe(200);
+    const start = await post(r, '/api/settings/google/work/sign-in');
+    const asked = new URL(start.data.url).searchParams;
+    expect(asked.get('redirect_uri')).toBe(`${r.base}/`);
+    expect(asked.get('client_id')).toBe(NEW.clientId);
+    const back = await fake.approve(start.data.url);
+    // Without the page session, the browser gets a page that loads the address again from this site.
+    const bounce = await fetch(back, { redirect: 'manual' });
+    expect(bounce.status).toBe(200);
+    const body = await bounce.text();
+    expect(body).toContain('http-equiv="refresh"');
+    expect(body).toContain('bounce=1');
+    const again = await fetch(`${back}&bounce=1`, { redirect: 'manual' });
+    expect(again.status).toBe(401);
+    expect(await again.text()).toContain('needs the Settings page open in this browser');
+    // The sign-in is still waiting: the browser with the page session finishes it.
+    const cookie = await pageCookie(r);
+    const done = await fetch(`${back}&bounce=1`, { headers: { cookie }, redirect: 'manual' });
+    expect(done.status).toBe(303);
+    // The same answer of Google cannot be used twice.
+    const reused = await fetch(back, { headers: { cookie }, redirect: 'manual' });
+    expect(reused.headers.get('location')).toBe('/settings/library/integrations?google=unknown');
+    const one = (await get(r, '/api/settings/google/work')).data;
+    expect(one.account).toMatchObject({ state: 'ready', address: 'owner@example.com', lastSignIn: { ok: true, text: 'Signed in as owner@example.com.' } });
+    expect(r.harness.catalogs.tools.get('tool:gmail_work')?.operations).toHaveLength(10);
+    expect(await r.secrets.get(refreshTokenId('work'))).toMatch(/^1\/\/fake-refresh-/);
+    // The Tools list has a third kind, whose row leads to the page of the account.
+    const row = (await get(r, '/api/settings/tools')).data.tools.find((t: Json) => t.id === 'tool:gmail_work');
+    expect(row).toMatchObject({ kind: 'integration', state: 'loaded', link: '/settings/library/integrations/google/work' });
+  });
+
+  it('reports an error answer of Google on the page of the account, and changes nothing', async () => {
+    const r = await rig();
+    await post(r, '/api/settings/google/new', NEW);
+    fake.authError = 'access_denied';
+    const start = await post(r, '/api/settings/google/work/sign-in');
+    const done = await fetch(await fake.approve(start.data.url), { headers: { cookie: await pageCookie(r) }, redirect: 'manual' });
+    expect(done.headers.get('location')).toBe('/settings/library/integrations/google/work');
+    expect((await get(r, '/api/settings/google/work')).data.account).toMatchObject({ state: 'not_signed_in', lastSignIn: { ok: false, text: expect.stringContaining('access_denied') } });
+    expect(r.harness.catalogs.tools.get('tool:gmail_work')).toBeUndefined();
+  });
+
+  it('gives access Off, Ask or Allowed per operation, asks to confirm Allowed for a change, and groups the tool under Integrations', async () => {
+    const r = await rig();
+    await connect(r);
+    const m = mission(r, 'mail', [], []);
+    const read = await post(r, '/api/settings/tools/gmail_work/access', { missionId: m.id, changes: [{ action: 'action:gmail_work.read_message', state: 'allowed' }, { action: 'action:gmail_work.send', state: 'ask' }] });
+    expect(read.status).toBe(200);
+    expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:gmail_work']);
+    const allow = await post(r, '/api/settings/tools/gmail_work/access', { missionId: m.id, changes: [{ action: 'action:gmail_work.send', state: 'allowed' }] });
+    expect(allow).toMatchObject({ status: 409, data: { needsConfirm: true, allows: ['action:gmail_work.send'] } });
+    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'integrations' });
+    const page = (await get(r, '/api/settings/google/work')).data;
+    expect(page.access.missions.find((x: Json) => x.id === m.id)?.operations.filter((o: Json) => o.state !== 'off').map((o: Json) => [o.action, o.state])).toEqual([
+      ['action:gmail_work.read_message', 'allowed'],
+      ['action:gmail_work.send', 'ask'],
+    ]);
+    const tab = (await get(r, `/api/settings/missions/${m.id}/access`)).data.access;
+    const entry = tab.tools.find((t: Json) => t.id === 'tool:gmail_work');
+    expect(entry).toMatchObject({ kind: 'integration', link: '/settings/library/integrations/google/work', listed: true });
+  });
+
+  it('accepts a subscription to new mail only with the tool and read_message on', async () => {
+    const r = await rig();
+    await connect(r);
+    expect(() => mission(r, 'inbox', [], [], [{ use: 'trigger:gmail.received', account: 'work' }])).toThrow(/needs the tool tool:gmail_work/);
+    const ok = mission(r, 'inbox', ['tool:gmail_work'], [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }], [{ use: 'trigger:gmail.received', account: 'work', from: ['example.com'] }]);
+    expect(ok.triggers).toEqual([{ use: 'trigger:gmail.received', account: 'work', from: ['example.com'] }]);
+  });
+
+  it('blocks the tool after the sign-in ended, tells the user once, and keeps the missions', async () => {
+    const r = await rig();
+    await connect(r);
+    const m = mission(r, 'mail', ['tool:gmail_work'], [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }]);
+    fake.invalidGrant = true;
+    fake.expireAccessTokens();
+    const g = r.harness.google.integration.manager;
+    await expect(g.request('work', { method: 'GET', url: 'https://gmail.googleapis.com/gmail/v1/users/me/profile' })).rejects.toThrow('Sign in again');
+    await expect(g.request('work', { method: 'GET', url: 'https://gmail.googleapis.com/gmail/v1/users/me/profile' })).rejects.toThrow('Sign in again');
+    expect(r.harness.catalogs.tools.get('tool:gmail_work')?.blocked).toContain('Sign in again');
+    expect(r.logs.filter((l) => l.includes('has ended: Google refused to renew its access. Sign in again')).length).toBe(1);
+    expect(r.harness.registry.get(m.id)).toBeDefined();
+    expect((await get(r, '/api/settings/google/work')).data.account).toMatchObject({ state: 'ended', stateText: expect.stringContaining('7 days') });
+  });
+
+  it('asks to confirm a lower level, then removes the access to the operations that go', async () => {
+    const r = await rig();
+    await connect(r);
+    const m = mission(r, 'mail', ['tool:gmail_work'], [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }, { use: 'gate:require_approval', for: 'action:gmail_work.send' }]);
+    const edit = { clientId: NEW.clientId, services: { gmail: 'read' } };
+    expect(await post(r, '/api/settings/google/work/edit', edit)).toMatchObject({ status: 409, data: { needsConfirm: true, missions: ['mail'] } });
+    const done = await post(r, '/api/settings/google/work/edit', { ...edit, confirm: true });
+    expect(done).toMatchObject({ status: 200, data: { changed: ['mail'] } });
+    expect(r.harness.registry.get(m.id)?.gates).toEqual([{ use: 'gate:allow', for: 'action:gmail_work.read_message' }]);
+    expect(r.harness.catalogs.tools.get('tool:gmail_work')?.operations.every((o) => o.effect === 'read')).toBe(true);
+  });
+
+  it('disconnects after the typed name: names the missions first, removes the tool, its gates and the subscriptions, and reports a failed revoke', async () => {
+    const r = await rig();
+    await connect(r);
+    const m = mission(r, 'inbox', ['tool:gmail_work'], [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }], [{ use: 'trigger:chat' }, { use: 'trigger:gmail.received', account: 'work' }]);
+    r.harness.store.setState('trigger_position|trigger:gmail.received|history:work', '1234');
+    expect((await post(r, '/api/settings/google/work/disconnect', { name: 'wrong' })).status).toBe(400);
+    expect(await post(r, '/api/settings/google/work/disconnect', { name: 'work' })).toMatchObject({ status: 409, data: { missions: ['inbox'] } });
+    fake.revokeFails = true;
+    const done = await post(r, '/api/settings/google/work/disconnect', { name: 'work', alsoFromMissions: true });
+    expect(done).toMatchObject({ status: 200, data: { ok: true, unlisted: ['inbox'], revokeError: expect.stringContaining('503') } });
+    const after = r.harness.registry.get(m.id);
+    expect(after?.tools).toEqual([]);
+    expect(after?.gates).toEqual([]);
+    expect(after?.triggers).toEqual([{ use: 'trigger:chat' }]);
+    expect(existsSync(pathsFor(r.root).googleAccountFile('work'))).toBe(false);
+    expect(await r.secrets.get(refreshTokenId('work'))).toBeUndefined();
+    expect(await r.secrets.get(clientSecretId('work'))).toBeUndefined();
+    expect(r.harness.catalogs.tools.get('tool:gmail_work')).toBeUndefined();
+    expect(r.harness.store.getState('trigger_position|trigger:gmail.received|history:work')).toBeUndefined();
+    expect(changes(r).at(-1)?.summary).toContain('Google did not confirm the revoke');
+  });
+
+  it('asks which account here takes the place of each account of a shared mission, or none', async () => {
+    const r = await rig();
+    await connect(r);
+    await connect(r, { ...NEW, name: 'mine', services: { gmail: 'read' } });
+    const m = mission(
+      r,
+      'inbox',
+      ['tool:gmail_work'],
+      [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }, { use: 'gate:allow', for: 'action:gmail_work.search' }, { use: 'gate:require_approval', for: 'action:gmail_work.send' }],
+      [{ use: 'trigger:chat' }, { use: 'trigger:gmail.received', account: 'work', subject_contains: 'invoice' }],
+    );
+    const shared = await r.post(`/api/settings/missions/${m.id}/share`, {});
+    const file = Buffer.from(await shared.arrayBuffer());
+    const send = async (q: string) => {
+      const res = await fetch(`${r.base}/api/settings/missions/import${q}`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/zip' }, body: new Uint8Array(file) });
+      return { status: res.status, data: (await res.json()) as Json };
+    };
+    const preview = await fetch(`${r.base}/api/settings/missions/import/preview`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/zip' }, body: new Uint8Array(file) });
+    const p = ((await preview.json()) as Json).preview;
+    expect(p.googleAccounts.inFile).toEqual([{ name: 'work', tool: true, triggers: 1 }]);
+    expect(p.googleAccounts.here.map((a: Json) => a.name).sort()).toEqual(['mine', 'work']);
+    // The default is none: the tool and the subscription are left out.
+    const none = await send('?name=copy-none&access=tool:gmail_work');
+    expect(none.status).toBe(200);
+    const n = r.harness.registry.get(none.data.mission.id);
+    expect(n?.tools).toEqual([]);
+    expect(n?.triggers).toEqual([{ use: 'trigger:chat' }]);
+    expect(none.data.accounts.join(' ')).toContain('no account of this agent was picked for work');
+    // Picked, and ticked: the ids are rewritten, the allowed change is lowered to Ask, and a gate that the read-only account lacks goes.
+    const mapped = await send('?name=copy-mine&access=tool:gmail_work&accounts=work:mine');
+    expect(mapped.status).toBe(200);
+    const x = r.harness.registry.get(mapped.data.mission.id);
+    expect(x?.tools).toEqual(['tool:gmail_mine']);
+    expect(x?.gates).toEqual([{ use: 'gate:allow', for: 'action:gmail_mine.read_message' }, { use: 'gate:allow', for: 'action:gmail_mine.search' }]);
+    expect(x?.triggers).toEqual([{ use: 'trigger:chat' }, { use: 'trigger:gmail.received', account: 'mine', subject_contains: 'invoice' }]);
+    expect(mapped.data.accounts.join(' ')).toContain('does not have the operation send');
+    // Picked, but not ticked: the tool is off, so the subscription is left out too.
+    const unticked = await send('?name=copy-off&accounts=work:work');
+    expect(unticked.status).toBe(200);
+    expect(r.harness.registry.get(unticked.data.mission.id)?.triggers).toEqual([{ use: 'trigger:chat' }]);
+    expect(unticked.data.accounts.join(' ')).toContain('does not get tool:gmail_work with read_message on');
+    expect((await send('?name=copy-bad&accounts=work:nobody')).status).toBe(400);
+  });
+
+  it('never writes a token into a log, a record of changes or an account file', async () => {
+    const r = await rig();
+    await connect(r);
+    const tokens = [...fake.refreshTokens.keys(), ...fake.accessTokens.keys()];
+    const texts = [r.logs.join('\n'), JSON.stringify(changes(r)), readFileSync(pathsFor(r.root).googleAccountFile('work'), 'utf8')];
+    for (const t of tokens) for (const x of texts) expect(x).not.toContain(t);
+    // The redactor replaces a token that a run could print.
+    const access = [...fake.accessTokens.keys()].at(-1) ?? '';
+    expect(r.harness.redact(`the token is ${access}`)).toBe('the token is [credential:google_work.access_token]');
+  });
+});
+
+const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_MEMORY_JS, SETTINGS_TOOLS_JS, SETTINGS_MCP_JS, SETTINGS_GOOGLE_JS, SETTINGS_RECORDS_JS, SETTINGS_START_JS];
+const settingsPage = (r: PagesRig, path: string) => runPageScript(r, SETTINGS, { location: { assign: () => undefined, href: '', pathname: path } });
+
+describe('the Settings page script for Google (§A.6)', () => {
+  it('draws the card of the Integrations page with a dot and a menu for each account', async () => {
+    const r = await rig();
+    await connect(r);
+    await post(r, '/api/settings/google/new', { ...NEW, name: 'home', services: { gmail: 'read' } });
+    const page = await settingsPage(r, '/settings/library/integrations');
+    await page.waitForText('Google accounts');
+    await until(() => page.text().includes('owner@example.com'), 'the row of the account');
+    expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New Google account')).toBeDefined();
+    const dotOf = (name: string) => page.find((n) => n.tagName === 'TD' && n.className === 'name-cell' && n.textContent === name)?.all().find((n) => n.getAttribute('data-state') !== null);
+    expect(dotOf('work')?.getAttribute('data-state')).toBe('ok');
+    expect(dotOf('home')?.getAttribute('data-state')).toBe('warn');
+    const menu = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Actions for work');
+    await menu?.fire('click');
+    const items = page.app.all().filter((n) => n.getAttribute('role') === 'menuitem').map((n) => n.textContent);
+    expect(items).toEqual(['Open', 'Sign in again', 'Disconnect']);
+  });
+
+  it('draws the form of a new account and saves it', async () => {
+    const r = await rig();
+    const page = await settingsPage(r, '/settings/library/integrations/google/new');
+    await page.waitForText('Connect a Google account');
+    expect(page.text()).toContain(`The return address of this agent: ${r.base}/`);
+    page.byId('google-name').value = 'work';
+    page.byId('google-client').value = NEW.clientId;
+    page.byId('google-level-gmail').value = 'read';
+    await page.button('Save the account').fire('click');
+    await page.waitForText('The account work is saved. Sign in now to give the agent access.');
+    expect(page.path()).toBe('/settings/library/integrations/google/work');
+    expect(page.text()).toContain('Not signed in yet.');
+    expect(page.button('Sign in')).toBeDefined();
+  });
+
+  it('draws the page of an account with its state, its tabs and the access of the missions', async () => {
+    const r = await rig();
+    await connect(r);
+    const m = mission(r, 'mail', ['tool:gmail_work'], [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }]);
+    const page = await settingsPage(r, '/settings/library/integrations/google/work/access');
+    await page.waitForText('owner@example.com');
+    expect(page.text()).toContain('ready.');
+    expect(page.button('Sign in again')).toBeDefined();
+    for (const tab of ['Overview', 'Access', 'Edit', 'Disconnect']) expect(page.find((n) => n.tagName === 'A' && n.textContent === tab)).toBeDefined();
+    await until(() => page.text().includes(m.name), 'the access of the mission');
+    expect(page.text()).toContain('read_message');
+  });
+
+  it('lists the Gmail tool under Integrations in the Tools list and in the Access tab of a mission', async () => {
+    const r = await rig();
+    await connect(r);
+    const m = mission(r, 'mail', [], []);
+    const tools = await settingsPage(r, '/settings/library/tools');
+    await tools.waitForText('Integrations');
+    await until(() => tools.text().includes('tool:gmail_work'), 'the row of the Gmail tool');
+    const link = tools.find((n) => n.tagName === 'A' && n.textContent === 'tool:gmail_work');
+    expect(link?.getAttribute('href')).toBe('/settings/library/integrations/google/work');
+    const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
+    await access.waitForText('tool:gmail_work');
+    const groups = access.app.all().filter((n) => n.className === 'access-group').map((n) => n.all().find((x) => x.tagName === 'H3')?.textContent);
+    expect(groups).toContain('Integrations');
+  });
+
+  it('is served, and the page loads it', async () => {
+    const r = await rig();
+    const res = await r.get('/pages/settings-google.js');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("window.MAS.google");
+    const page = await r.get('/settings/library/integrations/google/work/access');
+    expect(await page.text()).toContain('/pages/settings-google.js');
+  });
+});
+

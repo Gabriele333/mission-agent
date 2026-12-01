@@ -173,6 +173,16 @@ A shared mission now has format version 5, which can hold the skills of the libr
 
 To go back to version 0.2.10, use the copy of the root folder that the update made. Version 0.2.10 refuses a manifest with the key `skills`, so without the copy no mission with that key loads there. In that case, with the harness stopped, remove the `skills` list from each `manifest.yaml` and move the skills from `library/skills/` back to `core/skills/`. Every mission then gets every core skill again. Version 0.2.10 does not read a shared file of format version 5.
 
+## From version 0.2.11
+
+Version 0.2.12 adds Google accounts, on the page Library, Integrations, in the Settings page. Each account gives the missions a Gmail tool, `tool:gmail_<account>`, and a trigger for new mail, `trigger:gmail.received`. Nothing is on until you connect an account and give a mission access. See [Connect a Google account](configure.md#connect-a-google-account).
+
+An account is a file in a new folder, `library/integrations/google/`, in the root folder. The harness creates the folder only for the first account. Its tokens are in the Keychain. The trigger keeps its position in the database, in the table that already holds the state of the harness, so the database does not change. The manifests and the shared files do not change either. You do not need to do anything.
+
+The Tools list and the Access tab of a mission have a third kind of tool, Integrations. The dashboard lists the new trigger.
+
+To go back to version 0.2.11, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.11 does not read `library/integrations/`. A mission that lists a Gmail tool or the trigger for new mail does not load there, and its error names the tool or the trigger. Remove them from the manifest, or disconnect the account first in version 0.2.12, which removes them for you. The tokens stay in the Keychain until you delete them with `mission-agent secret delete`.
+
 ## Repair
 
 ```

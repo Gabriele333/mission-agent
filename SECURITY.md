@@ -36,6 +36,11 @@ Any way around a rule that the design states. For example:
 - A tool of a connected MCP server that is not in the list the harness stored can be called.
 - A connected MCP server, a model or a page other than the Settings page in your own browser can connect, change or remove a connection.
 - The value of a credential of a connected MCP server is written to a file, appears on a command line, or reaches a page, a log or the record of changes.
+- A token or the client secret of a Google account is written to a file, or appears in a log, the record of changes, a page or a text that the model reads.
+- A model, a mission or a page other than the Settings page in your own browser can connect, change, sign in or disconnect a Google account.
+- A sign-in of a Google account finishes without the page session of the Settings page, with a state that this agent did not start for that account, or with a state that was used before or is older than 10 minutes.
+- The Gmail tool runs an operation that its account's level does not give, or deletes mail for good.
+- The harness sends a request for a Google account to a host other than the four Google hosts that it uses, or to a test address other than `http://127.0.0.1:<port>`.
 - Text that comes from outside, such as a web page, a message or the text of an MCP server, makes the harness itself skip one of these rules.
 
 ## What the harness does not protect against
@@ -51,8 +56,10 @@ These are limits of the design, not faults to report:
 - **A command server that you connect.** An MCP server that runs as a command is a program on your computer. It runs with the access of your own account, and the path rules of the missions do not apply to it. The harness gives it only its own variables and `PATH`, `HOME` and `USER`, but it can read and change every file that you can.
 - **An address server that you connect.** An MCP server reached by an address receives what the model sends to its tools. That can include text from your files, your messages and your memory. What it does with it is up to its owner.
 - **The text of an MCP server.** The names, descriptions and answers of a server reach the model, and a server can write them to mislead the model. The harness shows them as text and never follows them itself. For an operation set to Ask, the approval request for each call is your check.
+- **Mail.** The text of a mail comes from other people and can try to mislead the model. The Gmail tool marks it as data from a mail, and the trigger for new mail does the same in the input of a run. This lowers the risk and does not remove it. Keep `send`, `trash` and the other changes of the mailbox on Ask.
+- **Your Google Cloud project.** The sign-in uses an OAuth client in your own project. Whoever can use that project can see its settings, and the client id is in the file of the account. Google does not treat the client secret of a Desktop app client as a secret, but the harness keeps it in the Keychain. With real-time push, the topic and the subscription in your project receive the ids of new mails, not their text.
 - **Automatic login.** With automatic login, the disk is not encrypted and the session is open to anyone at the computer. The `check` command says so, and the choice is yours.
-- **The services that the agent uses.** The Claude Agent SDK, the model, Telegram and every outside system have their own security. Report a problem in one of them to its owner.
+- **The services that the agent uses.** The Claude Agent SDK, the model, Telegram, Google and every outside system have their own security. Report a problem in one of them to its owner.
 
 ## No warranty
 

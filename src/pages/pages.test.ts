@@ -43,7 +43,14 @@ describe('the rules of both pages (§J.3)', () => {
         method: route.method,
         ...(route.method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: '{}' } : {}),
       });
-      expect(res.status, `${route.method} ${route.path}`).toBe(401);
+      if (route.path === '/') {
+        // The return address of a sign-in with Google (§A.6). Without a page session it answers a page
+        // that loads the same address once more from this site, which then needs the session.
+        expect(res.status).toBe(200);
+        expect(await res.text()).toContain('bounce=1');
+        const again = await fetch(`${r.base}/?state=x&bounce=1`);
+        expect(again.status).toBe(401);
+      } else expect(res.status, `${route.method} ${route.path}`).toBe(401);
       // A wrong token is refused too.
       const wrong = await fetch(`${r.base}${route.path}`, { method: route.method, headers: { authorization: 'Bearer nope' } });
       expect(wrong.status, `${route.method} ${route.path} with a wrong token`).toBe(401);
@@ -78,6 +85,7 @@ describe('the rules of both pages (§J.3)', () => {
         '/pages/settings-tools.js',
         '/pages/settings-skills.js',
         '/pages/settings-mcp.js',
+        '/pages/settings-google.js',
         '/pages/settings-records.js',
         '/pages/settings-start.js',
         '/pages/style.css',
@@ -86,6 +94,7 @@ describe('the rules of both pages (§J.3)', () => {
         '/settings/:section/:part',
         '/settings/:section/:part/:item',
         '/settings/:section/:part/:item/:sub',
+        '/settings/:section/:part/:item/:sub/:tab',
         // The address of earlier versions. It leads to /settings.
         '/setup',
       ].sort(),
@@ -114,7 +123,7 @@ describe('the rules of both pages (§J.3)', () => {
     );
     for (const html of [SETTINGS_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-      expect(scripts.length).toBe(html === SETTINGS_HTML ? 9 : 2);
+      expect(scripts.length).toBe(html === SETTINGS_HTML ? 10 : 2);
       for (const s of scripts) {
         expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z-]+\.js"/);
         expect(s[2]).toBe('');
@@ -414,7 +423,7 @@ describe('the dashboard routes (chapter 6)', () => {
     expect(search?.credentials).toEqual([]);
     expect(d.tools.find((t) => t.id === 'tool:mission_registry')?.reservedFor).toEqual(['sys-mission-admin']);
     expect(d.triggers.find((t) => t.id === 'trigger:cron')?.missions.map((m) => m.id)).toEqual([DAILY_ID]);
-    expect(d.triggers.map((t) => t.id).sort()).toEqual(['trigger:chat', 'trigger:cron']);
+    expect(d.triggers.map((t) => t.id).sort()).toEqual(['trigger:chat', 'trigger:cron', 'trigger:gmail.received']);
   });
 
   it('changes nothing in the database when every dashboard route is read', async () => {

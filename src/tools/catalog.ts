@@ -1,6 +1,7 @@
 import { ACTION_ID_RE, TOOL_ID_RE } from '../manifest/ids.js';
 import type {
   CodeCatalog,
+  Manifest,
   OperationDeclaration,
   ToolCatalog,
   ToolDefinition,
@@ -97,6 +98,8 @@ export function createToolCatalog(definitions: ToolDefinition[]): ToolCatalog {
 export interface TriggerIds {
   ids(): string[];
   validateParams(sub: TriggerSubscription): string | null;
+  /** What the subscription needs from the rest of the manifest. Optional. */
+  checkManifest?(sub: TriggerSubscription, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null;
 }
 
 /** The ids that a manifest can refer to. The mission registry validates manifests against it. */
@@ -113,6 +116,7 @@ export function createCodeCatalog(
     actionIds: () => tools.actionIds(),
     toolReservedFor: (toolId) => tools.toolReservedFor(toolId),
     validateTriggerParams: (sub) => triggers.validateParams(sub),
+    triggerProblem: (sub, manifest) => triggers.checkManifest?.(sub, manifest) ?? null,
   };
 }
 
