@@ -60,7 +60,9 @@ const command = (args: string[], options: { answers?: string } = {}) => run(join
 const base = ['--no-service', '--no-open', '--no-link', '--root'];
 
 function git(cwd: string, ...args: string[]): void {
-  const r = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd, encoding: 'utf8' });
+  // No clean-up in the background: git starts one by itself after many commits, and it removes files
+  // of the work folder while the clone below copies them.
+  const r = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { cwd, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
 }
 

@@ -84,11 +84,18 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     const d = (await get(r, '/api/settings/google')).data;
     expect(d.accounts).toEqual([]);
     expect(d.redirectUri).toBe(`${r.base}/`);
-    expect(d.services).toEqual([{ id: 'gmail', title: 'Gmail', levels: [
-      { id: 'off', title: 'Off', scopes: [] },
-      { id: 'read', title: 'Read only', scopes: ['gmail.readonly'] },
-      { id: 'write', title: 'Read and write', scopes: ['gmail.modify'] },
-    ] }]);
+    expect(d.services).toEqual([
+      { id: 'gmail', title: 'Gmail', levels: [
+        { id: 'off', title: 'Off', scopes: [] },
+        { id: 'read', title: 'Read only', scopes: ['gmail.readonly'] },
+        { id: 'write', title: 'Read and write', scopes: ['gmail.modify'] },
+      ] },
+      { id: 'calendar', title: 'Google Calendar', levels: [
+        { id: 'off', title: 'Off', scopes: [] },
+        { id: 'read', title: 'Read only', scopes: ['calendar.readonly'] },
+        { id: 'write', title: 'Read and write', scopes: ['calendar.readonly', 'calendar.events'] },
+      ] },
+    ]);
     expect(existsSync(pathsFor(r.root).googleAccountsDir)).toBe(false);
   });
 
@@ -104,7 +111,7 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     // No tool before the sign-in.
     expect(r.harness.catalogs.tools.get('tool:gmail_work')).toBeUndefined();
     const one = (await get(r, '/api/settings/google/work')).data;
-    expect(one.account).toMatchObject({ name: 'work', state: 'not_signed_in', hasClientSecret: true, tool: { inCatalog: false } });
+    expect(one.account).toMatchObject({ name: 'work', state: 'not_signed_in', hasClientSecret: true, tools: [{ id: 'tool:gmail_work', inCatalog: false }, { id: 'tool:calendar_work', level: 'off', inCatalog: false }] });
     expect(changes(r).at(-1)).toMatchObject({ section: 'integrations', action: 'google-new' });
     expect(JSON.stringify(changes(r))).not.toContain('client-secret-abc123');
   });
@@ -164,7 +171,7 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     expect(allow).toMatchObject({ status: 409, data: { needsConfirm: true, allows: ['action:gmail_work.send'] } });
     expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'integrations' });
     const page = (await get(r, '/api/settings/google/work')).data;
-    expect(page.access.missions.find((x: Json) => x.id === m.id)?.operations.filter((o: Json) => o.state !== 'off').map((o: Json) => [o.action, o.state])).toEqual([
+    expect(page.access['tool:gmail_work'].missions.find((x: Json) => x.id === m.id)?.operations.filter((o: Json) => o.state !== 'off').map((o: Json) => [o.action, o.state])).toEqual([
       ['action:gmail_work.read_message', 'allowed'],
       ['action:gmail_work.send', 'ask'],
     ]);
@@ -249,7 +256,7 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     };
     const preview = await fetch(`${r.base}/api/settings/missions/import/preview`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/zip' }, body: new Uint8Array(file) });
     const p = ((await preview.json()) as Json).preview;
-    expect(p.googleAccounts.inFile).toEqual([{ name: 'work', tool: true, triggers: 1 }]);
+    expect(p.googleAccounts.inFile).toEqual([{ name: 'work', tools: ['tool:gmail_work'], triggers: 1 }]);
     expect(p.googleAccounts.here.map((a: Json) => a.name).sort()).toEqual(['mine', 'work']);
     // The default is none: the tool and the subscription are left out.
     const none = await send('?name=copy-none&access=tool:gmail_work');
@@ -272,6 +279,99 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     expect(r.harness.registry.get(unticked.data.mission.id)?.triggers).toEqual([{ use: 'trigger:chat' }]);
     expect(unticked.data.accounts.join(' ')).toContain('does not get tool:gmail_work with read_message on');
     expect((await send('?name=copy-bad&accounts=work:nobody')).status).toBe(400);
+  });
+
+  it('shows one block for each service on the page of an account, with its operations and the missions that subscribe', async () => {
+    const r = await rig();
+    await connect(r, { ...NEW, services: { gmail: 'read', calendar: 'write' } });
+    expect(new URLSearchParams(fake.lastAuthQuery).get('scope')?.split(' ').sort()).toEqual([
+      'https://www.googleapis.com/auth/calendar.events',
+      'https://www.googleapis.com/auth/calendar.readonly',
+      'https://www.googleapis.com/auth/gmail.readonly',
+    ]);
+    expect(r.harness.catalogs.tools.get('tool:calendar_work')).toBeDefined();
+    const m = mission(r, 'diary', ['tool:calendar_work'], [{ use: 'gate:allow', for: 'action:calendar_work.get_event' }], [{ use: 'trigger:calendar.starting', account: 'work', minutes_before: 5 }]);
+    const one = (await get(r, '/api/settings/google/work')).data;
+    expect(one.account.tools.map((t: Json) => [t.id, t.level, t.inCatalog, t.operations.length])).toEqual([
+      ['tool:gmail_work', 'read', true, 5],
+      ['tool:calendar_work', 'write', true, 8],
+    ]);
+    const cal = one.account.tools[1];
+    expect(cal.subscribers.map((x: Json) => x.name)).toEqual(['diary']);
+    expect(cal.triggers).toEqual(['trigger:calendar.changed', 'trigger:calendar.starting']);
+    expect(one.account.tools[0].subscribers).toEqual([]);
+    expect(Object.keys(one.access)).toEqual(['tool:gmail_work', 'tool:calendar_work']);
+    expect(one.access['tool:calendar_work'].missions.find((x: Json) => x.id === m.id)?.operations.find((o: Json) => o.action === 'action:calendar_work.get_event')?.state).toBe('allowed');
+    // A subscription needs get_event on.
+    expect(() => mission(r, 'blind', ['tool:calendar_work'], [], [{ use: 'trigger:calendar.changed', account: 'work' }])).toThrow(/get_event set to Ask or Allowed/);
+  });
+
+  it('asks for a new sign-in when Calendar is turned on for an account that is signed in, and lowers access when it is turned off', async () => {
+    const r = await rig();
+    await connect(r, { ...NEW, services: { gmail: 'read' } });
+    expect(r.harness.catalogs.tools.get('tool:calendar_work')).toBeUndefined();
+    const on = await post(r, '/api/settings/google/work/edit', { clientId: NEW.clientId, services: { gmail: 'read', calendar: 'read' } });
+    expect(on.status).toBe(200);
+    expect(JSON.stringify(on.data)).toContain('Sign in again to grant calendar.readonly');
+    expect(r.harness.catalogs.tools.get('tool:calendar_work')?.blocked).toContain('Sign in again');
+    const start = await post(r, '/api/settings/google/work/sign-in');
+    expect(new URLSearchParams(new URL(start.data.url).search).get('scope')?.split(' ').sort()).toEqual([
+      'https://www.googleapis.com/auth/calendar.readonly',
+      'https://www.googleapis.com/auth/gmail.readonly',
+    ]);
+    const back = await fake.approve(start.data.url);
+    await fetch(back, { headers: { cookie: await pageCookie(r) }, redirect: 'manual' });
+    await until(() => r.harness.catalogs.tools.get('tool:calendar_work')?.blocked === undefined, 'the Calendar tool without a block');
+    const m = mission(r, 'diary', ['tool:calendar_work'], [{ use: 'gate:allow', for: 'action:calendar_work.list_events' }]);
+    const off = await post(r, '/api/settings/google/work/edit', { clientId: NEW.clientId, services: { gmail: 'read', calendar: 'off' } });
+    expect(off).toMatchObject({ status: 409, data: { needsConfirm: true } });
+    expect((await post(r, '/api/settings/google/work/edit', { clientId: NEW.clientId, services: { gmail: 'read', calendar: 'off' }, confirm: true })).status).toBe(200);
+    expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
+    expect(r.harness.registry.get(m.id)?.gates).toEqual([]);
+    await until(() => r.harness.catalogs.tools.get('tool:calendar_work') === undefined, 'the Calendar tool to go');
+  });
+
+  it('maps the Calendar tool and its triggers on import with the same choice as Gmail', async () => {
+    const r = await rig();
+    await connect(r, { ...NEW, services: { gmail: 'read', calendar: 'write' } });
+    await connect(r, { ...NEW, name: 'mine', services: { gmail: 'off', calendar: 'read' } });
+    const m = mission(
+      r,
+      'diary',
+      ['tool:gmail_work', 'tool:calendar_work'],
+      [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }, { use: 'gate:allow', for: 'action:calendar_work.get_event' }, { use: 'gate:require_approval', for: 'action:calendar_work.create_event' }],
+      [{ use: 'trigger:chat' }, { use: 'trigger:calendar.changed', account: 'work', text_contains: 'review' }, { use: 'trigger:gmail.received', account: 'work' }],
+    );
+    const file = Buffer.from(await (await r.post(`/api/settings/missions/${m.id}/share`, {})).arrayBuffer());
+    const preview = await fetch(`${r.base}/api/settings/missions/import/preview`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/zip' }, body: new Uint8Array(file) });
+    const p = ((await preview.json()) as Json).preview;
+    expect(p.googleAccounts.inFile).toEqual([{ name: 'work', tools: ['tool:gmail_work', 'tool:calendar_work'], triggers: 2 }]);
+    expect(p.googleAccounts.here.find((a: Json) => a.name === 'mine').services.map((x: Json) => [x.id, x.level])).toEqual([['calendar', 'read']]);
+    const res = await fetch(`${r.base}/api/settings/missions/import?name=copy&access=tool:gmail_work,tool:calendar_work&accounts=work:mine`, { method: 'POST', headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/zip' }, body: new Uint8Array(file) });
+    const data = (await res.json()) as Json;
+    expect(res.status).toBe(200);
+    const x = r.harness.registry.get(data.mission.id);
+    // mine has Calendar at read only and Gmail off: the Calendar tool is mapped, create_event and the Gmail parts are left out.
+    expect(x?.tools).toEqual(['tool:calendar_mine']);
+    expect(x?.gates).toEqual([{ use: 'gate:allow', for: 'action:calendar_mine.get_event' }]);
+    expect(x?.triggers).toEqual([{ use: 'trigger:chat' }, { use: 'trigger:calendar.changed', account: 'mine', text_contains: 'review' }]);
+    const notes = data.accounts.join(' ');
+    expect(notes).toContain('create_event');
+    expect(notes).toContain('tool:gmail_work');
+  });
+
+  it('lists the Keychain items of the Google accounts in the credentials, without a value', async () => {
+    const r = await rig();
+    await connect(r);
+    await post(r, '/api/settings/google/new', { name: 'home', clientId: NEW.clientId, services: { calendar: 'read' } });
+    const st = (await get(r, '/api/setup/state')).data;
+    expect(st.googleCredentials).toEqual([
+      { id: refreshTokenId('home'), account: 'home', present: false },
+      { id: refreshTokenId('work'), account: 'work', present: true },
+      { id: clientSecretId('work'), account: 'work', present: true },
+    ]);
+    expect(JSON.stringify(st)).not.toContain(NEW.clientSecret);
+    for (const t of fake.refreshTokens.keys()) expect(JSON.stringify(st)).not.toContain(t);
   });
 
   it('never writes a token into a log, a record of changes or an account file', async () => {
@@ -305,6 +405,47 @@ describe('the Settings page script for Google (§A.6)', () => {
     await menu?.fire('click');
     const items = page.app.all().filter((n) => n.getAttribute('role') === 'menuitem').map((n) => n.textContent);
     expect(items).toEqual(['Open', 'Sign in again', 'Disconnect']);
+    // Only an account that is ready counts as connected.
+    expect(page.text()).toContain('1 connected, 1 not signed in');
+    expect(page.text()).not.toContain('2 connected');
+  });
+
+  it('draws the Calendar level in the form, and one block per service on the account page', async () => {
+    const r = await rig();
+    const form = await settingsPage(r, '/settings/library/integrations/google/new');
+    await form.waitForText('Connect a Google account');
+    expect(form.byId('google-level-calendar')).toBeDefined();
+    expect(form.text()).toContain('Turn on the Google Calendar API in your Google Cloud project first.');
+    await connect(r, { ...NEW, services: { gmail: 'read', calendar: 'write' } });
+    mission(r, 'diary', ['tool:calendar_work'], [{ use: 'gate:allow', for: 'action:calendar_work.get_event' }], [{ use: 'trigger:calendar.changed', account: 'work' }]);
+    const page = await settingsPage(r, '/settings/library/integrations/google/work');
+    await page.waitForText('owner@example.com');
+    await until(() => page.text().includes('action:calendar_work.create_event'), 'the block of Google Calendar');
+    expect(page.text()).toContain('tool:gmail_work');
+    expect(page.text()).toContain('action:gmail_work.read_message');
+    expect(page.text()).toContain('all-day events are not given');
+    expect(page.text()).toContain('Missions that subscribe to its triggers: diary');
+    const access = await settingsPage(r, '/settings/library/integrations/google/work/access');
+    await access.waitForText('Google Calendar: tool:calendar_work');
+    await until(() => access.text().includes('diary'), 'the access of the mission');
+    expect(access.byId('google-access-calendar-0-0')).toBeDefined();
+    expect(access.byId('google-access-gmail-0-0')).toBeDefined();
+    const edit = await settingsPage(r, '/settings/library/integrations/google/work/edit');
+    await edit.waitForText('Seconds between two checks for new mail and calendar changes');
+    expect(edit.byId('google-edit-level-calendar').value).toBe('write');
+    expect(edit.text()).toContain('needs a new sign-in');
+  });
+
+  it('lists the Google items in the Credentials card, with no field to type a value', async () => {
+    const r = await rig();
+    await connect(r);
+    const page = await settingsPage(r, '/settings/library/integrations');
+    await page.waitForText('Credentials');
+    await until(() => page.text().includes(refreshTokenId('work')), 'the Google items');
+    expect(page.text()).toContain('value present');
+    const card = page.find((n) => n.id === 'part-credentials');
+    expect(card?.all().filter((n) => n.tagName === 'INPUT' && (n.textContent + (n.getAttribute('aria-label') ?? '')).includes('google'))).toEqual([]);
+    expect(page.text()).not.toContain(NEW.clientSecret);
   });
 
   it('draws the form of a new account and saves it', async () => {
@@ -342,6 +483,7 @@ describe('the Settings page script for Google (§A.6)', () => {
     const tools = await settingsPage(r, '/settings/library/tools');
     await tools.waitForText('Integrations');
     await until(() => tools.text().includes('tool:gmail_work'), 'the row of the Gmail tool');
+    expect(tools.text()).not.toContain('tool:calendar_work');
     const link = tools.find((n) => n.tagName === 'A' && n.textContent === 'tool:gmail_work');
     expect(link?.getAttribute('href')).toBe('/settings/library/integrations/google/work');
     const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
@@ -360,3 +502,21 @@ describe('the Settings page script for Google (§A.6)', () => {
   });
 });
 
+describe('the Calendar tool in the lists of the Settings page (§A.6)', () => {
+  it('lists the Calendar tool under Integrations in the Tools list and in the Access tab of a mission', async () => {
+    const r = await rig();
+    await connect(r, { ...NEW, services: { gmail: 'off', calendar: 'read' } });
+    const m = mission(r, 'diary', [], []);
+    const tools = await settingsPage(r, '/settings/library/tools');
+    await tools.waitForText('Integrations');
+    await until(() => tools.text().includes('tool:calendar_work'), 'the row of the Calendar tool');
+    expect(tools.find((n) => n.tagName === 'A' && n.textContent === 'tool:calendar_work')?.getAttribute('href')).toBe('/settings/library/integrations/google/work');
+    expect(tools.text()).not.toContain('tool:gmail_work');
+    const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
+    await access.waitForText('tool:calendar_work');
+    const set = await post(r, '/api/settings/tools/calendar_work/access', { missionId: m.id, changes: [{ action: 'action:calendar_work.list_events', state: 'allowed' }] });
+    expect(set.status).toBe(200);
+    expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:calendar_work']);
+    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'integrations' });
+  });
+});

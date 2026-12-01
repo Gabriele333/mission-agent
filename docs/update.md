@@ -183,6 +183,20 @@ The Tools list and the Access tab of a mission have a third kind of tool, Integr
 
 To go back to version 0.2.11, use the copy of the root folder that the update made, or keep the root folder as it is. Version 0.2.11 does not read `library/integrations/`. A mission that lists a Gmail tool or the trigger for new mail does not load there, and its error names the tool or the trigger. Remove them from the manifest, or disconnect the account first in version 0.2.12, which removes them for you. The tokens stay in the Keychain until you delete them with `mission-agent secret delete`.
 
+## From version 0.2.12
+
+Version 0.2.13 adds Google Calendar as the second service of a Google account. Each account can give the missions a Calendar tool, `tool:calendar_<account>`, and two triggers, `trigger:calendar.changed` and `trigger:calendar.starting`. Google Calendar is off for every account after the update, and every operation of its tool starts Off for every mission. See [Connect a Google account](configure.md#connect-a-google-account).
+
+To use it, turn on the Google Calendar API in your Google Cloud project, choose the level of Google Calendar in the tab Edit of the account, save, and press "Sign in again". Google must grant the new access before the tool works.
+
+The file of an account can now hold a level for `calendar`. The trigger `trigger:calendar.changed` keeps its position in the database, in the same table as the trigger for new mail, so the database does not change. The manifests and the shared files do not change either. You do not need to do anything.
+
+A mission no longer starts itself with its own write: a mail that it sent or drafted with its Gmail tool does not start it through `trigger:gmail.received`, and an event that it changed with its Calendar tool does not start it through `trigger:calendar.changed`. Other missions still get them.
+
+`mission-agent secret list` and the Credentials card on the page Integrations now also list the Keychain items of the Google accounts, with whether a value is present. The label of the card Google accounts counts only the accounts that are ready.
+
+To go back to version 0.2.12, use the copy of the root folder that the update made. Without it, first set Google Calendar to Off on the page of each account, which removes the Calendar tool and its triggers from your missions. Version 0.2.12 does not load a mission that lists a Calendar tool or trigger. It also refuses an account file that names `calendar`, even with the level `off`, and the account page of version 0.2.13 writes that level each time you save an account. With the harness stopped, remove the entry `"calendar"` from `services` in each file in `library/integrations/google/`, and the comma before it, so that the file stays valid JSON.
+
 ## Repair
 
 ```

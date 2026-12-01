@@ -1,3 +1,4 @@
+import { MAIL_PLACE, type OwnWrites } from '../own-writes.js';
 import { operationState } from '../../../manifest/access.js';
 import type { Manifest, MissionId, Subscription, TriggerContext, TriggerDefinition, TriggerEvent, TriggerInstance } from '../../../types.js';
 import { isAccountName } from '../accounts.js';
@@ -103,6 +104,8 @@ export interface GmailTriggerDeps {
   manager: GoogleManager;
   now?: () => Date;
   log?: (text: string) => void;
+  /** The recent writes of the Gmail tools: a mail that a mission sent or drafted itself does not start that mission. */
+  ownWrites?: OwnWrites;
   /** For tests: timers that a test controls. */
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
@@ -330,7 +333,10 @@ export function createGmailTrigger(deps: GmailTriggerDeps): { definition: Trigge
         const subject = oneLine(header(msg, 'Subject'));
         const date = oneLine(header(msg, 'Date'), 100);
         const snippet = oneLine(msg.snippet ?? '', 400);
+        // The mission that sent or drafted this mail with its own Gmail tool does not get it back.
+        const writers = deps.ownWrites?.writersOf(w.account, MAIL_PLACE, { id: msg.id }) ?? new Set<MissionId>();
         for (const { missionId, f } of filters) {
+          if (writers.has(missionId)) continue;
           const id = labelIds.get(f.label);
           if (id === null || id === undefined || !labels.includes(id)) continue;
           if (!senderMatches(sender, f.from)) continue;

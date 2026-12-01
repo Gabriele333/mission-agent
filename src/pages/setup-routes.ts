@@ -5,6 +5,7 @@ import { EFFORTS } from '../config/index.js';
 import type { Harness } from '../harness/index.js';
 import { terminalClaudeCommand, type LoginCheck } from '../run/index.js';
 import { isCredentialId, MODEL_API_KEY, TELEGRAM_BOT_TOKEN } from '../secrets/index.js';
+import { clientSecretId, refreshTokenId } from '../integrations/google/accounts.js';
 import type { RouteHandler } from '../server/index.js';
 import { installService, ServiceError, servicePlan, serviceStatus, type ServiceOptions } from '../service/index.js';
 import { StoppedError } from '../surfaces/telegram/index.js';
@@ -146,6 +147,21 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
     return out;
   }
 
+  /**
+   * The Keychain items of the Google accounts (§A.6): the refresh token of each account, and its
+   * client secret when there is one, with whether a value is present. The sign-in writes them, so
+   * the page has no field to type one.
+   */
+  async function googleCredentials(): Promise<{ id: string; account: string; present: boolean }[]> {
+    const out: { id: string; account: string; present: boolean }[] = [];
+    for (const s of h.google.integration.manager.list()) {
+      if (!s.ok) continue;
+      out.push({ id: refreshTokenId(s.name), account: s.name, present: await h.secrets.has(refreshTokenId(s.name)).catch(() => false) });
+      if (await h.secrets.has(clientSecretId(s.name)).catch(() => false)) out.push({ id: clientSecretId(s.name), account: s.name, present: true });
+    }
+    return out;
+  }
+
   async function state() {
     const st = h.status();
     const cfg = h.config()?.config;
@@ -185,6 +201,7 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
         pairQr: link.qr,
       },
       credentials: await credentialList(required),
+      googleCredentials: await googleCredentials(),
       commands: { chat: `mission-agent chat --root ${shellQuote(paths.root)}` },
     };
   }

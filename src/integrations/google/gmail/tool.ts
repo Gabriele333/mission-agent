@@ -10,6 +10,7 @@ import type { MissionId, OperationDeclaration, ToolDefinition } from '../../../t
 import type { GoogleAccount } from '../accounts.js';
 import { GMAIL_BASE, GoogleError } from '../api.js';
 import { NotSignedInError, SignInEndedError, type GoogleManager } from '../manager.js';
+import { MAIL_PLACE, type OwnWrites } from '../own-writes.js';
 import { buildMime, MimeError, type MailAttachment } from './mime.js';
 import {
   attachmentsOf,
@@ -82,6 +83,8 @@ export interface GmailDeps {
   paths: Paths;
   /** Replaces any stored secret value in a text that goes to the model. */
   redact?: (text: string) => string;
+  /** The recent writes of the tools, shared with trigger:gmail.received, so a mission does not start itself. */
+  ownWrites?: OwnWrites;
 }
 
 /** A short text in plain words for an error, for the model. */
@@ -122,6 +125,11 @@ export function gmailOperationsOf(accountName: string, deps: GmailDeps) {
   const call = (req: Parameters<GmailDeps['manager']['request']>[1]) => deps.manager.request(accountName, req);
   const done = (text: string): ToolResult => okResult(redact(cap(text, MAX_RESULT_CHARS, 'answer').text));
   const failed = (err: unknown): ToolResult => errorResult(redact(gmailErrorText(err)));
+  /** Remembers a new message of this mission, so its trigger does not start the mission with it (see ../own-writes.ts). */
+  const remember = (missionId: MissionId, messageId: string | undefined) => {
+    if (deps.ownWrites === undefined || messageId === undefined || messageId === '') return;
+    deps.ownWrites.add(accountName, { place: MAIL_PLACE, itemId: messageId, missionId, anyVersion: true }, deps.manager.get(accountName)?.checkSeconds ?? 60);
+  };
 
   async function labels(): Promise<{ id: string; name: string; type?: string }[]> {
     const r = (await call({ method: 'GET', url: `${GMAIL_BASE}/labels` })) as { labels?: { id: string; name: string; type?: string }[] };
@@ -336,6 +344,7 @@ export function gmailOperationsOf(accountName: string, deps: GmailDeps) {
         const c = await compose(missionId, args, false);
         if ('error' in c) return errorResult(c.error);
         const r = (await call({ method: 'POST', url: `${GMAIL_BASE}/drafts`, json: { message: { raw: c.raw, ...(c.threadId !== undefined ? { threadId: c.threadId } : {}) } } })) as { id?: string; message?: { id?: string; threadId?: string } };
+        remember(missionId, r.message?.id);
         return done(`Saved a draft in the account. Draft id: ${r.id ?? ''}, message id: ${r.message?.id ?? ''}, thread id: ${r.message?.threadId ?? ''}. It was not sent.`);
       } catch (err) {
         return failed(err);
@@ -347,6 +356,7 @@ export function gmailOperationsOf(accountName: string, deps: GmailDeps) {
         const c = await compose(missionId, args, true);
         if ('error' in c) return errorResult(c.error);
         const r = (await call({ method: 'POST', url: `${GMAIL_BASE}/messages/send`, json: { raw: c.raw, ...(c.threadId !== undefined ? { threadId: c.threadId } : {}) } })) as { id?: string; threadId?: string };
+        remember(missionId, r.id);
         return done(`Sent the mail. Message id: ${r.id ?? ''}, thread id: ${r.threadId ?? ''}.`);
       } catch (err) {
         return failed(err);

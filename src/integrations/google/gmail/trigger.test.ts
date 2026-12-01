@@ -3,7 +3,9 @@ import type { MissionId, TriggerEvent, TriggerInstance } from '../../../types.js
 import { readAccount } from '../accounts.js';
 import { PUBSUB_SCOPE } from '../services.js';
 import { googleRig, signIn, type GoogleRig } from '../test-helpers.js';
+import { createOwnWrites, OWN_WRITE_INTERVALS } from '../own-writes.js';
 import { setUpPush } from './push.js';
+import { gmailOperationsOf } from './tool.js';
 import { checkGmailManifest, createGmailTrigger, GMAIL_TRIGGER_ID, MAX_MAILS_PER_CHECK, positionKey, PUSH_CHECK_SECONDS, senderMatches, validateGmailParams } from './trigger.js';
 
 /** The trigger trigger:gmail.received and real-time push (§A.6, §B.2), against the fake Google. */
@@ -259,3 +261,58 @@ async function until(check: () => boolean, what: string, timeoutMs = 4000): Prom
     await new Promise((res) => setTimeout(res, 20));
   }
 }
+
+describe('a mission does not start itself with its own mail (§A.6)', () => {
+  async function own() {
+    const r = await googleRig();
+    rigs.push(r);
+    await signIn(r, 'work', { gmail: 'write' });
+    const ownWrites = createOwnWrites(() => r.clock.now.getTime());
+    const events: { missionId: MissionId; event: TriggerEvent }[] = [];
+    const saved = new Map<string, string>();
+    const t = createGmailTrigger({ manager: r.manager, ownWrites, now: () => r.clock.now, setTimer: () => 0, clearTimer: () => {} });
+    const inst = t.definition.create({
+      emit: (missionId, event) => events.push({ missionId, event }),
+      credentials: {},
+      position: { get: (k) => saved.get(k), set: (k, v) => void saved.set(k, v), delete: (k) => void saved.delete(k) },
+      notify: () => {},
+    });
+    if (inst === null) throw new Error('no instance');
+    instances.push(inst);
+    const ops = gmailOperationsOf('work', { manager: r.manager, paths: r.paths, ownWrites });
+    return { r, t, inst, events, ownWrites, ops };
+  }
+
+  it('skips a mail that the mission sent to its own address or drafted, for that mission only', async () => {
+    const { r, t, inst, events, ops } = await own();
+    await inst.setSubscriptions([
+      { missionId: 'self', params: { account: 'work' } },
+      { missionId: 'other', params: { account: 'work' } },
+      { missionId: 'self', params: { account: 'work', label: 'SENT' } },
+      { missionId: 'self', params: { account: 'work', label: 'DRAFT' } },
+    ]);
+    await t.control.tick('work');
+    const sent = textOf(await ops.send('self', { to: ['owner@example.com'], subject: 'Note to self', body: 'Remember the milk.' }));
+    expect(sent).toContain('Sent the mail.');
+    await ops.create_draft('self', { to: ['anna@example.com'], subject: 'Draft', body: 'Later.' });
+    await t.control.tick('work');
+    // The mail reached the inbox: the other mission gets it, the mission that sent it does not.
+    expect(events.map((e) => [e.missionId, e.event.data.subject])).toEqual([['other', 'Note to self']]);
+    // A reply from another person is new mail for both.
+    r.fake.receive({ from: 'anna@example.com', subject: 'Re: Note to self' });
+    await t.control.tick('work');
+    expect(events.filter((e) => e.event.data.subject === 'Re: Note to self').map((e) => e.missionId).sort()).toEqual(['other', 'self']);
+  });
+
+  it('forgets a write after the set number of check intervals', async () => {
+    const { r, ownWrites, ops } = await own();
+    await ops.send('self', { to: ['owner@example.com'], subject: 'x', body: 'y' });
+    expect(ownWrites.size('work')).toBe(1);
+    r.clock.now = new Date(r.clock.now.getTime() + OWN_WRITE_INTERVALS * 60_000 - 1000);
+    expect(ownWrites.size('work')).toBe(1);
+    r.clock.now = new Date(r.clock.now.getTime() + 2000);
+    expect(ownWrites.size('work')).toBe(0);
+  });
+});
+
+const textOf = (res: { content: { type: string; text?: string }[] }) => res.content.map((c) => c.text ?? '').join('');

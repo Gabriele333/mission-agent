@@ -223,7 +223,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     out.push(el('section', { className: 'card', id: 'tools-integration' }, [
       el('h2', { text: 'Integrations' }),
       el('p', { className: 'help', text: 'The tools of the Google accounts that you connected, one per account and service. Each row opens the page of its account, in Integrations, where you sign in and set the access of each mission.' }),
-      integration.length === 0 ? el('p', { className: 'muted', text: 'No Google account with Gmail on is connected.' }) : table(headers, rowsOf(integration)),
+      integration.length === 0 ? el('p', { className: 'muted', text: 'No Google account with a service on is connected.' }) : table(headers, rowsOf(integration)),
     ]));
     MA.replace(node, out);
     message = null;

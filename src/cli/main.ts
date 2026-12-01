@@ -66,6 +66,7 @@ import { ChatClientError, runChatClient } from '../surfaces/terminal/index.js';
 import type { AgentConfig, SecretStore } from '../types.js';
 import { checkForRelease, type CommandRunner, type ReleaseCheck } from '../update/index.js';
 import { codeCatalog, librarySkillsFromFiles, readMissionsFromFiles, requiredFromFiles } from './offline.js';
+import { clientSecretId, readAccounts, refreshTokenId } from '../integrations/google/accounts.js';
 
 /** The `mission-agent` program (§A.5, §J.3). `main` returns the exit code. */
 
@@ -586,6 +587,25 @@ function printMissions(
 
 // ---------------------------------------------------------------- secret
 
+/**
+ * The Keychain items of the Google accounts (§A.6), with whether a value is present. The sign-in
+ * writes the refresh token and the page of the account writes the client secret, so the list names
+ * the client secret only when there is one. It never prints a value.
+ */
+async function googleSecretList(paths: Paths, store: SecretStore, print: (line: string) => void): Promise<void> {
+  const accounts = readAccounts(paths).filter((a) => a.ok);
+  if (accounts.length === 0) return;
+  const rows: [string, boolean][] = [];
+  for (const a of accounts) {
+    rows.push([refreshTokenId(a.name), await store.has(refreshTokenId(a.name))]);
+    if (await store.has(clientSecretId(a.name))) rows.push([clientSecretId(a.name), true]);
+  }
+  const width = Math.max(...rows.map(([id]) => id.length));
+  print('');
+  print('The Keychain items of the Google accounts. The sign-in on the page of the account writes them:');
+  for (const [id, present] of rows) print(`${id.padEnd(width)}  ${present ? 'present' : 'missing: sign in on the page of the account'}`);
+}
+
 async function secretCommand(paths: Paths, positionals: string[], io: CliIo, out: (line: string) => void): Promise<number> {
   const sub = positionals[1];
   const store = (io.secretStore ?? (() => createKeychainStore()))();
@@ -607,6 +627,7 @@ async function secretCommand(paths: Paths, positionals: string[], io: CliIo, out
       ids = requiredFromFiles(paths, config);
     }
     await secretList(store, ids, secretIo);
+    await googleSecretList(paths, store, secretIo.print);
     return 0;
   }
 

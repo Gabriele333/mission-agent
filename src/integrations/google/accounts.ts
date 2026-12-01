@@ -15,8 +15,9 @@ export const GOOGLE_FORMAT = 1;
 /** An account name: a letter, then letters, digits and underscores. */
 export const ACCOUNT_NAME_RE = /^[a-z][a-z0-9_]{0,29}$/;
 /**
- * The longest account name. The SDK names an operation `mcp__gmail_<account>__save_attachment`,
- * and a tool name of the model has at most 64 characters.
+ * The longest account name. The SDK names an operation `mcp__gmail_<account>__save_attachment` or
+ * `mcp__calendar_<account>__list_calendars`, and a tool name of the model has at most 64
+ * characters. The longest of these, with 30 characters for the account, has 60.
  */
 export const MAX_ACCOUNT_NAME_CHARS = 30;
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -72,7 +73,7 @@ export interface GoogleAccount {
   endedAt: string | null;
   /** The last error of the account, such as a renewal that failed for another reason. */
   lastError: { at: string; text: string } | null;
-  /** Seconds between two checks for new mail. */
+  /** Seconds between two checks for new mail and for calendar changes. */
   checkSeconds: number;
   push: PushSettings;
   createdAt: string;
@@ -145,7 +146,7 @@ export function checkAccountInput(input: AccountInput, options: { needName: bool
   let checkSeconds = DEFAULT_CHECK_SECONDS;
   if (input.checkSeconds !== undefined && input.checkSeconds !== null && input.checkSeconds !== '') {
     const n = Number(input.checkSeconds);
-    if (!Number.isInteger(n) || n < MIN_CHECK_SECONDS || n > MAX_CHECK_SECONDS) problems.push(`The time between two checks for new mail is a whole number of seconds, from ${MIN_CHECK_SECONDS} to ${MAX_CHECK_SECONDS}.`);
+    if (!Number.isInteger(n) || n < MIN_CHECK_SECONDS || n > MAX_CHECK_SECONDS) problems.push(`The time between two checks for new mail and calendar changes is a whole number of seconds, from ${MIN_CHECK_SECONDS} to ${MAX_CHECK_SECONDS}.`);
     else checkSeconds = n;
   }
   const p = isObject(input.push) ? input.push : {};

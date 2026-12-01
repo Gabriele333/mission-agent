@@ -11,8 +11,8 @@ import {
   type GoogleAccount,
   type StoredAccount,
 } from './accounts.js';
-import { GMAIL_BASE, GoogleError, REVOKE_URL, TOKEN_URL, type GoogleCall, type GoogleRequest } from './api.js';
-import { GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, missingScopes, scopeName, scopesFor, SERVICES } from './services.js';
+import { CALENDAR_BASE, GMAIL_BASE, GoogleError, REVOKE_URL, TOKEN_URL, type GoogleCall, type GoogleRequest } from './api.js';
+import { CALENDAR_READONLY_SCOPE, CALENDAR_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, missingScopes, scopeName, scopesFor, SERVICES } from './services.js';
 import { authorizationUrl, createPkce, createState, SIGN_IN_WINDOW_MS } from './signin.js';
 
 /**
@@ -341,6 +341,14 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
       try {
         const profile = (await deps.call({ method: 'GET', url: `${GMAIL_BASE}/profile`, token })) as Record<string, unknown>;
         if (typeof profile.emailAddress === 'string') address = profile.emailAddress;
+      } catch (err) {
+        addressNote = ` The mail address could not be read: ${errorText(err)}`;
+      }
+    } else if (granted.includes(CALENDAR_READONLY_SCOPE) || granted.includes(CALENDAR_SCOPE)) {
+      // Without Gmail: the id of the primary calendar is the mail address of the account.
+      try {
+        const primary = (await deps.call({ method: 'GET', url: `${CALENDAR_BASE}/users/me/calendarList/primary`, token })) as Record<string, unknown>;
+        if (typeof primary.id === 'string' && primary.id.includes('@')) address = primary.id;
       } catch (err) {
         addressNote = ` The mail address could not be read: ${errorText(err)}`;
       }

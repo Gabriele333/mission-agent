@@ -508,17 +508,19 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
 
   /**
    * The Google accounts of a shared mission (§A.6). A shared file never carries an account: for each
-   * account that the mission names, the user picks an account of this agent, or none. None leaves out
-   * its Gmail tool and its subscriptions to new mail.
+   * account that the mission names, the user picks an account of this agent, or none. The choice
+   * applies to every service of the account. None leaves out its tools and its subscriptions.
    */
   function importAccounts(p) {
     const g = p.googleAccounts || { inFile: [], here: [] };
     if (g.inFile.length === 0) return { node: null, chosen: function () { return ''; } };
     const selects = g.inFile.map(function (a, i) {
-      const select = el('select', { id: 'import-account-' + i }, [el('option', { value: '', text: 'None: leave out its tool and its subscriptions', selected: true })].concat(g.here.map(function (x) {
-        return el('option', { value: x.name, text: x.name + (x.address ? ' (' + x.address + ')' : '') + (x.level === 'read' ? ', read only' : '') });
+      const select = el('select', { id: 'import-account-' + i }, [el('option', { value: '', text: 'None: leave out its tools and its subscriptions', selected: true })].concat(g.here.map(function (x) {
+        const services = (x.services || []).map(function (s) { return s.title + (s.level === 'read' ? ' read only' : ''); }).join(', ');
+        return el('option', { value: x.name, text: x.name + (x.address ? ' (' + x.address + ')' : '') + (services ? ': ' + services : '') });
       })));
-      const uses = [a.tool ? 'the tool tool:gmail_' + a.name : null, a.triggers > 0 ? a.triggers + ' subscription(s) to new mail' : null].filter(function (x) { return x !== null; }).join(' and ');
+      const tools = (a.tools || []).length > 0 ? 'the tool(s) ' + a.tools.join(', ') : null;
+      const uses = [tools, a.triggers > 0 ? a.triggers + ' subscription(s) to its triggers' : null].filter(function (x) { return x !== null; }).join(' and ');
       return { name: a.name, select: select, node: el('div', { className: 'field' }, [
         el('label', { htmlFor: select.id, text: 'The account ' + a.name + ' of the file, used by ' + uses }),
         select,
@@ -527,8 +529,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     return {
       node: el('div', null, [
         el('h3', { text: 'Google accounts' }),
-        el('p', { className: 'help', text: 'The mission uses Google accounts by their name on the agent it came from. Pick an account of this agent for each one, or none. The access to its operations then follows the ticks below: the Gmail tool keeps the name of the file in that list.' }),
-        g.here.length === 0 ? el('p', { className: 'muted', text: 'This agent has no signed-in Google account with Gmail on. Connect one in Library, Integrations, then add the mission again, or add it without.' }) : null,
+        el('p', { className: 'help', text: 'The mission uses Google accounts by their name on the agent it came from. Pick an account of this agent for each one, or none. The choice applies to the Gmail and the Google Calendar tools of the account alike. A tool of a service that the chosen account does not have is left out. The access to its operations then follows the ticks below: each tool keeps the name of the file in that list.' }),
+        g.here.length === 0 ? el('p', { className: 'muted', text: 'This agent has no signed-in Google account with a service on. Connect one in Library, Integrations, then add the mission again, or add it without.' }) : null,
       ].concat(selects.map(function (x) { return x.node; }))),
       chosen: function () { return selects.map(function (x) { return x.name + ':' + x.select.value; }).join(','); },
     };

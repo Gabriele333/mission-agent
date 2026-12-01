@@ -5,6 +5,9 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHarness, type Harness, type HarnessOptions } from '../harness/index.js';
 import { scriptedQuery, simpleAnswers } from '../harness/test-helpers.js';
+import { clientSecretId, refreshTokenId, writeAccount } from '../integrations/google/accounts.js';
+import { accountOf } from '../integrations/google/test-helpers.js';
+import { pathsFor } from '../paths.js';
 import { createMemorySecretStore, MODEL_API_KEY, TELEGRAM_BOT_TOKEN } from '../secrets/index.js';
 import type { SecretStore } from '../types.js';
 import { main, type CliIo } from './main.js';
@@ -202,6 +205,23 @@ describe('secret', () => {
     expect(set.out).not.toContain('sk-test-value');
     const list = await run(['secret', 'list', '--root', root]);
     expect(list.out).toContain(MODEL_API_KEY);
+  });
+
+  it('lists the Keychain items of the Google accounts with whether a value is present, and never a value', async () => {
+    await run(['init', '--name', 'Ada', '--login', 'api_key', '--root', root]);
+    writeAccount(pathsFor(root), accountOf('work', { gmail: 'read', calendar: 'read' }));
+    writeAccount(pathsFor(root), accountOf('home', { calendar: 'write' }));
+    await secrets.set(refreshTokenId('work'), 'refresh-token-value-123');
+    await secrets.set(clientSecretId('work'), 'client-secret-value-456');
+    const list = await run(['secret', 'list', '--root', root]);
+    expect(list.code).toBe(0);
+    expect(list.out).toContain('The Keychain items of the Google accounts.');
+    expect(list.out).toMatch(new RegExp(`${refreshTokenId('work').replace(/\./g, '\\.')} +present`));
+    expect(list.out).toMatch(new RegExp(`${clientSecretId('work').replace(/\./g, '\\.')} +present`));
+    expect(list.out).toMatch(new RegExp(`${refreshTokenId('home').replace(/\./g, '\\.')} +missing: sign in on the page of the account`));
+    expect(list.out).not.toContain(clientSecretId('home'));
+    expect(list.out).not.toContain('refresh-token-value-123');
+    expect(list.out).not.toContain('client-secret-value-456');
   });
 
   it('refuses a wrong id with a plain message', async () => {

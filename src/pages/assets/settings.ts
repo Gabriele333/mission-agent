@@ -841,10 +841,19 @@ window.MAS = window.MAS || { sections: {} };
       ? [el('p', { className: 'muted', text: 'No credential is required now.' })]
       : list.map(function (c) { return secretRow(c.id, c.present, c.id, 'credentials'); });
     const missing = list.filter(function (c) { return !c.present; }).length;
+    // The Keychain items of the Google accounts: the sign-in writes them, so there is no field to type one.
+    const google = data.googleCredentials || [];
+    const googleRows = google.length === 0 ? [] : [
+      el('h3', { text: 'Google accounts' }),
+      el('p', { className: 'help', text: 'The sign-in on the page of each account writes these items, and the disconnect deletes them. The client secret is set in the Edit tab of the account.' }),
+      el('ul', { className: 'facts' }, google.map(function (c) {
+        return el('li', { className: 'help meta' }, [el('code', { text: c.id }), ' ', el('span', { className: 'badge ' + (c.present ? 'ok' : 'bad'), text: c.present ? 'value present' : 'no value: sign in on the page of the account' })]);
+      })),
+    ];
     return card('part-credentials', 'Credentials', [
       noteNode('credentials'),
       el('p', { className: 'help', text: 'Each credential that the harness, the tools and the triggers of active missions need. Values are in the macOS Keychain. The page never shows a value.' }),
-    ].concat(rows), list.length === 0 ? null : (missing === 0 ? { kind: 'ok', text: 'all present' } : { kind: 'bad', text: missing + ' missing' }));
+    ].concat(rows).concat(googleRows), list.length === 0 ? null : (missing === 0 ? { kind: 'ok', text: 'all present' } : { kind: 'bad', text: missing + ' missing' }));
   }
 
   function serviceBody() {

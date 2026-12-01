@@ -100,7 +100,7 @@ import {
   type ToolHost,
   type TriggerEvent,
 } from '../types.js';
-import { createGoogleCall, createGoogleIntegration, GMAIL_TRIGGER_ID, positionKey, type GoogleIntegration } from '../integrations/google/index.js';
+import { calendarPositionKey, CALENDAR_CHANGED_TRIGGER_ID, createGoogleCall, createGoogleIntegration, GMAIL_TRIGGER_ID, positionKey, type GoogleIntegration } from '../integrations/google/index.js';
 import { approvalDetails } from './approval-details.js';
 import { moveToLibrary, type LibraryClash, type LibraryMove } from './library-move.js';
 import { oweSkillsToManifests, owedSkillsFile, validLibrarySkillNames } from '../skills/index.js';
@@ -293,7 +293,7 @@ export interface Harness {
     reload(): Promise<void>;
     /** The port of the local server now, for the return address of a sign-in. */
     port(): number | undefined;
-    /** Forgets the saved point in the mailbox of an account, after it was disconnected. */
+    /** Forgets the saved positions of the triggers of an account (mailbox and calendars), after it was disconnected. */
     forget(name: string): void;
   };
   /** The MCP servers that the user connected (§A.5). Only the Settings page changes them. */
@@ -1860,6 +1860,7 @@ export function createHarness(options: HarnessOptions): Harness {
       forget: (name) => {
         try {
           store.deleteState(`${TRIGGER_POSITION_PREFIX}${GMAIL_TRIGGER_ID}|${positionKey(name)}`);
+          store.deleteState(`${TRIGGER_POSITION_PREFIX}${CALENDAR_CHANGED_TRIGGER_ID}|${calendarPositionKey(name)}`);
         } catch (err) {
           log(`The saved point of the Google account ${name} could not be removed: ${errorText(err)}`);
         }

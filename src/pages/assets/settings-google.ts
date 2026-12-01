@@ -1,8 +1,9 @@
 /**
  * The browser code of the Google accounts in Library, Integrations of the Settings page (§A.6). It
  * draws the card "Google accounts" with one row per account, the form of a new account, and the
- * page of one account: its state, the sign-in, the access of each mission, its settings, real-time
- * push, and the disconnect. Every change is a POST to the harness. No model takes part. The mail
+ * page of one account: its state, the sign-in, one block for each service (Gmail, Google
+ * Calendar) with its tool and the access of each mission, its settings, real-time push, and the
+ * disconnect. Every change is a POST to the harness. No model takes part. The mail
  * address of an account and the texts of Google are set with `textContent` through `MA.el`.
  * The text below is JavaScript, not TypeScript, and has no backtick.
  */
@@ -88,7 +89,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
         used.length > 0
           ? el('div', null, [
             el('p', { text: 'These missions use the account: ' + used.join(', ') + '. The disconnect is refused while they use it.' }),
-            el('p', { className: 'check-box' }, [el('label', { htmlFor: 'dialog-google-also' }, [also, ' Also remove its tool, the gates of its operations and the subscriptions to its mail from these missions'])]),
+            el('p', { className: 'check-box' }, [el('label', { htmlFor: 'dialog-google-also' }, [also, ' Also remove its tools, the gates of their operations and the subscriptions to their triggers from these missions'])]),
           ])
           : null,
       ],
@@ -139,13 +140,17 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       ]);
     });
     const bad = list.filter(function (a) { return a.state === 'ended' || a.state === 'error' || a.state === 'broken'; }).length;
+    const ready = list.filter(function (a) { return a.state === 'ready'; }).length;
+    const waiting = list.length - ready - bad;
+    // Only an account that is ready counts as connected.
+    const label = bad > 0 ? bad + ' with a problem' : waiting > 0 ? ready + ' connected, ' + waiting + ' not signed in' : ready + ' connected';
     MA.replace(node, shell.card('part-google', 'Google accounts', [
       unknown,
       messageNode(),
-      el('p', { className: 'help', text: 'A Google account gives missions a Gmail tool and the trigger for new mail. You sign in with your own sign-in app (OAuth client) of Google Cloud, so the access goes from Google to this computer only. Nothing is on until you set the access of a mission on the page of the account.' }),
+      el('p', { className: 'help', text: 'A Google account gives missions a Gmail tool and a Google Calendar tool, and the triggers for new mail and for calendar events. You sign in with your own sign-in app (OAuth client) of Google Cloud, so the access goes from Google to this computer only. Nothing is on until you set the access of a mission on the page of the account.' }),
       list.length === 0 ? el('p', { className: 'muted', text: 'No Google account is connected.' })
         : u.listTable([{ text: 'Account' }, { text: 'Address' }, { text: 'Services' }, { text: 'Missions' }, { menu: true }], rows),
-    ], { kind: list.length === 0 ? '' : bad > 0 ? 'bad' : 'ok', text: list.length === 0 ? '' : bad > 0 ? bad + ' with a problem' : list.length + ' connected', action: plus() }));
+    ], { kind: list.length === 0 ? '' : bad > 0 ? 'bad' : waiting > 0 ? 'warn' : 'ok', text: list.length === 0 ? '' : label, action: plus() }));
   }
 
   // ------------------------------------------------------------ the fields of an account
@@ -159,8 +164,10 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       }));
       selects[s.id] = select;
       return el('div', { className: 'field' }, [el('label', { htmlFor: select.id, text: s.title }), select,
-        s.id === 'gmail' ? el('p', { className: 'help', text: 'Read only lets missions search and read mail. Read and write also lets them save drafts, send, change labels and move mail to the trash. Nothing deletes mail for good.' }) : null]);
+        s.id === 'gmail' ? el('p', { className: 'help', text: 'Read only lets missions search and read mail. Read and write also lets them save drafts, send, change labels and move mail to the trash. Nothing deletes mail for good.' }) : null,
+        s.id === 'calendar' ? el('p', { className: 'help', text: 'Read only lets missions list calendars and events, read an event and see free and busy times. Read and write also lets them create, change and delete events and answer invitations. An event with attendees can make Google send mail from this account. Turn on the Google Calendar API in your Google Cloud project first.' }) : null]);
     });
+    if (a && a.signedInAt) nodes.push(el('p', { className: 'help', text: 'This account is signed in. A service that you turn on here, or a higher level, needs a new sign-in before it works: save, then press Sign in again.' }));
     return { nodes: nodes, read: function () { const o = {}; Object.keys(selects).forEach(function (k) { o[k] = selects[k].value; }); return o; } };
   }
 
@@ -209,7 +216,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       el('p', { className: 'help', text: 'You need a sign-in app (OAuth client) in your own Google Cloud project. The steps are in docs/configure.md, "Connect a Google account". Choose the type "Desktop app". Google then accepts the return address of this agent on any port.' }),
       el('p', { className: 'help' }, ['The return address of this agent: ', el('code', { text: r.data.redirectUri || '(not known yet)' }), '. A client of the type "Web application" needs exactly this address in its list of return addresses, and its client secret.']),
       el('div', { className: 'field' }, [el('label', { htmlFor: name.id, text: 'A name for the account' }), name,
-        el('p', { className: 'help', text: 'Lowercase letters, digits and underscores, starting with a letter, at most ' + r.data.maxNameChars + ' characters. Its Gmail tool gets the id tool:gmail_ and this name.' })]),
+        el('p', { className: 'help', text: 'Lowercase letters, digits and underscores, starting with a letter, at most ' + r.data.maxNameChars + ' characters. Its tools get the ids tool:gmail_ and tool:calendar_ followed by this name.' })]),
       el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
       el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret (optional)' }), secret,
         el('p', { className: 'help', text: 'It goes to the macOS Keychain. No file holds it, and the page never shows it.' })]),
@@ -240,12 +247,14 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     const last = a.lastSignIn;
     const facts = [
       el('li', null, ['The address ', a.address ? el('strong', { text: a.address }) : el('span', { className: 'muted', text: 'not known before the first sign-in' })]),
-      el('li', null, ['The Gmail tool ', el('code', { text: a.tool.id }), a.tool.inCatalog ? '' : ' (not available until the first sign-in with Gmail on)']),
+    ].concat(a.tools.filter(function (t) { return t.level !== 'off'; }).map(function (t) {
+      return el('li', null, ['The ' + t.title + ' tool ', el('code', { text: t.id }), t.inCatalog ? '' : ' (not available until the first sign-in with ' + t.title + ' on)']);
+    })).concat([
       el('li', { text: 'Services: ' + servicesText(a) + '.' }),
       el('li', { text: a.signedInAt ? 'Signed in ' + MA.time(a.signedInAt) + '.' : 'Never signed in.' }),
-      el('li', { text: 'Checks for new mail every ' + a.checkSeconds + ' seconds' + (a.push.enabled && a.push.setUpAt && !a.push.error ? ', and every 10 minutes while real-time push works.' : '.') }),
+      el('li', { text: 'Checks for new mail and calendar changes every ' + a.checkSeconds + ' seconds' + (a.push.enabled && a.push.setUpAt && !a.push.error ? ', and for new mail every 10 minutes while real-time push works.' : '.') }),
       el('li', null, ['The return address of the sign-in: ', el('code', { text: d.redirectUri || '(not known yet)' })]),
-    ];
+    ]);
     const missing = (a.services || []).filter(function (s) { return s.level !== 'off' && s.missing.length > 0 && a.scopes; });
     const head = [
       back,
@@ -256,7 +265,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
         el('p', { className: 'summary-line' }, [accountDot(a), el('span', { className: 'status-word', text: st[0] + '.' })]),
         a.state !== 'ready' || missing.length > 0 ? el('p', { className: a.state === 'ready' ? 'help' : 'error', text: a.stateText }) : null,
         el('ul', { className: 'facts' }, facts),
-        a.tool.blocked ? el('p', { className: 'help', text: 'Runs cannot use the tool now: ' + a.tool.blocked }) : null,
+        blockedNote(a),
         result,
         el('div', { className: 'actions' }, signButton),
       ], { kind: st[1], text: st[0] }),
@@ -273,33 +282,62 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     if (current === 'disconnect') drawDisconnect(body, a);
   }
 
+  /** The line that says why runs cannot use a tool now, once for the account when every tool has the same reason. */
+  function blockedNote(a) {
+    const blocked = a.tools.filter(function (t) { return t.blocked; });
+    if (blocked.length === 0) return null;
+    const same = blocked.every(function (t) { return t.blocked === blocked[0].blocked; });
+    if (same) return el('p', { className: 'help', text: 'Runs cannot use ' + (blocked.length > 1 ? 'the tools' : 'the tool ' + blocked[0].id) + ' now: ' + blocked[0].blocked });
+    return el('div', null, blocked.map(function (t) { return el('p', { className: 'help', text: 'Runs cannot use the tool ' + t.id + ' now: ' + t.blocked }); }));
+  }
+
+  /** What each service says on the Overview tab. */
+  const SERVICE_HELP = {
+    gmail: {
+      ops: 'Mail comes from other people: the tool marks its text as data from a mail, and a change to the mailbox should stay on Ask.',
+      triggers: 'A mission subscribes with the trigger trigger:gmail.received and the parameter account: NAME. It also needs the operation read_message set to Ask or Allowed.',
+    },
+    calendar: {
+      ops: 'An invitation is written by other people: the tool marks the title, the description and the location of an event as data from a calendar. Creating or changing an event with attendees can make Google send mail from this account, so these operations should stay on Ask.',
+      triggers: 'A mission subscribes with trigger:calendar.changed (an event is created, changed or cancelled) or trigger:calendar.starting (an event is about to start; all-day events are not given), and the parameter account: NAME. It also needs the operation get_event set to Ask or Allowed.',
+    },
+  };
+
   function drawOverview(body, a) {
-    const ops = a.tool.operations;
-    const rows = ops.map(function (o) {
-      return el('tr', null, [ui().td(el('code', { text: o.action })), ui().td(o.effect === 'read' ? 'reads' : 'changes something')]);
-    });
-    MA.replace(body, shell.card('google-overview', 'Operations', [
-      el('p', { className: 'help', text: 'The operations of the Gmail tool of this account. Each one is Off for every mission until you set its access in Access. Mail comes from other people: the tool marks its text as data from a mail, and a change to the mailbox should stay on Ask.' }),
-      ops.length === 0 ? el('p', { className: 'muted', text: 'Gmail is off for this account.' }) : ui().listTable([{ text: 'Action' }, { text: 'Effect' }], rows),
-      el('p', null, ['Missions that subscribe to its new mail: ', a.subscribers.length > 0 ? a.subscribers.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })]),
-      el('p', { className: 'help', text: 'A mission subscribes with the trigger trigger:gmail.received and the parameter account: ' + a.name + '. It also needs the operation read_message set to Ask or Allowed.' }),
-    ]));
+    MA.replace(body, a.tools.map(function (t) {
+      const help = SERVICE_HELP[t.service] || { ops: '', triggers: '' };
+      const rows = t.operations.map(function (o) {
+        return el('tr', null, [ui().td(el('code', { text: o.action })), ui().td(o.effect === 'read' ? 'reads' : 'changes something')]);
+      });
+      if (t.level === 'off') {
+        return shell.card('google-overview-' + t.service, t.title, [el('p', { className: 'muted', text: t.title + ' is off for this account. Choose a level in Edit, then sign in again.' })]);
+      }
+      return shell.card('google-overview-' + t.service, t.title, [
+        el('p', { className: 'help', text: 'The operations of the tool ' + t.id + '. Each one is Off for every mission until you set its access in Access. ' + help.ops }),
+        t.operations.length === 0 ? el('p', { className: 'muted', text: t.title + ' is off for this account.' }) : ui().listTable([{ text: 'Action' }, { text: 'Effect' }], rows),
+        el('p', null, ['Missions that subscribe to its triggers: ', t.subscribers.length > 0 ? t.subscribers.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })]),
+        el('p', { className: 'help', text: help.triggers.replace('NAME', a.name) }),
+      ]);
+    }));
   }
 
   function drawAccess(body, a, access, redraw) {
-    if (!a.tool.inCatalog) {
-      MA.replace(body, shell.card('google-access', 'Access', [el('p', { className: 'muted', text: 'The Gmail tool of this account exists after the first sign-in with Gmail on. Sign in first.' })]));
-      return;
-    }
-    MA.replace(body, shell.card('google-access', 'Access', ui().accessPart({
-      prefix: 'google-access-',
-      tool: 'gmail_' + a.name,
-      access: access,
-      done: function (kind, text, list) {
-        say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
-        redraw('access');
-      },
-    })));
+    const on = a.tools.filter(function (t) { return t.level !== 'off'; });
+    if (on.length === 0) { MA.replace(body, shell.card('google-access', 'Access', [el('p', { className: 'muted', text: 'Every service is off for this account.' })])); return; }
+    MA.replace(body, on.map(function (t) {
+      if (!t.inCatalog) {
+        return shell.card('google-access-' + t.service, t.title, [el('p', { className: 'muted', text: 'The tool ' + t.id + ' exists after the first sign-in with ' + t.title + ' on. Sign in first.' })]);
+      }
+      return shell.card('google-access-' + t.service, t.title + ': ' + t.id, ui().accessPart({
+        prefix: 'google-access-' + t.service + '-',
+        tool: t.id.replace(/^tool:/, ''),
+        access: access[t.id],
+        done: function (kind, text, list) {
+          say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
+          redraw('access');
+        },
+      }));
+    }));
   }
 
   async function drawEdit(body, a, redraw) {
@@ -327,12 +365,12 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     };
     const button = el('button', { type: 'button', text: 'Save the change', on: { click: function () { button.disabled = true; save(false).then(function () { button.disabled = false; }); } } });
     MA.replace(body, shell.card('google-edit', 'Edit', [
-      el('p', { className: 'help', text: 'A level that needs a scope that Google has not granted yet takes effect after you sign in again. A lower level removes at once the access of the missions to the operations that go.' }),
+      el('p', { className: 'help', text: 'A service that you turn on, or a level that needs a scope that Google has not granted yet, takes effect after you sign in again. A lower level removes at once the access of the missions to the operations that go.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
       el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret' + (a.hasClientSecret ? ' (one is in the Keychain)' : '') }), secret]),
       a.hasClientSecret ? el('p', { className: 'check-box' }, [el('label', { htmlFor: clear.id }, [clear, ' Delete the client secret from the Keychain'])]) : null,
       levels.nodes,
-      el('div', { className: 'field' }, [el('label', { htmlFor: seconds.id, text: 'Seconds between two checks for new mail' }), seconds]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: seconds.id, text: 'Seconds between two checks for new mail and calendar changes' }), seconds]),
       push.nodes,
       result,
       el('div', { className: 'actions' }, button),

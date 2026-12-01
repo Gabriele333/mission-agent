@@ -163,7 +163,7 @@ Each connection is a file in `library/mcp-servers/` in the root folder. A missio
 
 ## Connect a Google account
 
-A Google account gives your missions a Gmail tool and a trigger for new mail. You can connect several accounts. Only you can do this, in person, on the page Library, Integrations, in the Settings page. No model can connect, change or remove an account.
+A Google account gives your missions a Gmail tool, a Google Calendar tool, and triggers for new mail and for calendar events. You turn on each service with its own level. You can connect several accounts. Only you can do this, in person, on the page Library, Integrations, in the Settings page. No model can connect, change or remove an account.
 
 The agent uses a sign-in app of your own, an OAuth client in your own Google Cloud project. The access then goes from Google to your computer only. Nothing is on until you give a mission access.
 
@@ -172,7 +172,7 @@ The agent uses a sign-in app of your own, an OAuth client in your own Google Clo
 Do this once, in the Google Cloud console, with the Google account that you want to connect or with another one of yours.
 
 1. Create a project, or choose one of yours.
-2. Turn on the Gmail API for the project, in APIs and services, Library. For real-time push (below), turn on the Cloud Pub/Sub API too.
+2. Turn on the APIs of the services you will use, in APIs and services, Library: the Gmail API for Gmail, and the Google Calendar API for Google Calendar. For real-time push of mail (below), turn on the Cloud Pub/Sub API too.
 3. Set up the consent screen of the project, in Google Auth Platform, and choose the audience:
    - Personal, when Google offers it and only the Google account that made the project will sign in. Google asks for no review and shows no warning, and the sign-in does not end after 7 days. The choice cannot be changed later for that project.
    - Internal, when the project belongs to an organization and you only connect accounts of that organization. Google asks for no review and shows no warning.
@@ -187,20 +187,28 @@ A Desktop app client accepts the return address of the agent on any port of `127
 
 1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`. The sign-in needs the same address that Google sends the browser back to.
 2. On the page Library, Integrations, press "+ New" on the card Google accounts.
-3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. The Gmail tool of the account will be `tool:gmail_work`.
+3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. Its tools will be `tool:gmail_work` and `tool:calendar_work`.
 4. Paste the client id and the client secret. The secret goes to the macOS Keychain. Google's page says that a "Desktop app" client may work without it. Paste it anyway: when the sign-in fails at its last step, a missing secret is the first thing to check.
-5. Choose the level of Gmail: Read only, to search and read mail, or Read and write, to also save drafts, send, change labels and move mail to the trash. No level deletes mail for good.
+5. Choose the level of each service. At least one must be on.
+   - Gmail: Read only, to search and read mail, or Read and write, to also save drafts, send, change labels and move mail to the trash. No level deletes mail for good.
+   - Google Calendar: Read only, to list calendars and events, read an event and see free and busy times, or Read and write, to also create, change and delete events and answer invitations. Read only asks Google for `calendar.readonly`. Read and write also asks for `calendar.events`. No level asks for the right to change the calendars themselves or who they are shared with.
 6. Save, then press "Sign in". The browser opens the sign-in page of Google. Choose the account and allow the access. Google sends the browser back to the agent, and the page of the account opens.
 
 The sign-in stores a refresh token in the Keychain, as `credential:google_work.refresh_token`. No file holds a token. If Google granted less than you chose, the page names what is missing. Sign in again and tick every box on the page of Google.
 
+To turn on Google Calendar for an account that is already signed in, choose its level in the tab Edit of the account, save, and press "Sign in again". Google must grant the new access first. Until you sign in again, the Calendar tool refuses every call with a text that says so.
+
 ### Give a mission access
 
-The Gmail tool appears in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+The Gmail tool and the Google Calendar tool appear in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
 
 The tool reads mail with these operations: `search`, `read_message`, `read_thread`, `list_labels` and `save_attachment`, which saves an attachment in the mission's `data/` folder. With Read and write, it also has `create_draft`, `send`, `modify_labels`, `trash` and `untrash`. A mail that the tool sends can attach files of the mission's `data/` folder, at most 3 MB in all.
 
 Mail comes from other people, and its text can try to mislead the model. The tool marks the text of each mail as data, but that does not make it safe. Keep `send` and the other changes on Ask: then each one waits for your approval, which shows the recipients, the subject and the text.
+
+The Google Calendar tool reads with `list_calendars`, `list_events`, `get_event` and `free_busy`. With Read and write, it also has `create_event`, `update_event`, `delete_event` and `respond`, which accepts, declines or answers maybe to an invitation for this account. A calendar is named by its id, by its name, or by `primary`, which is the default. Times are in RFC 3339 with an offset, such as `2026-12-01T09:00:00+01:00`, or a date for an all-day event. Each time in a result names its time zone, which is the calendar's own unless the mission asks for another.
+
+An invitation is written by other people, like a mail. The tool marks the title, the description and the place of each event as data. An event with attendees can make Google send mail from your account. The tool sends none unless the mission asks for it, and the approval of `create_event`, `update_event`, `delete_event` and `respond` says in one line whether Google will send mail. Keep these operations on Ask.
 
 ### Start a mission when mail arrives
 
@@ -217,7 +225,29 @@ triggers:
 
 The mission must have the tool of the account with `read_message` on. The run receives the sender, the subject, the date, a short part of the text, and the ids of the mail. It reads the rest with the tool.
 
+A mail that the mission sent or drafted with its own Gmail tool does not start that mission, also when it reaches the inbox, such as a mail to the account's own address. Other missions still get it. A change of labels never starts the trigger, because it adds no new mail. The agent remembers these mails for 5 check intervals, in memory, so the first check after a restart may give a mission its own last mail once.
+
 The agent asks Gmail for new mail every 60 seconds. You can change this on the page of the account, in its tab Edit, from 30 to 3,600 seconds. At its first start, the trigger delivers no mail that was there before. After a restart it goes on from where it stopped. One check delivers at most 50 mails, and the mission gets a notice when it skipped some.
+
+### Start a mission from the calendar
+
+Two triggers read a calendar of an account. Both take `account`, which is required, `calendar`, an id or a name, by default the primary calendar, and `text_contains`, a text that the title must contain. The mission must have the Calendar tool of the account with `get_event` on.
+
+- `trigger:calendar.changed` starts a run for each event that is created, changed or cancelled. At its first start it delivers nothing that was there before, and after a restart it goes on from where it stopped. If Google no longer accepts the saved position, the trigger starts again from now, and the mission gets a notice that changes may have been missed. One check delivers at most 50 changes.
+- `trigger:calendar.starting` starts a run once for each event shortly before it starts. `minutes_before` is 0 to 1,440, 10 by default. All-day events are not given. After a restart, an event that has already started is not given.
+
+```yaml
+triggers:
+  - use: trigger:calendar.starting
+    account: work
+    calendar: primary             # optional, an id or a name
+    minutes_before: 15            # optional, 10 is the default
+    text_contains: interview      # optional
+  - use: trigger:calendar.changed
+    account: work
+```
+
+The run receives the event id, the calendar, the title, the start, the end, the status and the organizer. It reads the rest with `get_event`. Both triggers check at the same interval as new mail. A mission does not start itself with its own changes: an event that it created, changed, deleted or answered with its Calendar tool is not given back to it by `trigger:calendar.changed`. Other missions on the same calendar still get it, and a later change by a person is delivered as usual. The agent remembers these writes for 5 check intervals, in memory. After a restart, the first check may give a mission its own last change once. `trigger:calendar.starting` still gives the mission its own events.
 
 ### Real-time push
 
@@ -234,11 +264,13 @@ The agent renews the request to Gmail once a day. When push works, it still chec
 
 ### Sign in again, change, disconnect
 
-- When the page says that the sign-in ended, press "Sign in again". The settings and the access of the missions stay. Until then, the tools of the account refuse every call, and the trigger does not check.
-- A lower level of Gmail removes the access of the missions to the operations that go. The page asks first. A higher level takes effect after you sign in again.
+- When the page says that the sign-in ended, press "Sign in again". The settings and the access of the missions stay. Until then, the tools of the account refuse every call, and the triggers do not check. The agent tells you once for the account.
+- A lower level of a service removes the access of the missions to the operations that go. The page asks first. A higher level takes effect after you sign in again.
 - Disconnect asks you to type the name of the account. The page names the missions that use it, and can remove the account from them. The agent asks Google to revoke its access, then deletes the token and the client secret from the Keychain and the file of the account. If Google does not confirm the revoke, remove the access in the security settings of your Google account.
 
-Each account is a file in `library/integrations/google/` in the root folder. A mission that you share names the accounts it uses, but never holds one. When you add such a mission, the page asks which account here takes the place of each one, or none.
+Each account is a file in `library/integrations/google/` in the root folder. A mission that you share names the accounts it uses, but never holds one. When you add such a mission, the page asks which account here takes the place of each one, or none. The choice covers both services. A tool of a service that the chosen account has off is left out, with its subscriptions.
+
+`mission-agent secret list` and the Credentials card on the page Integrations list the Keychain items of each account, its refresh token and its client secret, with whether a value is present. They never show a value. Only the sign-in writes the refresh token.
 
 ## Missions
 

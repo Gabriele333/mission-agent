@@ -59,7 +59,7 @@ import { manifestsOnDisk } from './tool-missions.js';
 type SharedLibrarySkillFiles = { path: string; size: number; content: Buffer }[];
 import YAML from 'yaml';
 import { connectionNameOf } from '../tools/mcp/index.js';
-import { gmailAccountOf, gmailAction, gmailToolId, GMAIL_TRIGGER_ID } from '../integrations/google/index.js';
+import { GOOGLE_TRIGGER_IDS, SERVICE_TOOLS, serviceActionOf, serviceOfTrigger, serviceToolOf, type ServiceTool } from '../integrations/google/index.js';
 import { installTool } from './tool-file.js';
 import { checkDeclaration, toolName } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
@@ -410,13 +410,14 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   /** The kind of a tool of the library, for the groups of the Access tab. */
   function kindOf(id: string): ToolKind {
     if (h.builtinToolIds().includes(id)) return 'builtin';
-    if (gmailAccountOf(id) !== undefined && h.google.integration.manager.list().some((s) => s.name === gmailAccountOf(id))) return 'integration';
+    const google = serviceToolOf(id);
+    if (google !== undefined && h.google.integration.manager.list().some((s) => s.name === google.account)) return 'integration';
     return connectionNameOf(id) !== undefined ? 'mcp' : 'own';
   }
 
   /** The address of the page of a tool in the library. */
   function linkOf(id: string, kind: ToolKind): string | null {
-    if (kind === 'integration') return `/settings/library/integrations/google/${gmailAccountOf(id) ?? ''}`;
+    if (kind === 'integration') return `/settings/library/integrations/google/${serviceToolOf(id)?.account ?? ''}`;
     const name = kind === 'mcp' ? connectionNameOf(id) : toolName(id);
     if (name === undefined) return null;
     return kind === 'mcp' ? `/settings/library/mcp/${name}` : `/settings/library/tools/${name}`;
@@ -783,33 +784,42 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   }
 
   /**
-   * The Google accounts that the shared mission uses, by their name in the file: from the Gmail tools
-   * that it lists and from its subscriptions to new mail (§A.6). A shared file never carries an
-   * account. The user picks an account of this agent for each one, or none.
+   * The Google accounts that the shared mission uses, by their name in the file: from the tools of
+   * every Google service that it lists (Gmail, Google Calendar) and from its subscriptions to their
+   * triggers (§A.6). A shared file never carries an account. The user picks an account of this
+   * agent for each one, or none, and the choice applies to every service of that account.
    */
-  function fileAccountsOf(read: ReadShare): { name: string; tool: boolean; triggers: number }[] {
+  function fileAccountsOf(read: ReadShare): { name: string; tools: string[]; triggers: number }[] {
     const obj = plainManifestOf(read);
-    const out = new Map<string, { name: string; tool: boolean; triggers: number }>();
+    const out = new Map<string, { name: string; tools: string[]; triggers: number }>();
     for (const id of listedToolsOf(read)) {
-      const name = gmailAccountOf(id);
-      if (name !== undefined) out.set(name, { name, tool: true, triggers: 0 });
+      const found = serviceToolOf(id);
+      if (found === undefined) continue;
+      const x = out.get(found.account) ?? { name: found.account, tools: [], triggers: 0 };
+      x.tools.push(id);
+      out.set(found.account, x);
     }
     for (const t of Array.isArray(obj.triggers) ? obj.triggers : []) {
       if (t === null || typeof t !== 'object') continue;
       const sub = t as Record<string, unknown>;
-      if (sub.use !== GMAIL_TRIGGER_ID || typeof sub.account !== 'string') continue;
-      const x = out.get(sub.account) ?? { name: sub.account, tool: false, triggers: 0 };
+      if (typeof sub.use !== 'string' || !GOOGLE_TRIGGER_IDS.includes(sub.use) || typeof sub.account !== 'string') continue;
+      const x = out.get(sub.account) ?? { name: sub.account, tools: [], triggers: 0 };
       x.triggers++;
       out.set(sub.account, x);
     }
     return [...out.values()];
   }
 
-  /** The accounts of this agent that a shared mission can be given: valid, with Gmail on and its tool in the catalog. */
-  function accountsHere(): { name: string; address: string | null; level: string }[] {
-    return h.google.integration.manager
-      .list()
-      .flatMap((s) => (s.ok && (s.account.services.gmail ?? 'off') !== 'off' && h.catalogs.tools.get(gmailToolId(s.name)) !== undefined ? [{ name: s.name, address: s.account.address, level: s.account.services.gmail ?? 'off' }] : []));
+  /** The tool of a service of an account of this agent, when it is in the catalog. */
+  const toolHere = (st: ServiceTool, account: string) => h.catalogs.tools.get(st.toolId(account));
+
+  /** The accounts of this agent that a shared mission can be given: valid, with the tool of at least one service in the catalog. */
+  function accountsHere(): { name: string; address: string | null; services: { id: string; title: string; level: string }[] }[] {
+    return h.google.integration.manager.list().flatMap((s) => {
+      if (!s.ok) return [];
+      const services = SERVICE_TOOLS.filter((st) => (s.account.services[st.service.id] ?? 'off') !== 'off' && toolHere(st, s.name) !== undefined).map((st) => ({ id: st.service.id, title: st.service.title, level: s.account.services[st.service.id] ?? 'off' }));
+      return services.length === 0 ? [] : [{ name: s.name, address: s.account.address, services }];
+    });
   }
 
   /** The account picked for each account of the file, from the address: "work:mine,home:" means work to mine, home to none. None by default. */
@@ -822,35 +832,42 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       const [from, to] = pair.split(':');
       if (from === undefined || !out.has(from)) return { error: `The mission in the file does not use a Google account named ${from ?? ''}.` };
       if (to === undefined || to === '') continue;
-      if (!here.has(to)) return { error: `There is no Google account named ${to} here with Gmail on and signed in.` };
+      if (!here.has(to)) return { error: `There is no Google account named ${to} here that is signed in with a service on.` };
       out.set(from, to);
     }
     return out;
   }
 
   /**
-   * Writes the accounts that the user picked into the manifest text: the Gmail tool ids, the action
-   * ids of the gates and the parameter "account" of the subscriptions. An account mapped to none
-   * loses its tool, its gates and its subscriptions. A gate of an operation that the account here
-   * does not have, such as send on a read-only account, goes too. Returns the text and what was left out.
+   * Writes the accounts that the user picked into the manifest text: the tool ids of every Google
+   * service, the action ids of the gates and the parameter "account" of the subscriptions. An
+   * account mapped to none loses its tools, its gates and its subscriptions. A tool of a service
+   * that the account here does not have goes too, with its gates and subscriptions, and so does a
+   * gate of an operation that the account here lacks, such as send on a read-only account. Returns
+   * the text and what was left out.
    */
   function mapAccounts(text: string, mapping: ReadonlyMap<string, string | null>): { text: string; notes: string[] } {
     const notes: string[] = [];
     if (mapping.size === 0) return { text, notes };
     const doc = YAML.parseDocument(text);
     if (!YAML.isMap(doc.contents)) return { text, notes };
-    const actionsHere = (to: string) => new Set((h.catalogs.tools.get(gmailToolId(to))?.operations ?? []).map((o) => o.action));
+    const actionsHere = (st: ServiceTool, to: string) => new Set((toolHere(st, to)?.operations ?? []).map((o) => o.action));
     const tools = doc.contents.get('tools', true);
     if (YAML.isSeq(tools)) {
       tools.items = tools.items.flatMap((item) => {
-        const from = YAML.isScalar(item) && typeof item.value === 'string' ? gmailAccountOf(item.value) : undefined;
-        if (from === undefined || !mapping.has(from)) return [item];
+        const found = YAML.isScalar(item) && typeof item.value === 'string' ? serviceToolOf(item.value) : undefined;
+        if (found === undefined || !mapping.has(found.account)) return [item];
+        const { st, account: from } = found;
         const to = mapping.get(from) ?? null;
         if (to === null) {
-          notes.push(`Left out ${gmailToolId(from)}: no account of this agent was picked for ${from}.`);
+          notes.push(`Left out ${st.toolId(from)}: no account of this agent was picked for ${from}.`);
           return [];
         }
-        return [doc.createNode(gmailToolId(to))];
+        if (toolHere(st, to) === undefined) {
+          notes.push(`Left out ${st.toolId(from)}: the account ${to} here has no ${st.service.title} tool.`);
+          return [];
+        }
+        return [doc.createNode(st.toolId(to))];
       });
     }
     const gates = doc.contents.get('gates', true);
@@ -858,13 +875,13 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       gates.items = gates.items.filter((item) => {
         if (!YAML.isMap(item)) return true;
         const target = item.get('for');
-        const m = typeof target === 'string' ? /^action:gmail_([a-z][a-z0-9_]{0,29})\.([a-z_]+)$/.exec(target) : null;
-        if (m === null || !mapping.has(m[1] ?? '')) return true;
-        const to = mapping.get(m[1] ?? '') ?? null;
+        const found = typeof target === 'string' ? serviceActionOf(target) : undefined;
+        if (found === undefined || !mapping.has(found.account)) return true;
+        const to = mapping.get(found.account) ?? null;
         if (to === null) return false;
-        const action = gmailAction(to, m[2] ?? '');
-        if (!actionsHere(to).has(action)) {
-          notes.push(`Left out the gate of ${target}: the Gmail of ${to} here does not have the operation ${m[2]}.`);
+        const action = found.st.action(to, found.op);
+        if (!actionsHere(found.st, to).has(action)) {
+          notes.push(`Left out the gate of ${String(target)}: the ${found.st.service.title} of ${to} here does not have the operation ${found.op}.`);
           return false;
         }
         item.set('for', action);
@@ -874,12 +891,18 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const triggers = doc.contents.get('triggers', true);
     if (YAML.isSeq(triggers)) {
       triggers.items = triggers.items.filter((item) => {
-        if (!YAML.isMap(item) || item.get('use') !== GMAIL_TRIGGER_ID) return true;
+        if (!YAML.isMap(item)) return true;
+        const st = serviceOfTrigger(String(item.get('use')));
+        if (st === undefined) return true;
         const from = item.get('account');
         if (typeof from !== 'string' || !mapping.has(from)) return true;
         const to = mapping.get(from) ?? null;
         if (to === null) {
-          notes.push(`Left out a subscription to the new mail of ${from}: no account of this agent was picked for it.`);
+          notes.push(`Left out a subscription to ${String(item.get('use'))} of ${from}: no account of this agent was picked for it.`);
+          return false;
+        }
+        if (toolHere(st, to) === undefined) {
+          notes.push(`Left out a subscription to ${String(item.get('use'))} of ${from}: the account ${to} here has no ${st.service.title} tool.`);
           return false;
         }
         item.set('account', to);
@@ -890,8 +913,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   }
 
   /**
-   * Leaves out each subscription to new mail whose Gmail tool the mission does not get, or gets with
-   * read_message off: the registry refuses such a subscription (§A.6).
+   * Leaves out each subscription to a Google trigger whose tool the mission does not get, or gets
+   * with the operation that reads off (read_message for Gmail, get_event for Google Calendar): the
+   * registry refuses such a subscription (§A.6).
    */
   function dropUnreadyTriggers(text: string, ticked: readonly string[], ops: OperationsOf): { text: string; notes: string[] } {
     const notes: string[] = [];
@@ -903,11 +927,14 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (!YAML.isSeq(triggers)) return { text, notes };
     const before = triggers.items.length;
     triggers.items = triggers.items.filter((item) => {
-      if (!YAML.isMap(item) || item.get('use') !== GMAIL_TRIGGER_ID) return true;
+      if (!YAML.isMap(item)) return true;
+      const use = String(item.get('use'));
+      const st = serviceOfTrigger(use);
+      if (st === undefined) return true;
       const account = String(item.get('account') ?? '');
-      const toolId = gmailToolId(account);
-      if (ticked.includes(toolId) && operationState(m, toolId, gmailAction(account, 'read_message')) !== 'off') return true;
-      notes.push(`Left out the subscription to the new mail of ${account}: the mission does not get ${toolId} with read_message on. Tick the tool, then subscribe again in the manifest.`);
+      const toolId = st.toolId(account);
+      if (ticked.includes(toolId) && operationState(m, toolId, st.action(account, st.readOperation)) !== 'off') return true;
+      notes.push(`Left out the subscription to ${use} of ${account}: the mission does not get ${toolId} with ${st.readOperation} on. Tick the tool, then subscribe again in the manifest.`);
       return false;
     });
     return triggers.items.length === before ? { text, notes } : { text: doc.toString(), notes };
@@ -1166,10 +1193,10 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if ('error' in accounts) return fail(res, 400, accounts.error);
     const mappedText = mapAccounts(read.value.manifestText, accounts);
     const ticked = tickedInFile.flatMap((id) => {
-      const from = gmailAccountOf(id);
-      if (from === undefined || !accounts.has(from)) return [id];
-      const to = accounts.get(from) ?? null;
-      return to === null ? [] : [gmailToolId(to)];
+      const found = serviceToolOf(id);
+      if (found === undefined || !accounts.has(found.account)) return [id];
+      const to = accounts.get(found.account) ?? null;
+      return to === null ? [] : [found.st.toolId(to)];
     });
     const readyText = dropUnreadyTriggers(mappedText.text, ticked, importOperations({ ...read.value, manifestText: mappedText.text }, toolsOf(read.value)));
     read.value.manifestText = readyText.text;

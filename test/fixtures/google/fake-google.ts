@@ -5,8 +5,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
  * A fake Google on 127.0.0.1 for the tests (§A.6). It answers the addresses that the harness sends
  * when MISSION_AGENT_GOOGLE_API points to it: the host is the first part of the path. It has a
  * sign-in page, the token endpoint with renewal and invalid_grant, the revoke, Gmail (profile,
- * messages, threads, labels, history, drafts, send, modify, trash, attachments, watch) and Pub/Sub
- * (topics, subscriptions, IAM policy, pull and acknowledge). No test reaches the real service.
+ * messages, threads, labels, history, drafts, send, modify, trash, attachments, watch), Pub/Sub
+ * (topics, subscriptions, IAM policy, pull and acknowledge) and Google Calendar (the list of
+ * calendars, events with sync tokens and the answer 410 for a token that is no longer valid, single
+ * events of recurring ones in a time range, get, insert, patch, delete, and free and busy times).
+ * No test reaches the real service.
  */
 
 export interface FakeAttachment {
@@ -33,6 +36,49 @@ export interface FakeMail {
   historyId: number;
   /** The raw message, for a mail that the harness sent or saved as a draft. */
   raw?: string;
+}
+
+export interface FakeEventTime {
+  date?: string;
+  dateTime?: string;
+  timeZone?: string;
+}
+
+export interface FakeCalendarPerson {
+  email: string;
+  displayName?: string;
+  self?: boolean;
+  organizer?: boolean;
+  responseStatus?: string;
+  optional?: boolean;
+}
+
+export interface FakeEvent {
+  id: string;
+  calendarId: string;
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  summary?: string;
+  description?: string;
+  location?: string;
+  start: FakeEventTime;
+  end: FakeEventTime;
+  attendees?: FakeCalendarPerson[];
+  organizer?: { email: string; displayName?: string; self?: boolean };
+  /** Only `RRULE:FREQ=DAILY;COUNT=<n>` and `RRULE:FREQ=WEEKLY;COUNT=<n>`, for a timed event. */
+  recurrence?: string[];
+  transparency?: 'opaque' | 'transparent';
+  updated: string;
+  /** The change number of the last change, for the sync tokens. */
+  seq: number;
+}
+
+export interface FakeCalendar {
+  id: string;
+  summary: string;
+  summaryOverride?: string;
+  timeZone: string;
+  primary?: boolean;
+  accessRole: string;
 }
 
 export interface RecordedRequest {
@@ -97,12 +143,26 @@ export class FakeGoogle {
   watchCalls = 0;
   /** How long a pull waits for a message before it answers with none, in ms. */
   pullWaitMs = 200;
+  /** The calendars of the account. The primary one has the address of the account as its id. */
+  calendars: FakeCalendar[] = [];
+  /** The events, by `<calendar id>|<event id>`. */
+  events = new Map<string, FakeEvent>();
+  /** The number of the last change of any event. A sync token is `sync-<number>`. */
+  calendarSeq = 100;
+  /** A sync token with a number below this one answers 410, as Google does for a token that is no longer valid. */
+  minSyncSeq = 0;
+  /** Answers every Calendar request with this status, such as 429. */
+  calendarStatus: number | undefined;
   private waiters: (() => void)[] = [];
   private next = 1;
 
   constructor(options: FakeGoogleOptions = {}) {
     this.address = options.address ?? 'owner@example.com';
     this.grant = options.grant ?? ((asked) => asked);
+    this.calendars = [
+      { id: this.address, summary: this.address, timeZone: 'Europe/Rome', primary: true, accessRole: 'owner' },
+      { id: 'team123@group.calendar.google.com', summary: 'Team', timeZone: 'America/New_York', accessRole: 'writer' },
+    ];
     this.server = createServer((req, res) => {
       void this.handle(req, res).catch((err: unknown) => {
         res.statusCode = 500;
@@ -205,6 +265,7 @@ export class FakeGoogle {
     if (host === 'oauth2.googleapis.com') return this.oauth(r, res);
     if (host === 'gmail.googleapis.com') return this.gmail(r, res);
     if (host === 'pubsub.googleapis.com') return this.pubsub(r, res);
+    if (host === 'www.googleapis.com' && path.startsWith('/calendar/v3/')) return this.calendar(r, res);
     this.send(res, 404, { error: { code: 404, message: `unknown host ${host}` } });
   }
 
@@ -381,10 +442,12 @@ export class FakeGoogle {
       const b = json();
       const parsed = FakeGoogle.parseRaw(String(b.raw ?? ''));
       const id = this.id('s');
+      // A mail to the account's own address also arrives in its inbox, as in Gmail.
+      const toSelf = `${parsed.headers.to ?? ''} ${parsed.headers.cc ?? ''}`.toLowerCase().includes(this.address.toLowerCase());
       const mail: FakeMail = {
         id,
         threadId: typeof b.threadId === 'string' ? b.threadId : this.id('t'),
-        labelIds: ['SENT'],
+        labelIds: toSelf ? ['SENT', 'INBOX', 'UNREAD'] : ['SENT'],
         from: parsed.headers.from ?? this.address,
         to: parsed.headers.to ?? '',
         subject: parsed.headers.subject ?? '',
@@ -397,7 +460,9 @@ export class FakeGoogle {
         raw: String(b.raw ?? ''),
       };
       this.mails.set(id, mail);
-      return this.send(res, 200, { id, threadId: mail.threadId, labelIds: ['SENT'] });
+      // Gmail records a sent mail as an added message in the history.
+      this.history.push({ id: mail.historyId, messageId: id, labelIds: mail.labelIds });
+      return this.send(res, 200, { id, threadId: mail.threadId, labelIds: mail.labelIds });
     }
     if (r.method === 'POST' && p === '/drafts') {
       if (!change()) return;
@@ -417,10 +482,13 @@ export class FakeGoogle {
         snippet: '',
         text: parsed.text,
         attachments: [],
-        historyId: this.historyId,
+        historyId: ++this.historyId,
         raw: String(message.raw ?? ''),
       };
       this.drafts.push({ id, message: mail });
+      // Gmail records the message of a new draft as an added message in the history, with the label DRAFT.
+      this.history.push({ id: mail.historyId, messageId: mail.id, labelIds: mail.labelIds });
+      this.mails.set(mail.id, mail);
       return this.send(res, 200, { id, message: { id: mail.id, threadId: mail.threadId, labelIds: ['DRAFT'] } });
     }
     if (r.method === 'POST' && (m = /^\/(messages|threads)\/([^/]+)\/(modify|trash|untrash)$/.exec(p)) !== null) {
@@ -516,6 +584,215 @@ export class FakeGoogle {
       const ids = (json().ackIds ?? []) as string[];
       s.acked.push(...ids);
       return this.send(res, 200, {});
+    }
+    this.apiError(res, 404, `Not found: ${r.method} ${p}`, 'notFound', 'NOT_FOUND');
+  }
+
+  // ------------------------------------------------------------ Google Calendar
+
+  private updatedAt(seq: number): string {
+    return new Date(Date.UTC(2026, 10, 30, 8, 0, 0) + seq * 1000).toISOString();
+  }
+
+  /** Adds an event, as if someone made it in the calendar. The primary calendar by default. */
+  addEvent(e: Partial<FakeEvent> & { start: FakeEventTime; end: FakeEventTime }): FakeEvent {
+    const seq = ++this.calendarSeq;
+    const ev: FakeEvent = {
+      id: e.id ?? this.id('ev'),
+      calendarId: e.calendarId ?? this.address,
+      status: e.status ?? 'confirmed',
+      ...(e.summary !== undefined ? { summary: e.summary } : {}),
+      ...(e.description !== undefined ? { description: e.description } : {}),
+      ...(e.location !== undefined ? { location: e.location } : {}),
+      start: e.start,
+      end: e.end,
+      ...(e.attendees !== undefined ? { attendees: e.attendees } : {}),
+      organizer: e.organizer ?? { email: this.address, self: true },
+      ...(e.recurrence !== undefined ? { recurrence: e.recurrence } : {}),
+      ...(e.transparency !== undefined ? { transparency: e.transparency } : {}),
+      updated: this.updatedAt(seq),
+      seq,
+    };
+    this.events.set(`${ev.calendarId}|${ev.id}`, ev);
+    return ev;
+  }
+
+  /** Changes an event, as if someone changed it. */
+  changeEvent(calendarId: string, id: string, change: Partial<FakeEvent>): FakeEvent {
+    const ev = this.events.get(`${calendarId}|${id}`);
+    if (ev === undefined) throw new Error(`no event ${id}`);
+    const seq = ++this.calendarSeq;
+    Object.assign(ev, change, { seq, updated: this.updatedAt(seq) });
+    return ev;
+  }
+
+  /** The event of one calendar, by id. */
+  event(id: string, calendarId = this.address): FakeEvent | undefined {
+    return this.events.get(`${calendarId}|${id}`);
+  }
+
+  private calendarOf(id: string): FakeCalendar | undefined {
+    const wanted = decodeURIComponent(id);
+    return wanted === 'primary' ? this.calendars.find((c) => c.primary === true) : this.calendars.find((c) => c.id === wanted);
+  }
+
+  private static ms(t: FakeEventTime | undefined): number {
+    if (t?.dateTime !== undefined) return Date.parse(t.dateTime);
+    if (t?.date !== undefined) return Date.parse(`${t.date}T00:00:00Z`);
+    return Number.NaN;
+  }
+
+  private static stamp(ms: number): string {
+    return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  }
+
+  /** The single events of an event: itself, or each time of a recurring one. */
+  private expand(ev: FakeEvent): (FakeEvent & { recurringEventId?: string; originalStartTime?: FakeEventTime })[] {
+    const rule = (ev.recurrence ?? []).map((x) => /^RRULE:FREQ=(DAILY|WEEKLY);COUNT=(\d+)$/.exec(x)).find((x) => x !== null);
+    if (rule === undefined || ev.start.dateTime === undefined || ev.end.dateTime === undefined) return [ev];
+    const step = rule[1] === 'DAILY' ? 86_400_000 : 7 * 86_400_000;
+    const s = Date.parse(ev.start.dateTime);
+    const length = Date.parse(ev.end.dateTime) - s;
+    return Array.from({ length: Number(rule[2]) }, (_, k) => {
+      const at = s + k * step;
+      const { recurrence: _r, ...rest } = ev;
+      const startTime = { dateTime: FakeGoogle.stamp(at), ...(ev.start.timeZone !== undefined ? { timeZone: ev.start.timeZone } : {}) };
+      return { ...rest, id: `${ev.id}_${FakeGoogle.stamp(at).replace(/[-:]/g, '')}`, start: startTime, end: { dateTime: FakeGoogle.stamp(at + length), ...(ev.end.timeZone !== undefined ? { timeZone: ev.end.timeZone } : {}) }, recurringEventId: ev.id, originalStartTime: startTime };
+    });
+  }
+
+  private eventJson(ev: FakeEvent & { recurringEventId?: string; originalStartTime?: FakeEventTime }): unknown {
+    const { seq: _seq, calendarId: _c, ...rest } = ev;
+    const attendees = rest.attendees?.map((a) => (a.email.toLowerCase() === this.address.toLowerCase() ? { ...a, self: true } : a));
+    return { kind: 'calendar#event', ...rest, ...(attendees !== undefined ? { attendees } : {}), htmlLink: `https://calendar.google.com/calendar/event?eid=${ev.id}` };
+  }
+
+  private calendar(r: RecordedRequest, res: ServerResponse): void {
+    const token = this.tokenOf(r);
+    if (token === undefined) return this.apiError(res, 401, 'Request had invalid authentication credentials.', 'authError', 'UNAUTHENTICATED');
+    if (this.calendarStatus !== undefined) {
+      if (this.calendarStatus === 429) return this.apiError(res, 429, 'Rate Limit Exceeded', 'rateLimitExceeded', 'RESOURCE_EXHAUSTED');
+      return this.apiError(res, this.calendarStatus, 'Backend Error', 'backendError', 'UNAVAILABLE');
+    }
+    const has = (...ends: string[]) => token.scopes.some((s) => ends.some((e) => s.endsWith(`/auth/${e}`)));
+    const insufficient = () => this.apiError(res, 403, 'Request had insufficient authentication scopes.', 'insufficientPermissions', 'PERMISSION_DENIED');
+    const p = r.path.replace(/^\/calendar\/v3/, '');
+    const json = () => (r.body === '' ? {} : (JSON.parse(r.body) as Record<string, unknown>));
+    const notFound = () => this.apiError(res, 404, 'Not Found', 'notFound', 'NOT_FOUND');
+    let m: RegExpExecArray | null;
+
+    if (r.method === 'GET' && p === '/users/me/calendarList') {
+      if (!has('calendar.readonly', 'calendar')) return insufficient();
+      return this.send(res, 200, { kind: 'calendar#calendarList', items: this.calendars.map((c) => ({ kind: 'calendar#calendarListEntry', ...c })) });
+    }
+    if (r.method === 'GET' && (m = /^\/users\/me\/calendarList\/([^/]+)$/.exec(p)) !== null) {
+      if (!has('calendar.readonly', 'calendar')) return insufficient();
+      const c = this.calendarOf(m[1] ?? '');
+      return c === undefined ? notFound() : this.send(res, 200, { kind: 'calendar#calendarListEntry', ...c });
+    }
+    if (r.method === 'POST' && p === '/freeBusy') {
+      if (!has('calendar.readonly', 'calendar')) return insufficient();
+      const b = json();
+      const min = Date.parse(String(b.timeMin ?? ''));
+      const max = Date.parse(String(b.timeMax ?? ''));
+      if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return this.apiError(res, 400, 'The specified time range is empty.', 'timeRangeEmpty', 'INVALID_ARGUMENT');
+      const calendars: Record<string, unknown> = {};
+      for (const item of (b.items ?? []) as { id: string }[]) {
+        const c = this.calendarOf(item.id);
+        if (c === undefined) {
+          calendars[item.id] = { errors: [{ domain: 'global', reason: 'notFound' }], busy: [] };
+          continue;
+        }
+        const busy = [...this.events.values()]
+          .filter((e) => e.calendarId === c.id && e.status !== 'cancelled' && e.transparency !== 'transparent')
+          .flatMap((e) => this.expand(e))
+          .filter((e) => FakeGoogle.ms(e.start) < max && FakeGoogle.ms(e.end) > min)
+          .sort((x, y) => FakeGoogle.ms(x.start) - FakeGoogle.ms(y.start))
+          .map((e) => ({ start: FakeGoogle.stamp(Math.max(min, FakeGoogle.ms(e.start))), end: FakeGoogle.stamp(Math.min(max, FakeGoogle.ms(e.end))) }));
+        calendars[item.id] = { busy };
+      }
+      return this.send(res, 200, { kind: 'calendar#freeBusy', timeMin: b.timeMin, timeMax: b.timeMax, calendars });
+    }
+    if ((m = /^\/calendars\/([^/]+)\/events$/.exec(p)) !== null) {
+      const c = this.calendarOf(m[1] ?? '');
+      if (c === undefined) return notFound();
+      if (r.method === 'GET') {
+        if (!has('calendar.readonly', 'calendar', 'calendar.events')) return insufficient();
+        const q = r.query;
+        const max = Math.min(2500, Number(q.get('maxResults') ?? '250'));
+        const offset = Number(q.get('pageToken') ?? '0');
+        let list: (FakeEvent & { recurringEventId?: string })[];
+        const sync = q.get('syncToken');
+        if (sync !== null) {
+          for (const k of ['q', 'timeMin', 'timeMax', 'orderBy', 'updatedMin', 'iCalUID']) {
+            if (q.has(k)) return this.apiError(res, 400, `syncToken cannot be used with ${k}.`, 'invalid', 'INVALID_ARGUMENT');
+          }
+          const n = /^sync-(\d+)$/.exec(sync);
+          if (n === null || Number(n[1]) < this.minSyncSeq) return this.apiError(res, 410, 'Sync token is no longer valid, a full sync is required.', 'fullSyncRequired', 'GONE');
+          list = [...this.events.values()].filter((e) => e.calendarId === c.id && e.seq > Number(n[1])).sort((x, y) => x.seq - y.seq);
+          // A cancelled event comes with its id and status only, as Google gives it in a sync.
+          list = list.map((e) => (e.status === 'cancelled' ? ({ id: e.id, calendarId: e.calendarId, status: 'cancelled', start: {}, end: {}, updated: e.updated, seq: e.seq } as FakeEvent) : e));
+        } else {
+          const single = q.get('singleEvents') === 'true';
+          if (q.get('orderBy') === 'startTime' && !single) return this.apiError(res, 400, 'The requested ordering is not available for the particular query.', 'invalid', 'INVALID_ARGUMENT');
+          const min = q.has('timeMin') ? Date.parse(q.get('timeMin') ?? '') : -Infinity;
+          const maxT = q.has('timeMax') ? Date.parse(q.get('timeMax') ?? '') : Infinity;
+          const words = (q.get('q') ?? '').toLowerCase();
+          list = [...this.events.values()]
+            .filter((e) => e.calendarId === c.id && (q.get('showDeleted') === 'true' || e.status !== 'cancelled'))
+            .flatMap((e) => (single ? this.expand(e) : [e]))
+            .filter((e) => FakeGoogle.ms(e.end) > min && FakeGoogle.ms(e.start) < maxT)
+            .filter((e) => words === '' || `${e.summary ?? ''} ${e.description ?? ''} ${e.location ?? ''}`.toLowerCase().includes(words));
+          if (q.get('orderBy') === 'startTime') list.sort((x, y) => FakeGoogle.ms(x.start) - FakeGoogle.ms(y.start));
+        }
+        const page = list.slice(offset, offset + max);
+        const more = offset + max < list.length;
+        const syncable = !q.has('q') && !q.has('timeMin') && !q.has('timeMax') && !q.has('orderBy');
+        return this.send(res, 200, {
+          kind: 'calendar#events',
+          summary: c.summary,
+          timeZone: c.timeZone,
+          accessRole: c.accessRole,
+          items: page.map((e) => this.eventJson(e)),
+          ...(more ? { nextPageToken: String(offset + max) } : syncable ? { nextSyncToken: `sync-${this.calendarSeq}` } : {}),
+        });
+      }
+      if (r.method === 'POST') {
+        if (!has('calendar', 'calendar.events')) return insufficient();
+        const b = json() as Partial<FakeEvent>;
+        if (b.start === undefined || b.end === undefined) return this.apiError(res, 400, 'Missing end time.', 'required', 'INVALID_ARGUMENT');
+        const ev = this.addEvent({ ...b, start: b.start, end: b.end, calendarId: c.id, organizer: { email: this.address, self: true } });
+        return this.send(res, 200, this.eventJson(ev));
+      }
+    }
+    if ((m = /^\/calendars\/([^/]+)\/events\/([^/]+)$/.exec(p)) !== null) {
+      const c = this.calendarOf(m[1] ?? '');
+      if (c === undefined) return notFound();
+      const id = decodeURIComponent(m[2] ?? '');
+      const base = this.events.get(`${c.id}|${id}`);
+      const instance = base === undefined ? [...this.events.values()].filter((e) => e.calendarId === c.id).flatMap((e) => this.expand(e)).find((e) => e.id === id) : undefined;
+      if (base === undefined && instance === undefined) return notFound();
+      if (r.method === 'GET') {
+        if (!has('calendar.readonly', 'calendar', 'calendar.events')) return insufficient();
+        return this.send(res, 200, this.eventJson(base ?? (instance as FakeEvent)));
+      }
+      if (!has('calendar', 'calendar.events')) return insufficient();
+      if (base === undefined) return this.apiError(res, 400, 'The fake changes only events that are not one time of a recurring event.', 'invalid', 'INVALID_ARGUMENT');
+      if (r.method === 'PATCH') {
+        const b = json() as Partial<FakeEvent>;
+        if (base.organizer?.self !== true && (b.summary !== undefined || b.start !== undefined || b.end !== undefined)) {
+          return this.apiError(res, 403, 'Shared properties can only be changed by the organizer of the event.', 'forbiddenForNonOrganizer', 'PERMISSION_DENIED');
+        }
+        const ev = this.changeEvent(c.id, id, b);
+        return this.send(res, 200, this.eventJson(ev));
+      }
+      if (r.method === 'DELETE') {
+        if (base.status === 'cancelled') return this.apiError(res, 410, 'Resource has been deleted', 'deleted', 'GONE');
+        this.changeEvent(c.id, id, { status: 'cancelled' });
+        res.writeHead(204);
+        res.end();
+        return;
+      }
     }
     this.apiError(res, 404, `Not found: ${r.method} ${p}`, 'notFound', 'NOT_FOUND');
   }

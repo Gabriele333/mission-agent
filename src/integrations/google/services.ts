@@ -1,12 +1,26 @@
 /**
  * The services that a Google account can offer to missions (§A.6). Each service has levels, and
- * each level asks Google for its scopes. Gmail is the first service. A new service, such as a
- * calendar, adds one entry here and its own folder next to `gmail/`.
+ * each level asks Google for its scopes. Gmail and Google Calendar are the services now. A new
+ * service, such as Drive, adds one entry here, its own folder next to `gmail/` and `calendar/`, and
+ * one entry in `service-tools.ts`.
  */
 
 export const GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 export const GMAIL_MODIFY_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
 export const PUBSUB_SCOPE = 'https://www.googleapis.com/auth/pubsub';
+/**
+ * See every calendar of the account, its events and its free and busy times. Google accepts it for
+ * calendarList.list and calendarList.get, events.list and events.get, and freeBusy.query.
+ */
+export const CALENDAR_READONLY_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
+/**
+ * View and edit the events of every calendar. Google accepts it for events.insert, events.patch
+ * and events.delete. It does not cover the list of calendars or free and busy times, so Read and
+ * write asks for it next to calendar.readonly.
+ */
+export const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+/** The whole calendar, sharing included. No level asks for it, but a grant of it covers both scopes above. */
+export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
 
 export interface ServiceLevel {
   /** `off` is always the first level, and asks for nothing. */
@@ -33,7 +47,17 @@ export const GMAIL_SERVICE: GoogleService = {
   ],
 };
 
-export const SERVICES: readonly GoogleService[] = [GMAIL_SERVICE];
+export const CALENDAR_SERVICE: GoogleService = {
+  id: 'calendar',
+  title: 'Google Calendar',
+  levels: [
+    { id: 'off', label: 'Off', scopes: [] },
+    { id: 'read', label: 'Read only', scopes: [CALENDAR_READONLY_SCOPE] },
+    { id: 'write', label: 'Read and write', scopes: [CALENDAR_READONLY_SCOPE, CALENDAR_EVENTS_SCOPE] },
+  ],
+};
+
+export const SERVICES: readonly GoogleService[] = [GMAIL_SERVICE, CALENDAR_SERVICE];
 
 export function serviceById(id: string): GoogleService | undefined {
   return SERVICES.find((s) => s.id === id);
@@ -56,8 +80,15 @@ export function scopeName(scope: string): string {
   return scope.replace('https://www.googleapis.com/auth/', '');
 }
 
-/** Scopes that give all that another scope gives: gmail.modify can read as gmail.readonly does. */
-const WIDER: Record<string, string[]> = { [GMAIL_READONLY_SCOPE]: [GMAIL_MODIFY_SCOPE] };
+/**
+ * Scopes that give all that another scope gives: gmail.modify can read as gmail.readonly does, and
+ * the full calendar scope gives what calendar.readonly and calendar.events give.
+ */
+const WIDER: Record<string, string[]> = {
+  [GMAIL_READONLY_SCOPE]: [GMAIL_MODIFY_SCOPE],
+  [CALENDAR_READONLY_SCOPE]: [CALENDAR_SCOPE],
+  [CALENDAR_EVENTS_SCOPE]: [CALENDAR_SCOPE],
+};
 
 /** Whether a granted scope gives what a wanted scope gives. */
 export function covers(granted: string, wanted: string): boolean {

@@ -8,11 +8,6 @@ import {
   emptyPush,
   GOOGLE_FORMAT,
   gmailAccountOf,
-  gmailAction,
-  gmailOperations,
-  gmailToolId,
-  GMAIL_CHANGE_OPERATIONS,
-  GMAIL_TRIGGER_ID,
   isAccountName,
   MAX_ACCOUNT_NAME_CHARS,
   missingScopes,
@@ -21,10 +16,12 @@ import {
   removeAccountFile,
   scopeName,
   scopesFor,
+  SERVICE_TOOLS,
   SERVICES,
   setUpPush,
   writeAccount,
   type GoogleAccount,
+  type ServiceTool,
 } from '../integrations/google/index.js';
 import { actionsOf, convertLegacy, setToolAccess, type OperationsOf } from '../manifest/access.js';
 import { CODE_ONLY_SYSTEM_IDS, displayName } from '../manifest/ids.js';
@@ -40,7 +37,8 @@ import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, re
  * The routes of the Google accounts in Library, Integrations of the Settings page (§A.6). The user
  * acts in person, behind the page session of the local server. No model takes part, and no tool
  * of a run can reach these routes. A change takes effect at once, with no restart. Each change
- * writes one row of the record of changes, which never holds a token or a secret.
+ * writes one row of the record of changes, which never holds a token or a secret. Every service of
+ * an account (Gmail, Google Calendar) is handled the same way, through `SERVICE_TOOLS`.
  */
 
 export interface GoogleRoutesOptions {
@@ -52,29 +50,39 @@ export function accountPagePath(name: string): string {
   return `/settings/library/integrations/google/${name}`;
 }
 
-/** The operations of an account's Gmail tool, from the catalog, or from its level when the catalog does not have it. */
-function opsOfAccount(h: Harness, a: GoogleAccount): ToolOperation[] {
-  const id = gmailToolId(a.name);
-  const fromCatalog = h.catalogs.tools.get(id)?.operations;
-  if (fromCatalog !== undefined) return fromCatalog.map((o) => ({ action: o.action, effect: o.effect }));
-  return gmailOperations(a.services.gmail ?? 'off').map((o) => ({ action: gmailAction(a.name, o.name), effect: o.effect }));
+/** The target of a row of the record of changes about a whole account. */
+function accountTarget(name: string): string {
+  return `google:${name}`;
 }
 
-/** The missions that subscribe to the mail of an account, loaded or not. */
-function subscribers(h: Harness, name: string): { id: string; name: string }[] {
+/** The operations of an account's tool of one service, from the catalog, or from its level when the catalog does not have it. */
+function opsOfTool(h: Harness, a: GoogleAccount, st: ServiceTool): ToolOperation[] {
+  const id = st.toolId(a.name);
+  const fromCatalog = h.catalogs.tools.get(id)?.operations;
+  if (fromCatalog !== undefined) return fromCatalog.map((o) => ({ action: o.action, effect: o.effect }));
+  return st.operations(a.services[st.service.id] ?? 'off').map((o) => ({ action: st.action(a.name, o.name), effect: o.effect }));
+}
+
+/** Whether a subscription is to a trigger of these services for this account. */
+function subscribesTo(t: { use: string; account?: unknown }, account: string, sts: readonly ServiceTool[]): boolean {
+  return t.account === account && sts.some((st) => st.triggerIds.includes(t.use));
+}
+
+/** The missions that subscribe to a trigger of these services of an account, loaded or not. */
+function subscribers(h: Harness, name: string, sts: readonly ServiceTool[] = SERVICE_TOOLS): { id: string; name: string }[] {
   return h.registry
     .list()
-    .filter((m) => m.triggers.some((t) => t.use === GMAIL_TRIGGER_ID && t.account === name))
+    .filter((m) => m.triggers.some((t) => subscribesTo(t, name, sts)))
     .map((m) => ({ id: m.id, name: displayName(m) }));
 }
 
-/** Removes the subscriptions of one account from a manifest file that does not load. */
-function removeTriggersFromFile(file: string, account: string): boolean {
+/** Removes the subscriptions of one account to these triggers from a manifest file that does not load. */
+function removeTriggersFromFile(file: string, account: string, triggerIds: readonly string[]): boolean {
   const doc = YAML.parseDocument(readFileSync(file, 'utf8'));
   const triggers = YAML.isMap(doc.contents) ? doc.contents.get('triggers', true) : undefined;
   if (!YAML.isSeq(triggers)) return false;
   const before = triggers.items.length;
-  triggers.items = triggers.items.filter((item) => !(YAML.isMap(item) && item.get('use') === GMAIL_TRIGGER_ID && item.get('account') === account));
+  triggers.items = triggers.items.filter((item) => !(YAML.isMap(item) && triggerIds.includes(String(item.get('use'))) && item.get('account') === account));
   if (triggers.items.length === before) return false;
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, doc.toString());
@@ -83,34 +91,36 @@ function removeTriggersFromFile(file: string, account: string): boolean {
 }
 
 /**
- * Removes the Gmail tool of an account, with the gates of its operations and the subscriptions to
- * its mail, from every manifest that has them. Returns the names of the missions that changed.
+ * Removes the tools of some services of an account, with the gates of their operations and the
+ * subscriptions to their triggers, from every manifest that has them. Returns the names of the
+ * missions that changed.
  */
-async function unlistAccount(h: Harness, a: GoogleAccount): Promise<{ done: string[]; problems: string[] }> {
-  const id = gmailToolId(a.name);
-  const own = opsOfAccount(h, a);
+async function unlistAccount(h: Harness, a: GoogleAccount, sts: readonly ServiceTool[] = SERVICE_TOOLS): Promise<{ done: string[]; problems: string[] }> {
+  const own = new Map(sts.map((st) => [st.toolId(a.name), opsOfTool(h, a, st)] as const));
+  const ids = [...own.keys()];
+  const triggerIds = sts.flatMap((st) => st.triggerIds);
   const catalog = operationsOf(h);
-  const opsOf: OperationsOf = (t) => (t === id ? own : catalog(t));
-  const allOff = actionsOf(own).map((action) => ({ action, state: 'off' as const }));
+  const opsOf: OperationsOf = (t) => own.get(t) ?? catalog(t);
+  const what = sts.map((st) => st.service.title).join(' and ');
   const done: string[] = [];
   const problems: string[] = [];
   const loadedIds = new Set<string>();
   for (const v of h.registry.list()) {
-    const listed = v.tools.includes(id);
-    const subscribed = v.triggers.some((t) => t.use === GMAIL_TRIGGER_ID && t.account === a.name);
-    if (!listed && !subscribed) continue;
+    const listed = ids.filter((id) => v.tools.includes(id));
+    const subscribed = v.triggers.some((t) => subscribesTo(t, a.name, sts));
+    if (listed.length === 0 && !subscribed) continue;
     loadedIds.add(v.id);
     if (CODE_ONLY_SYSTEM_IDS.includes(v.id)) {
       problems.push(`${displayName(v)}: its manifest is part of the program.`);
       continue;
     }
     try {
-      const base = convertLegacy(v, opsOf).manifest;
-      const next = listed ? setToolAccess(base, id, opsOf, allOff) : base;
-      const triggers = v.triggers.filter((t) => !(t.use === GMAIL_TRIGGER_ID && t.account === a.name));
+      let next = convertLegacy(v, opsOf).manifest;
+      for (const id of listed) next = setToolAccess(next, id, opsOf, actionsOf(own.get(id) ?? []).map((action) => ({ action, state: 'off' as const })));
+      const triggers = v.triggers.filter((t) => !subscribesTo(t, a.name, sts));
       h.registry.edit(v.id, { tools: next.tools, gates: next.gates, triggers }, { systemFile: true });
       done.push(displayName(v));
-      h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: v.id, summary: `Removed ${id}, the gates of its operations and the subscriptions to the mail of ${a.name} from ${displayName(v)}.` });
+      h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: v.id, summary: `Removed ${listed.length > 0 ? listed.join(', ') : 'no tool'}, the gates of its operations and the subscriptions to the ${what} triggers of ${a.name} from ${displayName(v)}.` });
     } catch (err) {
       const detail = (err as { problems?: string[] }).problems;
       problems.push(`${displayName(v)}: ${detail !== undefined ? detail.join(' ') : errorText(err)}`);
@@ -120,11 +130,12 @@ async function unlistAccount(h: Harness, a: GoogleAccount): Promise<{ done: stri
   for (const m of manifestsOnDisk(h.paths)) {
     if (loadedIds.has(m.id)) continue;
     try {
-      const a1 = m.tools.includes(id) ? removeToolFromFile(m.file, id, actionsOf(own), catalog) : false;
-      const a2 = existsSync(m.file) ? removeTriggersFromFile(m.file, a.name) : false;
-      if (a1 || a2) {
+      let changed = false;
+      for (const id of ids) if (m.tools.includes(id) && removeToolFromFile(m.file, id, actionsOf(own.get(id) ?? []), catalog)) changed = true;
+      if (existsSync(m.file) && removeTriggersFromFile(m.file, a.name, triggerIds)) changed = true;
+      if (changed) {
         done.push(m.name);
-        h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: m.id, summary: `Removed ${id} and the subscriptions to the mail of ${a.name} from the file of ${m.name}.` });
+        h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: m.id, summary: `Removed the ${what} tools of ${a.name} and the subscriptions to their triggers from the file of ${m.name}.` });
       }
     } catch (err) {
       problems.push(`${m.name}: ${errorText(err)}`);
@@ -135,13 +146,13 @@ async function unlistAccount(h: Harness, a: GoogleAccount): Promise<{ done: stri
   return { done, problems };
 }
 
-/** Sets the changing operations of an account to off in every mission, before the level drops to Read only. */
-async function dropChangeAccess(h: Harness, a: GoogleAccount): Promise<{ done: string[]; problems: string[] }> {
-  const id = gmailToolId(a.name);
-  const own = opsOfAccount(h, a);
+/** Sets the changing operations of one service of an account to off in every mission, before its level drops to Read only. */
+async function dropChangeAccess(h: Harness, a: GoogleAccount, st: ServiceTool): Promise<{ done: string[]; problems: string[] }> {
+  const id = st.toolId(a.name);
+  const own = opsOfTool(h, a, st);
   const catalog = operationsOf(h);
   const opsOf: OperationsOf = (t) => (t === id ? own : catalog(t));
-  const changing = GMAIL_CHANGE_OPERATIONS.map((op) => gmailAction(a.name, op)).filter((x) => own.some((o) => o.action === x));
+  const changing = st.changeOperations.map((op) => st.action(a.name, op)).filter((x) => own.some((o) => o.action === x));
   const done: string[] = [];
   const problems: string[] = [];
   for (const v of h.registry.list()) {
@@ -153,7 +164,7 @@ async function dropChangeAccess(h: Harness, a: GoogleAccount): Promise<{ done: s
       const gates = next.gates.filter((g) => !changing.includes(g.for));
       h.registry.edit(v.id, { tools: next.tools, gates }, { systemFile: true });
       done.push(displayName(v));
-      h.recordChange({ source: 'settings', section: 'integrations', action: 'access', target: v.id, summary: `Removed the access of ${displayName(v)} to the operations of ${id} that change something: Gmail of ${a.name} is now read only.` });
+      h.recordChange({ source: 'settings', section: 'integrations', action: 'access', target: v.id, summary: `Removed the access of ${displayName(v)} to the operations of ${id} that change something: ${st.service.title} of ${a.name} is now read only.` });
     } catch (err) {
       const detail = (err as { problems?: string[] }).problems;
       problems.push(`${displayName(v)}: ${detail !== undefined ? detail.join(' ') : errorText(err)}`);
@@ -171,11 +182,8 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
   /** One change of an account at a time. */
   const busy = new Set<string>();
 
-  /** Why a name cannot be used: its tool id is taken, or the file exists. */
+  /** Why a name cannot be used: the tool id of one of its services is taken, or the file exists. */
   function takenProblem(name: string): string | undefined {
-    const id = gmailToolId(name);
-    if (h.builtinToolIds().includes(id)) return `${id} is a tool that comes with the harness. Choose another name.`;
-    const ownName = `gmail_${name}`;
     const folders = (dir: string) => {
       try {
         return toolFolderNames(dir);
@@ -183,10 +191,15 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
         return [];
       }
     };
-    if (isToolName(ownName) && (folders(paths.toolsDir).includes(ownName) || folders(paths.legacyToolsDir).includes(ownName) || folders(paths.archivedToolsDir).includes(ownName))) {
-      return `An own tool has the id ${id}. Choose another name for the account.`;
+    for (const st of SERVICE_TOOLS) {
+      const id = st.toolId(name);
+      if (h.builtinToolIds().includes(id)) return `${id} is a tool that comes with the harness. Choose another name.`;
+      const ownName = id.slice('tool:'.length);
+      if (isToolName(ownName) && (folders(paths.toolsDir).includes(ownName) || folders(paths.legacyToolsDir).includes(ownName) || folders(paths.archivedToolsDir).includes(ownName))) {
+        return `An own tool has the id ${id}. Choose another name for the account.`;
+      }
+      if (h.catalogs.tools.get(id) !== undefined && g().get(name) === undefined) return `Another tool already has the id ${id}. Choose another name.`;
     }
-    if (h.catalogs.tools.get(id) !== undefined && g().get(name) === undefined) return `Another tool already has the id ${id}. Choose another name.`;
     if (existsSync(paths.googleAccountFile(name))) return `An account named ${name} exists already. Choose another name, or change that one.`;
     return undefined;
   }
@@ -196,10 +209,35 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     return port === undefined ? undefined : redirectUriFor(port);
   }
 
+  /** The tool of each service of an account, with the missions that use it and subscribe to its triggers. */
+  function toolsOf(a: GoogleAccount) {
+    return SERVICE_TOOLS.map((st) => {
+      const id = st.toolId(a.name);
+      const def = h.catalogs.tools.get(id);
+      const level = a.services[st.service.id] ?? 'off';
+      return {
+        service: st.service.id,
+        title: st.service.title,
+        level,
+        id,
+        inCatalog: def !== undefined,
+        blocked: def?.blocked ?? null,
+        operations: opsOfTool(h, a, st),
+        triggers: st.triggerIds,
+        readOperation: st.readOperation,
+        missions: missionsWithAccess(h, id),
+        listedBy: missionsListing(h, id),
+        subscribers: subscribers(h, a.name, [st]),
+      };
+    });
+  }
+
+  /** Each item once, by id. */
+  const unique = <T extends { id: string }>(items: T[]): T[] => items.filter((x, i) => items.findIndex((y) => y.id === x.id) === i);
+
   async function summary(a: GoogleAccount) {
     const st = g().state(a.name);
-    const id = gmailToolId(a.name);
-    const def = h.catalogs.tools.get(id);
+    const tools = toolsOf(a);
     return {
       name: a.name,
       clientId: a.clientId,
@@ -219,11 +257,12 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
       stateText: st.text,
       checkSeconds: a.checkSeconds,
       push: { ...a.push, unconfirmed: true },
-      tool: { id, inCatalog: def !== undefined, blocked: def?.blocked ?? null, operations: opsOfAccount(h, a) },
-      missions: missionsWithAccess(h, id),
-      listedBy: missionsListing(h, id),
+      tools,
+      missions: unique(tools.flatMap((t) => t.missions)),
+      listedBy: unique(tools.flatMap((t) => t.listedBy)),
       subscribers: subscribers(h, a.name),
       watching: h.google.integration.gmailWatchers.watching().includes(a.name),
+      watchingCalendar: h.google.integration.calendarWatchers.changed.watching().includes(a.name) || h.google.integration.calendarWatchers.starting.watching().includes(a.name),
       lastSignIn: g().lastSignIn(a.name) ?? null,
     };
   }
@@ -249,7 +288,7 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     const accounts = [];
     for (const s of g().list()) {
       if (s.ok) accounts.push(await summary(s.account));
-      else accounts.push({ name: s.name, state: 'broken', stateText: s.problem, broken: true, listedBy: isAccountName(s.name) ? missionsListing(h, gmailToolId(s.name)) : [] });
+      else accounts.push({ name: s.name, state: 'broken', stateText: s.problem, broken: true, listedBy: isAccountName(s.name) ? unique(SERVICE_TOOLS.flatMap((st) => missionsListing(h, st.toolId(s.name)))) : [] });
     }
     res.json({
       accounts,
@@ -262,8 +301,9 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
   const getOne: RouteHandler = async (req, res) => {
     const a = current(req, res);
     if (a === undefined) return;
-    const id = gmailToolId(a.name);
-    res.json({ account: await summary(a), access: accessListing(h, id, opsOfAccount(h, a)), redirectUri: redirectUri() ?? null });
+    // The access of the missions to the tool of each service, by tool id.
+    const access = Object.fromEntries(SERVICE_TOOLS.map((st) => [st.toolId(a.name), accessListing(h, st.toolId(a.name), opsOfTool(h, a, st))]));
+    res.json({ account: await summary(a), access, redirectUri: redirectUri() ?? null });
   };
 
   // ------------------------------------------------------------ changing
@@ -301,7 +341,7 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
       return fail(res, 500, `The account was not saved: ${h.redact(errorText(err))}`);
     }
     await h.google.reload();
-    record('google-new', gmailToolId(v.name), `Added the Google account ${v.name}, with ${SERVICES.map((s) => `${s.title} ${v.services[s.id]}`).join(', ')}${v.push.enabled ? ' and real-time push' : ''}.${secret !== '' ? ' Its client secret is in the Keychain.' : ''} It is not signed in yet.`);
+    record('google-new', accountTarget(v.name), `Added the Google account ${v.name}, with ${SERVICES.map((s) => `${s.title} ${v.services[s.id]}`).join(', ')}${v.push.enabled ? ' and real-time push' : ''}.${secret !== '' ? ' Its client secret is in the Keychain.' : ''} It is not signed in yet.`);
     res.json({ ok: true, name: v.name });
   };
 
@@ -328,7 +368,7 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     if (!req.query.has('state') && !req.query.has('code') && !req.query.has('error')) return location('/settings');
     const r = await g().finishSignIn(req.query);
     if (r.account !== undefined) {
-      record(r.ok ? 'google-sign-in' : 'google-sign-in-failed', gmailToolId(r.account), r.ok ? `Signed in the Google account ${r.account}.` : `The sign-in of the Google account ${r.account} failed: ${h.redact(r.text)}`);
+      record(r.ok ? 'google-sign-in' : 'google-sign-in-failed', accountTarget(r.account), r.ok ? `Signed in the Google account ${r.account}.` : `The sign-in of the Google account ${r.account} failed: ${h.redact(r.text)}`);
       return location(accountPagePath(r.account));
     }
     // A sign-in that is not known here. The page of the accounts says why.
@@ -346,36 +386,41 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     const v = checked.value;
     const secret = typeof body.clientSecret === 'string' ? body.clientSecret.trim() : '';
     if (secret !== '' && (secret.length > 500 || /\s/.test(secret))) return fail(res, 400, 'The client secret has a space or is too long. Copy it again from the Google Cloud console.');
-    const before = a.services.gmail ?? 'off';
-    const after = v.services.gmail ?? 'off';
-    const id = gmailToolId(a.name);
     // Fewer operations: the missions lose the access to the ones that go, after a confirmation.
-    const losesAll = before !== 'off' && after === 'off';
-    const losesChange = before === 'write' && after === 'read';
-    const affected = losesAll ? missionsListing(h, id).map((m) => m.name).concat(subscribers(h, a.name).map((m) => m.name)) : losesChange ? missionsWithAccess(h, id).map((m) => m.name) : [];
+    const turnedOff = SERVICE_TOOLS.filter((st) => (a.services[st.service.id] ?? 'off') !== 'off' && (v.services[st.service.id] ?? 'off') === 'off');
+    const lowered = SERVICE_TOOLS.filter((st) => a.services[st.service.id] === 'write' && v.services[st.service.id] === 'read');
+    const texts: string[] = [];
+    const affected: string[] = [];
+    for (const st of turnedOff) {
+      const names = [...new Set([...missionsListing(h, st.toolId(a.name)).map((m) => m.name), ...subscribers(h, a.name, [st]).map((m) => m.name)])];
+      if (names.length === 0) continue;
+      affected.push(...names);
+      texts.push(`With ${st.service.title} off, these missions lose the ${st.service.title} tool of ${a.name} and their subscriptions to its ${st.triggerWords}: ${names.join(', ')}.`);
+    }
+    for (const st of lowered) {
+      const names = missionsWithAccess(h, st.toolId(a.name)).map((m) => m.name);
+      if (names.length === 0) continue;
+      affected.push(...names);
+      texts.push(`With ${st.service.title} read only, these missions lose the access to its operations that change something: ${names.join(', ')}.`);
+    }
     const names = [...new Set(affected)];
     if (names.length > 0 && body.confirm !== true) {
-      return fail(
-        res,
-        409,
-        losesAll
-          ? `With Gmail off, these missions lose the Gmail tool of ${a.name} and their subscriptions to its mail: ${names.join(', ')}. Confirm to save.`
-          : `With Read only, these missions lose the access to the operations that change something: ${names.join(', ')}. Confirm to save.`,
-        { needsConfirm: true, missions: names },
-      );
+      return fail(res, 409, `${texts.join(' ')} Confirm to save.`, { needsConfirm: true, missions: names });
     }
     busy.add(a.name);
     try {
       let changed: string[] = [];
-      if (losesAll) {
-        const r = await unlistAccount(h, a);
+      if (turnedOff.length > 0) {
+        const r = await unlistAccount(h, a, turnedOff);
         if (r.problems.length > 0) return fail(res, 409, 'Nothing was saved, because a mission could not be changed.', { problems: r.problems });
-        changed = r.done;
-      } else if (losesChange) {
-        const r = await dropChangeAccess(h, a);
-        if (r.problems.length > 0) return fail(res, 409, 'Nothing was saved, because a mission could not be changed.', { problems: r.problems });
-        changed = r.done;
+        changed.push(...r.done);
       }
+      for (const st of lowered) {
+        const r = await dropChangeAccess(h, a, st);
+        if (r.problems.length > 0) return fail(res, 409, 'Nothing was saved, because a mission could not be changed.', { problems: r.problems });
+        changed.push(...r.done);
+      }
+      changed = [...new Set(changed)];
       if (secret !== '') await h.secrets.set(clientSecretId(a.name), secret);
       if (body.clearClientSecret === true && secret === '') await h.secrets.delete(clientSecretId(a.name));
       const pushChanged = a.push.enabled !== v.push.enabled || a.push.project !== v.push.project || a.push.topic !== v.push.topic || a.push.subscription !== v.push.subscription || a.push.byHand !== v.push.byHand;
@@ -390,8 +435,8 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
       writeAccount(paths, next);
       await h.google.reload();
       const needed = scopesFor(next.services, next.push.enabled).filter((s) => !(next.scopes ?? []).some((x) => covers(x, s)));
-      const signInNote = next.signedInAt !== null && needed.length > 0 ? ` Sign in again to grant ${needed.map(scopeName).join(', ')}.` : '';
-      record('google-edit', id, `Changed the Google account ${a.name}: ${SERVICES.map((s) => `${s.title} ${next.services[s.id]}`).join(', ')}, a check for new mail every ${next.checkSeconds} seconds, real-time push ${next.push.enabled ? 'on' : 'off'}.${changed.length > 0 ? ` Changed ${changed.join(', ')} first.` : ''}`);
+      const signInNote = next.signedInAt !== null && needed.length > 0 ? ` Sign in again to grant ${needed.map(scopeName).join(', ')}: until then, the new level does not work.` : '';
+      record('google-edit', accountTarget(a.name), `Changed the Google account ${a.name}: ${SERVICES.map((s) => `${s.title} ${next.services[s.id]}`).join(', ')}, a check for new mail and calendar changes every ${next.checkSeconds} seconds, real-time push ${next.push.enabled ? 'on' : 'off'}.${changed.length > 0 ? ` Changed ${changed.join(', ')} first.` : ''}`);
       res.json({ ok: true, changed, note: `Saved.${signInNote}` });
     } catch (err) {
       fail(res, 500, `The account was not saved: ${h.redact(errorText(err))}`);
@@ -407,7 +452,7 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     busy.add(a.name);
     try {
       const r = await setUpPush(g(), a.name, now);
-      record('google-push', gmailToolId(a.name), r.ok ? `Set up real-time push for the Google account ${a.name}.` : `The set-up of real-time push for ${a.name} failed: ${h.redact(r.steps.find((s) => !s.ok)?.text ?? '')}`);
+      record('google-push', accountTarget(a.name), r.ok ? `Set up real-time push for the Google account ${a.name}.` : `The set-up of real-time push for ${a.name} failed: ${h.redact(r.steps.find((s) => !s.ok)?.text ?? '')}`);
       h.google.integration.gmailWatchers.wake(a.name);
       res.json({ ok: r.ok, steps: r.steps.map((s) => ({ ...s, text: h.redact(s.text) })) });
     } finally {
@@ -422,8 +467,7 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     if (body?.name !== name) return fail(res, 400, `Type the name of the account, ${name}, to disconnect it.`);
     if (busy.has(name)) return fail(res, 409, `The account ${name} is being changed now. Wait until it ends.`);
     const stored = readAccount(paths, name);
-    const id = gmailToolId(name);
-    const using = [...new Set([...missionsListing(h, id).map((m) => m.name), ...subscribers(h, name).map((m) => m.name)])];
+    const using = [...new Set([...SERVICE_TOOLS.flatMap((st) => missionsListing(h, st.toolId(name))).map((m) => m.name), ...subscribers(h, name).map((m) => m.name)])];
     if (using.length > 0 && body.alsoFromMissions !== true) {
       return fail(res, 409, `The account ${name} is used by ${using.join(', ')}. Choose "also remove it from these missions", or change those missions first.`, { missions: using });
     }
@@ -440,7 +484,7 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
       h.google.forget(name);
       await h.google.reload();
       const revokeText = r.revokeError === null ? 'Google revoked its access.' : `Google did not confirm the revoke: ${h.redact(r.revokeError)}. Remove the access of the app in your Google account settings.`;
-      record('google-disconnect', id, `Disconnected the Google account ${name}. ${revokeText} Its Keychain items and its file were removed.${unlisted.length > 0 ? ` Removed it from ${unlisted.join(', ')} first.` : ''}`);
+      record('google-disconnect', accountTarget(name), `Disconnected the Google account ${name}. ${revokeText} Its Keychain items and its file were removed.${unlisted.length > 0 ? ` Removed it from ${unlisted.join(', ')} first.` : ''}`);
       res.json({ ok: true, unlisted, revokeError: r.revokeError === null ? null : h.redact(r.revokeError) });
     } finally {
       busy.delete(name);

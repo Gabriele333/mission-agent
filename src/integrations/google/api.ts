@@ -1,6 +1,7 @@
 /**
  * The one function that sends a request to Google (§A.6). Every other part of the Google
- * integration calls Google through it: the sign-in, the token renewal, Gmail and Pub/Sub. It uses
+ * integration calls Google through it: the sign-in, the token renewal, Gmail, Pub/Sub and Google
+ * Calendar. It uses
  * `fetch` and no other package.
  *
  * The test variable MISSION_AGENT_GOOGLE_API sends every Google host to a fake server on this
@@ -13,13 +14,17 @@
 export const GOOGLE_API_VARIABLE = 'MISSION_AGENT_GOOGLE_API';
 
 /** The hosts of Google that the harness calls. */
-export const GOOGLE_HOSTS = ['accounts.google.com', 'oauth2.googleapis.com', 'gmail.googleapis.com', 'pubsub.googleapis.com'] as const;
+/** `www.googleapis.com` serves the Calendar API, at `/calendar/v3`. */
+export const GOOGLE_HOSTS = ['accounts.google.com', 'oauth2.googleapis.com', 'gmail.googleapis.com', 'pubsub.googleapis.com', 'www.googleapis.com'] as const;
 
 export const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 export const GMAIL_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 export const PUBSUB_BASE = 'https://pubsub.googleapis.com/v1';
+export const CALENDAR_BASE = 'https://www.googleapis.com/calendar/v3';
+/** The only paths that the harness calls on a host that serves many APIs. */
+const PATH_PREFIXES: Record<string, readonly string[]> = { 'www.googleapis.com': ['/calendar/v3/'] };
 
 /** How long one request may take, unless the caller says otherwise. */
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -52,6 +57,11 @@ export function googleUrl(url: string, base: string | undefined = googleTestBase
   if (u.protocol !== 'https:' || !(GOOGLE_HOSTS as readonly string[]).includes(u.hostname)) {
     throw new GoogleError(0, `The address ${u.protocol}//${u.hostname} is not a Google address that the harness calls.`);
   }
+  // www.googleapis.com serves many APIs. The harness calls only the Calendar API there.
+  const prefix = PATH_PREFIXES[u.hostname];
+  if (prefix !== undefined && !prefix.some((p) => u.pathname.startsWith(p))) {
+    throw new GoogleError(0, `The address https://${u.hostname}${u.pathname.split('/').slice(0, 3).join('/')} is not a Google address that the harness calls.`);
+  }
   if (base === undefined) return u.toString();
   return `${base}/${u.hostname}${u.pathname}${u.search}`;
 }
@@ -75,7 +85,7 @@ export class GoogleError extends Error {
 export type QueryValue = string | number | boolean | readonly string[] | undefined;
 
 export interface GoogleRequest {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** A Google address, such as `https://gmail.googleapis.com/gmail/v1/users/me/profile`. */
   url: string;
   /** The access token, sent as `Authorization: Bearer`. */
