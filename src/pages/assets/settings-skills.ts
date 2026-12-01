@@ -56,8 +56,8 @@ export const SETTINGS_SKILLS_JS = `'use strict';
     return el('span', { text: missions.map(function (m) { return m.name + (m.loaded ? '' : ' (not loaded)'); }).join(', ') });
   }
 
-  function skillDot(s) {
-    return s.problems.length === 0 ? ui.statusDot('ok', 'Valid. Missions can be given it.') : ui.statusDot('bad', 'Not valid: ' + s.problems.join(' '));
+  function skillDotInfo(s) {
+    return ui.libraryDotInfo(Object.assign({ kind: 'skill' }, s));
   }
 
   /** The warning about what the move from core/skills/ left in the old folder. */
@@ -71,14 +71,6 @@ export const SETTINGS_SKILLS_JS = `'use strict';
 
   // ------------------------------------------------------------ the list
 
-  function skillMenu(s, after) {
-    return ui.rowMenu(s.name, [
-      { text: 'Open', run: function () { shell.go(pageOf(s.name)); } },
-      s.problems.length === 0 ? { text: 'Share', run: function () { downloadShare(s).then(function (r) { say(r.ok ? 'ok' : 'bad', r.text); after(); }); } } : null,
-      { text: 'Delete', danger: true, run: function () { openDelete(s, after); } },
-    ]);
-  }
-
   async function drawList(node) {
     loading(node);
     const r = await MA.api('GET', '/api/settings/skills');
@@ -87,27 +79,26 @@ export const SETTINGS_SKILLS_JS = `'use strict';
       return;
     }
     const d = r.data;
-    const redraw = function () { drawList(node); };
-    const rows = d.skills.map(function (s) {
-      return el('tr', null, [
-        el('td', { className: 'name-cell' }, [
-          el('div', { className: 'name-line' }, [skillDot(s), shell.link(pageOf(s.name), s.name, 'strong-link')]),
-          s.problems.length > 0 ? el('div', { className: 'cell-text small error', text: s.problems.join(' ') }) : null,
-        ]),
-        td(el('span', { className: 'cell-text', text: s.description || '' })),
-        td(missionsNode(s.missions)),
-        ui.menuCell(skillMenu(s, redraw)),
-      ]);
+    const tiles = d.skills.map(function (s) {
+      return {
+        href: pageOf(s.name),
+        name: s.name,
+        iconKind: 'skill',
+        iconId: s.name,
+        dot: skillDotInfo(s),
+      };
     });
+    const countTitle = tiles.length + (tiles.length === 1 ? ' skill' : ' skills');
     MA.replace(node, [
       messageNode(),
       clashNode(d.clashes),
-      el('section', { className: 'card', id: 'skills-list' }, [
-        el('div', { className: 'card-head' }, [el('h2', { text: 'Skills' }), ui.newButton('skill', LIST + '/new')]),
-        el('p', { className: 'help', text: 'Skills that missions can be given. Each one is a folder in library/skills/ of the root folder, with a SKILL.md. A mission may use a skill only when you switch it on for that mission. A mission also has the skills in its own folder, which this page does not list.' }),
-        rows.length === 0 ? el('p', { className: 'muted', text: 'The library has no skill yet.' })
-          : ui.listTable([{ text: 'Skill' }, { text: 'Description' }, { text: 'Missions with access' }, { menu: true }], rows),
-      ]),
+      shell.card('skills-list', countTitle, [
+        tiles.length === 0 ? el('p', { className: 'muted', text: 'The library has no skill yet.' })
+          : ui.iconGrid(tiles),
+      ], {
+        info: ui.dotLegendInfo(null, 'Status dot colours'),
+        action: ui.newButton('skill', LIST + '/new'),
+      }),
     ]);
     message = null;
   }
@@ -189,21 +180,17 @@ export const SETTINGS_SKILLS_JS = `'use strict';
     });
     MA.replace(node, [
       el('p', null, shell.link(LIST, 'Back to the skills', 'quiet-link')),
-      el('section', { className: 'card', id: 'add-skill-new' }, [
-        el('h2', { text: 'New skill' }),
-        el('p', { className: 'help', text: 'The page writes library/skills/<name>/SKILL.md, with the name and the description at the top. The model reads the description to decide when to use the skill, and the text when it uses it.' }),
-        el('div', { className: 'field' }, [el('label', { htmlFor: 'skill-name', text: 'Name' }), name, el('p', { className: 'help', text: 'Lowercase letters and digits, with words joined by single hyphens.' })]),
-        el('div', { className: 'field' }, [el('label', { htmlFor: 'skill-description', text: 'Description' }), description, el('p', { className: 'help', text: 'One line: what the skill does and when to use it.' })]),
-        el('div', { className: 'field' }, [el('label', { htmlFor: 'skill-text', text: 'Text' }), text, el('p', { className: 'help', text: 'The steps that the model follows, in Markdown.' })]),
+      shell.card('add-skill-new', 'New skill', [
+        el('div', { className: 'field' }, [ui.labelInfo('skill-name', 'Name', 'Lowercase letters and digits, with words joined by single hyphens.'), name]),
+        el('div', { className: 'field' }, [ui.labelInfo('skill-description', 'Description', 'One line: what the skill does and when to use it.'), description]),
+        el('div', { className: 'field' }, [ui.labelInfo('skill-text', 'Text', 'The steps that the model follows, in Markdown.'), text]),
         result,
         el('div', { className: 'actions' }, create),
-      ]),
-      el('section', { className: 'card', id: 'add-skill-file' }, [
-        el('h2', { text: 'Add from a file' }),
-        el('p', { className: 'help', text: 'A file that another agent wrote with Share in Library, Skills. Its name ends in .skill.zip. It holds at most ' + limits.files + ' files and ' + MA.bytes(limits.bytes) + '. The page shows what is in it before anything is written. No mission gets the skill: you switch it on for each mission after.' }),
+      ], { info: 'The page writes library/skills/<name>/SKILL.md, with the name and the description at the top. The model reads the description to decide when to use the skill, and the text when it uses it.' }),
+      shell.card('add-skill-file', 'Add from a file', [
         el('div', { className: 'field' }, [el('label', { htmlFor: 'skill-file', text: 'Shared file' }), input]),
         fileResult,
-      ]),
+      ], { info: 'A file that another agent wrote with Share in Library, Skills. Its name ends in .skill.zip. It holds at most ' + limits.files + ' files and ' + MA.bytes(limits.bytes) + '. The page shows what is in it before anything is written. No mission gets the skill: you switch it on for each mission after.' }),
     ]);
   }
 
@@ -249,13 +236,25 @@ export const SETTINGS_SKILLS_JS = `'use strict';
     const s = d.skill;
     const tabs = TABS.filter(function (x) { return x[0] !== 'share' || s.problems.length === 0; });
     const current = tabs.some(function (x) { return x[0] === tab; }) ? tab : 'text';
+    const tabEntry = tabs.find(function (x) { return x[0] === current; });
+    if (shell.crumbs) {
+      const trail = [{ text: s.name, path: pageOf(s.name) }];
+      if (shell.route().rest.length > 1 && tabEntry) trail.push({ text: tabEntry[1] });
+      shell.crumbs(trail);
+    }
     const body = el('div');
     const redraw = function () { drawSkill(node, name, current); };
     MA.replace(node, [
       el('p', null, shell.link(LIST, 'Back to the skills', 'quiet-link')),
       messageNode(),
-      shell.card('skill-facts', s.name, [
-        el('p', { className: 'summary-line' }, [skillDot(s), el('span', { text: s.problems.length === 0 ? 'Valid.' : 'Not valid.' })]),
+      el('section', { className: 'card', id: 'skill-facts' }, [
+        ui.itemHead({
+          iconKind: 'skill',
+          iconId: s.name,
+          title: s.name,
+          dot: skillDotInfo(s),
+          statusWord: s.problems.length === 0 ? 'Valid' : '',
+        }),
         s.description ? el('p', { text: s.description }) : null,
         el('p', null, ['A skill of the library, in ', el('code', { text: 'library/skills/' + s.name + '/' }), ', with ' + s.files + ' file(s), ' + MA.bytes(s.bytes) + '.']),
         s.problems.length > 0 ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [el('span', { text: 'No run gets the skill until this is corrected:' }), el('ul', null, s.problems.map(function (x) { return el('li', { text: x }); }))]) : null,
@@ -295,19 +294,17 @@ export const SETTINGS_SKILLS_JS = `'use strict';
       redraw();
     } } });
     MA.replace(body, shell.card('skill-text', 'Text', [
-      el('p', { className: 'help', text: 'The whole SKILL.md. It starts with the front matter: a line ---, the lines name: ' + s.name + ' and description: ..., and a line ---. The page checks it, and its size of at most ' + MA.bytes(d.limits.textBytes) + ', before it saves.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: 'skill-text', text: 'SKILL.md' }), area]),
       errors,
       el('div', { className: 'actions' }, save),
-    ]));
+    ], { info: 'The whole SKILL.md. It starts with the front matter: a line ---, the lines name: ' + s.name + ' and description: ..., and a line ---. The page checks it, and its size of at most ' + MA.bytes(d.limits.textBytes) + ', before it saves.' }));
   }
 
   function drawFiles(body, d) {
     const rows = d.fileList.map(function (f) { return el('tr', null, [td(el('code', { text: f.path })), td(MA.bytes(f.size), 'num')]); });
     MA.replace(body, shell.card('skill-files', 'Files', [
-      el('p', { className: 'help', text: 'The files of the folder. A mission that has the skill can read them, and cannot change them. Add or change a file other than SKILL.md in the folder itself.' }),
       ui.listTable([{ text: 'Path' }, { text: 'Size', num: true }], rows),
-    ]));
+    ], { info: 'The files of the folder. A mission that has the skill can read them, and cannot change them. Add or change a file other than SKILL.md in the folder itself.' }));
   }
 
   function drawAccess(body, d, redraw) {
@@ -331,25 +328,23 @@ export const SETTINGS_SKILLS_JS = `'use strict';
       ]);
     });
     MA.replace(body, shell.card('skill-access', 'Access', [
-      el('p', { className: 'help', text: 'On: the mission may use the skill. Off: it cannot, and its runs do not see it. Each change is saved at once, and a run in progress follows it.' }),
       s.problems.length > 0 ? el('p', { className: 'help', text: 'The skill is not valid, so it cannot be switched on. It can be switched off.' }) : null,
       rows.length === 0 ? el('p', { className: 'muted', text: 'No mission is loaded.' }) : ui.listTable([{ text: 'Mission' }, { text: 'Access' }], rows),
       d.notLoaded.length > 0 ? el('p', { className: 'help', text: 'These manifests list the skill, and do not load now: ' + d.notLoaded.map(function (m) { return m.name; }).join(', ') + '.' }) : null,
-    ]));
+    ], { info: 'On: the mission may use the skill. Off: it cannot, and its runs do not see it. Each change is saved at once, and a run in progress follows it.' }));
   }
 
   function drawShare(body, d) {
     const s = d.skill;
     const result = el('div');
     MA.replace(body, shell.card('skill-share', 'Share', [
-      el('p', { className: 'help', text: 'One zip file, ' + s.name + '.skill.zip, with every file of the skill. Another agent adds it in Library, Skills. The file says nothing about which missions have the skill here.' }),
       el('button', { type: 'button', text: 'Download the shared file', on: { click: async function () {
         MA.replace(result, el('p', { className: 'muted', text: 'Writing the shared file.' }));
         const r = await downloadShare(s);
         MA.replace(result, el('p', { className: r.ok ? 'good' : 'error', attrs: { role: r.ok ? 'status' : 'alert' }, text: r.text }));
       } } }),
       result,
-    ]));
+    ], { info: 'One zip file, ' + s.name + '.skill.zip, with every file of the skill. Another agent adds it in Library, Skills. The file says nothing about which missions have the skill here.' }));
   }
 
   function drawDelete(body, d) {
@@ -367,12 +362,14 @@ export const SETTINGS_SKILLS_JS = `'use strict';
 
   window.MAS.sections['library/skills'] = {
     title: 'Skills',
-    description: 'The skills that missions can be given: texts that the model reads and follows when a task fits. A mission may use a skill only when you switch it on for that mission. You act in person here: no model takes part. A change applies at once.',
+    description: 'The skills in library/skills/ of the root folder, each with a SKILL.md that the model reads and follows when a task fits. A mission may use a skill only when you switch it on for that mission. A mission also has the skills in its own folder, which this page does not list. You act in person here: no model takes part. A change applies at once.',
     mount: function (node, rest, s) {
       shell = s;
       if (rest.length === 0) drawList(node);
-      else if (rest[0] === 'new') drawAdd(node);
-      else drawSkill(node, rest[0], rest[1] || 'text');
+      else if (rest[0] === 'new') {
+        if (shell.crumbs) shell.crumbs([{ text: 'New' }]);
+        drawAdd(node);
+      } else drawSkill(node, rest[0], rest[1] || 'text');
     },
   };
 })();

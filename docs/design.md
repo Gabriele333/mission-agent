@@ -1182,6 +1182,9 @@ Memory uses the SDK's auto memory: a folder of markdown notes with a `MEMORY.md`
 
 ```
 agent.yaml             ← the agent configuration (§A.1); it holds no secret value
+appearance/            ← local page appearance settings and logo (chapter 5.8); no run can read here
+  appearance.json      ← theme, logo shape and logo file name, mode 0600
+  logo.<ext>           ← uploaded logo image (png, jpg or webp), mode 0600
 backups/               ← copies of memory, made before the pass changes it (§I.2); no run can read here
   update/              ← copies of the root folder, made before an update (chapter 7.4)
 core/                  ← shared by every mission; no run can write here
@@ -1448,15 +1451,15 @@ Example: the proposal list contains "The user prefers short replies". The user a
 
 ### J Local pages
 
-The harness serves two local web pages. In the Settings page the user sets up the agent and manages it: its missions, its connections, its configuration, and the views of its cost and its record ([chapter 5](#5-settings-page)). In the dashboard the user monitors the agent ([chapter 6](#6-dashboard)). Both are plain code. They start no run and call no model. They have no storage of their own, except the record of changes in the database (§E.2.2). They read the agent configuration file (§A.1), the mission folders (§E.2.3), the logbook database, which also holds the harness state (§E.2.2), and the tools and triggers in the harness (§A.5, §B.2).
+The harness serves two local web pages. In the Settings page the user sets up and manages the agent ([chapter 5](#5-settings-page)). In the dashboard the user monitors the agent ([chapter 6](#6-dashboard)). Both are plain code. They start no run and call no model. Their own storage is the record of changes in the database (§E.2.2) and the `appearance/` folder in the agent's root. They read `agent.yaml` (§A.1), the mission folders (§E.2.3), the database (§E.2.2), and the tools and triggers in the harness (§A.5, §B.2).
 
 #### J.1 Settings page
 
-The Settings page writes the agent configuration file (§A.1), the credentials in the Keychain (§A.5), the missions' manifests (§A.4), the memory files (§E.2.3), the user's own tools in `library/tools/` (chapter 7.6) and the connections of MCP servers in `library/mcp-servers/` (§A.5). It installs the service that starts the harness (§H), restarts it when the user asks, and pauses and resumes the agent. It also shows the cost and the record of the agent. It is specified in [chapter 5](#5-settings-page).
+The Settings page writes `agent.yaml` (§A.1), the appearance files in `appearance/` (chapter 5.8), credentials in the Keychain (§A.5), mission manifests (§A.4), memory files (§E.2.3), own tools in `library/tools/` (chapter 7.6), library skills in `library/skills/` (§A.3), MCP connections in `library/mcp-servers/` (§A.5), and integration accounts in `library/integrations/` (§A.6, §A.7). It installs the service (§H), restarts it when asked, and pauses or resumes the agent. It also shows the cost and the record of the agent. It is specified in [chapter 5](#5-settings-page).
 
 #### J.2 Dashboard
 
-The dashboard shows the state of the agent. It changes nothing in the agent. Its only two buttons check for a newer release and start an update, which the maintenance program then does (chapter 7.5). It is specified in [chapter 6](#6-dashboard).
+The dashboard shows a summary grid of the agent's state. It changes nothing in the agent. Its only two actions check for a newer release and start an update, which the maintenance program runs (chapter 7.5). It is specified in [chapter 6](#6-dashboard).
 
 #### J.3 Rules
 
@@ -1476,9 +1479,11 @@ The dashboard shows the state of the agent. It changes nothing in the agent. Its
 - A user can reach the pages from another computer through an SSH tunnel, with a forwarded port equal to the harness's port. `mission-agent dashboard --no-open` prints the address to open there. The page then survives a restart too, because the port stays the same. A harness started in the SSH session opens nothing (see above). A harness started by the service on the agent's computer opens its dashboard on that computer's screen, not through the tunnel.
 - Neither page shows the value of a credential. A value goes straight to the Keychain (§A.5).
 - The dashboard changes no file, no setting and no mission. Its two buttons for releases are page routes behind the token, like those of the Settings page. No tool of the agent can reach a page route.
-- Every route that changes something is a POST request behind the token or a page session, with a JSON body. The routes that read a shared zip file also take its raw bytes, with the type `application/zip` (5.2). A browser asks the server first before another site sends that type. The harness sends no header that allows another site, and it checks the Origin of the request as for any change. The harness checks the Host of every request and the Origin of every request that changes something, whether it carries the token or a page session. Each page shows every text as text, never as HTML, and the content policy of the page allows no script but the page's own files.
+- Every route that changes something is a POST request behind the token or a page session, with a JSON body. The routes that read a shared zip file take raw `application/zip` bytes (5.2). The logo upload route takes raw image bytes up to 2 MB and checks the image type from its first bytes (5.8). A browser asks the server first before another site sends non-simple types. The harness sends no header that allows another site, and it checks the Origin of every changing request. It checks the Host of every request, whether it carries the token or a page session. Each page sets text with `textContent`, never as HTML. The content policy allows no script or style outside the page's own files.
+- The HTML shell of each page receives `data-theme="light"` or `data-theme="dark"` on `<html>` when the user picks a fixed theme, and no attribute for `system`. This avoids a theme flash without an inline script.
+- The top bar of every page holds one element: `<nav aria-label="Breadcrumb"><ol>...</ol></nav>`. Separators are drawn in CSS and hidden from screen readers.
 - Three things never pass through a model: the check of the sender, a command and the answer to an approval (§B.1, §G). A change made in the Settings page does not pass through a model either.
-- The progress page of an update is served by the maintenance program, not by the harness, because the update stops the harness (chapter 7.5). It follows the same rules: 127.0.0.1 only, its own token, the same checks of the request, and the same strict policy for the content of the page. It has no page sessions: its cookie holds its own token, and it ends with the page.
+- The progress page of an update is served by the maintenance program, not by the harness, because the update stops the harness (chapter 7.5). It follows the same rules: 127.0.0.1 only, its own token, the same request checks, the same strict content policy, and the same theme read from `appearance/appearance.json` with Node built-in modules only. It has no page sessions: its cookie holds its own token, and it ends with the page. Its breadcrumb trail is the single item "Update" with no link.
 - The harness program has three commands that connect to the harness. `settings` and `dashboard` open their page in the browser, with the token. `setup` is another name for `settings`. `chat` opens the terminal chat (§F.1). A fourth command, `end-page-sessions`, ends every page session. It asks the harness when the harness runs, and writes the database when it does not.
 - The `secret` commands write to the Keychain directly (§A.5), so they work when the harness is stopped.
 - The agent's root folder is `~/mission-agent` by default. Every command accepts another path. The service that starts the harness records the path (§H).
@@ -1769,27 +1774,39 @@ model: claude-fable-5-2                 # the most capable model: it decides wha
 
 The Settings page is a local web page served by the harness (§J). The user sets up the agent there the first time, and manages it later: its missions, its connections, its cost, its record and its configuration. The `settings` command of the harness program opens it in the browser. `setup` is another name for that command, and the address `/setup` leads to the page.
 
-The page has a side bar with its sections, in this order: Missions and Memory, then a group named Library with its own icon, then Cost center and Audit, then a group named Admin, marked with a shield. The Library group holds three pages: Tools, MCP servers and Integrations (5.4, 5.5). The Admin group holds four pages: Agent, Models and limits, Computer and Version (5.8). Each section and each page of a group has its own address and its own icon: `/settings/missions`, `/settings/memory`, `/settings/library/tools`, `/settings/library/mcp`, `/settings/library/integrations`, `/settings/cost`, `/settings/audit`, `/settings/admin/agent`, `/settings/admin/models`, `/settings/admin/computer` and `/settings/admin/version`. The address `/settings/admin` opens Agent. One mission has the address `/settings/missions/<id>`, the memory of one mission `/settings/memory/<id>`, one note `/settings/memory/<id>/<note file>`, the views of the memory `/settings/memory/model/<id>`, `/settings/memory/search` and `/settings/memory/edit` (5.3), one tool `/settings/library/tools/<name>`, where the name is the tool's id without `tool:`, one connected MCP server `/settings/library/mcp/<name>`, where the name is the connection's name, and the form that connects one `/settings/library/mcp/new`. The addresses of version 0.2.9 still open the same pages: `/settings/tools`, `/settings/tools/<name>`, `/settings/integrations`, `/settings/integrations/mcp` and `/settings/integrations/mcp/<name>`. The address `/settings` opens Missions, or the first setup on a new agent (5.1). On a wide window the side bar is a column on the left. On a narrow window it is one row above the content, and it scrolls sideways. Each section has a title and cards of a fixed largest width.
+The top bar of the page holds a breadcrumb trail. The first item is always "Dashboard" and links to `/dashboard`. "Settings" links to `/settings`. "Library" links to `/settings/library/tools` and "Admin" links to `/settings/admin/agent`. Every item except the last opens in place, and the last item has `aria-current="page"`. Sections supply display names for items such as missions, tools and accounts. During first setup, the trail is "Dashboard / Settings / First setup".
+
+The side bar has two groups and one bottom item. The first group is labelled "Operate" and holds Missions, Memory, Cost center and Audit. A thin line separates it from the second group, "Library", which holds Tools, Skills, MCP servers and Integrations (5.4, 5.5). At the bottom edge of the side bar, below a thin line, sits one "Admin" item with a shield icon. On a wide window the side bar is a sticky column as tall as the window. On a narrow window it is one sideways-scrolling row above the content, with Admin as the last item.
+
+Each section has its own address: `/settings/missions`, `/settings/memory`, `/settings/cost`, `/settings/audit`, `/settings/library/tools`, `/settings/library/skills`, `/settings/library/mcp`, `/settings/library/integrations`, `/settings/admin/agent`, `/settings/admin/models`, `/settings/admin/computer` and `/settings/admin/version`. The address `/settings/admin` opens Agent. The Admin side bar item stays marked current on all four Admin addresses. Sub-pages use `/settings/missions/<id>`, `/settings/memory/<id>`, `/settings/memory/<id>/<note file>`, `/settings/memory/model/<id>`, `/settings/memory/search`, `/settings/memory/edit`, `/settings/library/tools/<name>`, `/settings/library/skills/<name>`, `/settings/library/mcp/<name>`, `/settings/library/mcp/new`, `/settings/library/integrations/login`, `/settings/library/integrations/telegram`, `/settings/library/integrations/credentials`, `/settings/library/integrations/google/<name>` and `/settings/library/integrations/x/<name>`. Older addresses from version 0.2.9 (`/settings/tools`, `/settings/integrations`, `/settings/integrations/mcp`) still open the matching pages. `/settings` opens Missions, or first setup on a new agent (5.1).
+
+Each section shows one `<h1>` page title with a small round "i" info control next to it for the section's description. Cards, headings, and field labels use the same info control for background notes, file locations, defaults, ranges, and terminal commands. The top status bar keeps the status pill and state ("The agent is running.") and puts "A new value applies from the next run." inside an info control next to it. The info panel opens on hover, focus, or click and closes on Escape, on a click outside, or when its button leaves the document. Only one info panel stays open at a time. Errors, warnings, current states, required steps, field labels, destructive consequences, and consent text stay visible on the page.
 
 Every change in the page is made by the user in person, behind the token or a page session of the local server (§J.3). No model takes part, and no approval request is made. The page uses the same code as the commands and the mission admin's registry tool, so a change made here is checked in the same way (§A.4, §B.1). Each change writes one row in the record of changes (§E.2.2).
 
 A new value applies from the next run. A change to the agent name, to the core system prompt or to the paragraph about saving notes reaches every mission at its next run, in the same session (§C.3). If the configuration file is edited by hand and becomes invalid, the page shows the error and the harness keeps the last valid values (§H).
 
-**The lists.** Every list of the page has the same parts: the missions (5.2), the notes of a mission (5.3), the tools (5.4) and the MCP servers (5.5). The dashboard is not one of them (chapter 6).
+**Lists and icon grids.** Missions (5.2) and mission notes (5.3) use tables with row menus. The four Library pages (Tools, Skills, MCP servers, and Integrations; 5.4, 5.5) use responsive icon grids. The dashboard is neither (chapter 6).
 
-- A dot before the name shows the state. Its colours are the ones of the progress page: green for a state that works, amber for a state that waits, red for a problem and grey for a state that is off. The dot has a text that names the state in words, so the colour is never the only sign. The page shows the text when the pointer is on the dot and when the dot has the focus. A screen reader reads it as the label of the dot. A dot of a run in progress has a ring, which does not move when the system asks for reduced motion. The table below gives the colour of each state. A note has no dot.
-- A shield after the name marks a part that comes with the program: a system mission or a tool of the harness. Its text says so.
-- "+ New" adds a row. Its label names the list: "New mission", "New tool", "New MCP server" or "New note". "Add a timer" in the mission form keeps its name, because it adds a part of a form, not a row.
-- A menu at the end of each row holds the actions of the row. Its button shows three dots and is labelled "Actions for" and the name of the row. Enter or Space opens the menu, the arrow keys move in it, and Escape closes it and gives the focus back to its button. A click outside closes it. Only one menu is open at a time. Delete is the last item, after a line, in red. A part of the program has only the items that apply to it.
-- A change that cannot be undone asks first in a dialog of the page. Its focus starts on Cancel, and Escape cancels. Delete of a mission, a tool or a server asks the user to type its name, and its button stays disabled until the typed text is the name. Delete of a note and Archive ask with a plain question. A change that can be undone in one step, such as Freeze, acts at once, and the list shows the new state.
+- Tables (Missions and notes) keep "+ New", the shield on system missions, and the three-dot row menu at the end of each row. Enter or Space opens the menu, arrow keys move in it, Escape closes it and returns focus to its button, and a click outside closes it. Delete is the last item, after a line, in red. A note has no status dot.
+- Library icon grids show one tile per item: a 48 px icon on a 72 px rounded tile, a status dot at its lower-right corner, a name truncated to two lines (full name in the accessible name), and an optional short muted subtitle. The whole tile is one link that opens the item's page in place. Brand icons for Gmail, Google Calendar, Google Drive, Google, X, Telegram, Claude, and MCP sit on a neutral tile surface that works in both themes; other tools, skills, and credentials use crisp line icons. Each SVG is `aria-hidden="true"`. Actions live on the item's page, which shows a larger icon with its status dot and status text in the head.
+- Library tiles and item heads use a five-state status dot, with accessible text on every dot and one info legend in the head of each Library grid page:
+  - Green (`ok`): works and at least one mission uses it (or active model login, connected Telegram, or all required credentials present).
+  - Light grey (`ready`): ready to use, no mission uses it yet.
+  - Dark grey (`off`): not configured, disabled, archived, or an empty placeholder tile.
+  - Amber (`warn`): waits for something before it works (a restart, reading MCP tools, account sign-in, Telegram pairing, or an unchecked model login).
+  - Red (`bad`): broken, blocked, sign-in ended, or model login not ready.
+- A change that cannot be undone asks first in a dialog of the page. Its focus starts on Cancel, and Escape cancels. Delete of a mission, a tool, a skill, an MCP server, or disconnecting an account asks the user to type its name, and the button stays disabled until the text matches. Delete of a note and Archive ask with a plain question.
 
-The page says Delete for a mission, a tool, a server and a note. The routes of the harness keep their names, such as `/remove`.
+The page says Delete for a mission, a tool, a skill, a server and a note. The routes of the harness keep their names, such as `/remove`.
 
-| List | Green | Amber | Red | Grey |
-| --- | --- | --- | --- | --- |
-| Missions | active, or a run in progress (with the ring) | frozen | | archived |
-| Own tools | loaded | waits for a restart | broken | archived |
-| MCP servers | enabled and working | enabled, tools not read yet | enabled with an error, or a file that cannot be used | disabled |
+| Page | Green | Light grey | Dark grey | Amber | Red |
+| --- | --- | --- | --- | --- | --- |
+| Missions | active, or running (with ring) | | archived | frozen | |
+| Tools | loaded and in use | loaded, unused | archived | waits for restart, or account not signed in | broken or blocked |
+| Skills | valid and in use | valid, unused | | | invalid |
+| MCP servers | ready and in use | ready, unused | disabled | tools not read yet | error or broken file |
+| Integrations | active login, connected Telegram, ready account in use, or all credentials present | ready account unused, paired Telegram not running, or no credentials needed | placeholder, unconfigured Telegram, or missing credentials | account not signed in, pairing in progress, or login not checked | broken file, error, sign-in ended, or login not ready |
 
 ### 5.1 First setup
 
@@ -1925,12 +1942,14 @@ The Library group holds what the user adds to the agent for the missions to use,
 
 The page Tools lists the own tools and the tools that come with the harness, and manages the user's own tools (chapter 7.6). The user adds an own tool in person, from a folder on this computer or from a shared file. The page has no code editor. No model can add or change a tool, the mission admin included (§4.2).
 
-**The list.** Each tool has one row: its id with the dot of its state, its operations with their action ids and their marks, read or change (§A.5), its credentials with whether a value is present, the missions that have access to it, and its menu. There are three kinds, each in its own list: an own tool, with "+ New", a tool that comes with the harness, which has the shield, and an integration, such as the Gmail tool or the Google Calendar tool of a Google account (§A.6). The row of an integration leads to the page of its account, and its dot says whether the account is signed in or its tool is blocked. The connected MCP servers have their own page (5.5). The menu of an own tool holds Open, Share, Transfer, Archive or Restore, and Delete. The menu of a tool of the harness holds Open only. The state of an own tool is one of four, and the row shows the reason only for a broken tool:
+**The grid.** Active tools appear in one icon grid: own tools, tools that come with the harness, and integration tools (such as Gmail, Google Calendar, Google Drive, and X posts). "+ New" sits in the head next to the status dot legend. Clicking a tile opens the tool's page, or the account's page for an integration tool. Archived own tools appear below active tools under an "Archived" heading in a muted grid. Connected MCP servers have their own page (5.5). Each tool's page shows its larger icon, status dot, status text, shield (for built-in tools), description, operations, and tabs: Access, plus Credentials, Share and transfer, Archive (labelled Restore when archived), and Delete for own tools. The state of an own tool is one of four:
 
 - Loaded: the harness loaded it at its start, and its folder has not changed since.
 - Waits for a restart: its folder was added, changed, archived or deleted after the start.
-- Broken: the harness refused it at its start. The row gives the reason.
+- Broken: the harness refused it at its start. The tool page gives the reason.
 - Archived: its folder is in `archive/tools/`.
+
+**Triggers.** Below the tools grid sits a read-only Triggers card. It shows a compact table of every registered trigger, the missions subscribed to it, and the credentials it requires.
 
 **When a change takes effect.** The harness loads own tools only at its start (chapter 7.6). A change to an own tool's folder therefore waits for a restart, and the page says so. A change to the missions that list a tool, or to a credential, applies from the next run, like any change of a manifest. When the harness runs as the service, the page offers "Restart the agent". The restart is refused while a run is in progress, and the page names the missions that run. The page asks first when approvals wait, because a restart cancels them (§G). The restart asks launchd to stop the harness and to start it again (§H). The new harness has a new token, so the user opens the page again with the `settings` command. When the harness runs in a terminal, the page says to stop it with Ctrl+C and to start it again.
 
@@ -1959,7 +1978,7 @@ The page Tools lists the own tools and the tools that come with the harness, and
 
 **The page Skills.** The page Skills manages the skill library, `library/skills/` (§A.3). The user acts in person. No model can add, change or remove a skill of the library, the mission admin included (§4.2).
 
-- *The list.* Each skill has one row: its name, its description, its problems when it is not valid, the missions whose manifest lists it, and a menu with Open, Share and Delete. A skill that the move of version 0.2.11 left in `core/skills/` because its name was taken is named above the list (§E.2.3).
+- *The grid.* Each skill appears as a tile with its document icon, five-state status dot, and name. "+ New" sits in the head next to the status dot legend. Clicking a tile opens the skill page with its description, problems when invalid, and tabs for Access, Text, Files, Share, and Delete. A skill left in `core/skills/` by the move of version 0.2.11 is named above the grid (§E.2.3).
 - *New.* A form takes the name, the description and the text of the skill. The page writes `SKILL.md` with the front matter. It refuses a name that is taken or not a skill name, and a description that is empty or more than one line. The new skill reaches no mission until the user switches it on.
 - *Add from a file.* The user chooses a file made by Share, `<name>.skill.zip`. Before anything is written, the page shows the name, the description, the whole `SKILL.md`, the list of files with their sizes, and each problem. It warns that a skill is text that the model will read and follow, and that its files may hold scripts, so the user adds only a skill that they trust. A skill whose name the library has already is refused: nothing is replaced. The copy is made in `state/` first and then moved, so a failed copy leaves no half folder.
 - *Text and files.* The tab Text edits the whole `SKILL.md`. The page checks the front matter and the size before it saves. The tab Files lists the files of the skill. The page edits no other file. A change applies from the next run of each mission that has the skill.
@@ -1971,13 +1990,13 @@ Each change writes one row in the record of changes, with the section `skills`.
 
 ### 5.5 MCP servers and integrations
 
-The page Integrations of the Library group has one card for each connection of the agent, with its state:
+The page Integrations of the Library group (`/settings/library/integrations`) shows an icon grid with one tile for each connection and one "Connect an account" button in the head offering "Google account" and "X account":
 
-- The model login (§A.5): the user's own Claude plan or an API key. For a plan, the card starts Anthropic's own sign-in program and shows the command for a terminal. For a key, it stores the key in the Keychain.
-- Telegram: the three stages of the first setup (5.1), the pairing of another account, and "Stop using Telegram", which forgets the account. The bot token stays in the Keychain until the user deletes it.
-- The credentials: each credential that the harness requires (§A.5), with its id and whether a value is present. The user can set, replace or delete a value. A value goes to the Keychain only, and the page never shows it. Below them, the Keychain items of the Google accounts and of the X accounts: the refresh token of each account and its client secret when there is one, with whether a value is present. The sign-in writes these items, so there is no field to type one. `mission-agent secret list` prints the same list.
-
-- Google accounts (§A.6): one row for each account, with the dot of its state, its name, its address, its services with their levels, the missions that use it, and its menu: Open, Sign in again and Disconnect. "+ New" opens the form of a new account. The label of the card counts only the accounts that are ready, such as "1 connected, 1 not signed in".
+- Model login (`/settings/library/integrations/login`, §A.5): opens the model login page for the user's Claude plan or an API key. For a plan, the page starts Anthropic's own sign-in program and offers the terminal command. For a key, it stores the key in the Keychain.
+- Telegram (`/settings/library/integrations/telegram`): opens the Telegram page with the three stages of first setup (5.1), pairing another account, and "Stop using Telegram". The bot token stays in the Keychain until the user deletes it.
+- Google accounts (§A.6): one tile per account (opening `/settings/library/integrations/google/<name>`). When no Google account exists, one "Google" placeholder tile in the dark-grey "not configured" state opens `/settings/library/integrations/google/new`. A broken account file shows a red dot and still opens so the user can see the error and disconnect it.
+- X accounts (§A.7): one tile per account (opening `/settings/library/integrations/x/<name>`). When no X account exists, one "X" placeholder tile in the dark-grey "not configured" state opens `/settings/library/integrations/x/new`. A broken account file shows a red dot and still opens so the user can disconnect it.
+- Credentials (`/settings/library/integrations/credentials`): opens the Credentials page listing every credential required by the harness (§A.5), with set, replace, and delete controls, plus the Keychain items of Google and X accounts (read-only status, no input fields). `mission-agent secret list` prints the same list.
 
 **A new Google account.** The form asks for the name, the client id, the client secret, which may be empty, the level of each service, and whether to use real-time push, with the project id and the names of the topic and the subscription. It shows the return address of this agent, and says to create the client with the type "Desktop app". It refuses a name that is taken: by another account, or by a tool whose id would be the same, such as an own tool `tool:gmail_<name>` or `tool:calendar_<name>`. Save writes the file and the client secret, and the page then offers "Sign in". When the page is open at `localhost` and not at `127.0.0.1`, it says that the sign-in needs `127.0.0.1`, because the session of the page belongs to one address.
 
@@ -1991,7 +2010,7 @@ The page Integrations of the Library group has one card for each connection of t
 
 Each change writes one row of the record of changes, with the section `integrations` and the account's name, never a value.
 
-**X accounts.** The card "X accounts" is beside the card of the Google accounts (§A.7). It has one row for each account, with the dot of its state, its name, its user name, its level, the estimate of the month against the limit, the missions that use it, and its menu: Open, Sign in again and Disconnect. "+ New" opens the form of a new account. A sign-in that X sends back with a state that this agent does not know shows a line on this card.
+**X accounts.** Each connected X account has its own tile on the Integrations grid (§A.7), with its status dot, name, and user name. A sign-in that X sends back with an unknown state shows an alert banner above the grid.
 
 **A new X account.** The form shows the return address of this agent, which the app at X must list exactly, and says that it changes when the port changes. It asks for the name, the client id, the client secret, which is empty for a Native App, the level, "This account can post long texts", the spending limit in dollars a month, the minutes between two checks with the sentence that each returned post costs a read, "I own the developer app", and the price table with the date of the default prices and the sentence that X sets them.
 
@@ -2002,7 +2021,7 @@ Each change writes one row of the record of changes, with the section `integrati
 - Edit: the client id, the client secret, and the fields of the form. A higher level needs a new sign-in. A lower level asks to confirm, names the missions, and removes their access to the operations that go.
 - Disconnect: the user types the name of the account (§A.7).
 
-**MCP servers.** The page MCP servers of the Library group lists the servers that the user connected (§A.5), and "+ New" connects one. The list shows each connection with the dot of its state and its name, its kind (a command or an address), its number of tools, the missions that list it, and its menu. The state is one of these: ready, when the tools were read with no error since, which is green; an error, with the last error of a read or of a run, which is red; not read yet, which is amber; disabled, which is grey; or broken, when its file is invalid or its id is taken, which is red. The text of the dot gives the error. The menu holds Open, Enable or Disable, and Delete. A broken file has no Enable or Disable, because the page cannot read it.
+**MCP servers.** The page MCP servers of the Library group shows an icon grid of connected servers (§A.5), with "+ New" and the status dot legend in the head. Each tile shows the MCP icon, five-state status dot, connection name, and kind (`command`, `address`, or `broken`). Clicking a tile opens the server's page. A broken file still opens so the user can read the error and delete the file.
 
 **Connect a server.** A form asks for the name, then for a command with its arguments and the names of its variables, or for an address and the names of its headers. It shows three warnings before the user saves:
 
@@ -2020,7 +2039,7 @@ It also says that a server that needs a sign-in in a browser is not supported in
 - Edit: the command and its arguments, or the address, and the names of the variables or headers. A change of a command asks for the typed name again. After a change, the page reads the tools again.
 - Delete: the user types the name to confirm. Delete is refused while a mission lists the tool, unless the user chooses "also remove it from these missions". The page then removes it from those manifests first. The values of the credentials stay in the Keychain until the user deletes them.
 
-Disable and enable are buttons at the top, and items of the menu in the list. Disable asks first in a dialog when a mission lists the server. A disabled server is kept with its list of tools and its marks. A mission that lists it does not start a run, and says why.
+Disable and enable are buttons in the head of the server's page. Disable asks first in a dialog when a mission lists the server. A disabled server is kept with its list of tools and its marks. A mission that lists it does not start a run, and says why.
 
 Every change takes effect at the next run, with no restart (§A.5). Each change writes one row of the record of changes, with the connection's name and the names of the variables or headers, never a value. A description or a name that a server gave is text from outside: the page shows it as text, and the harness redacts it before a log line or a row of the record.
 
@@ -2043,7 +2062,7 @@ The Audit section has two parts. It changes nothing.
 **Log.**
 
 - The runs, with filters for the mission, the outcome, the period and a text. A run opens to show its input, the tools called, the tokens, the cost, its timing, its error and its final text.
-- The approvals: those that wait, and how past requests ended, as the database keeps them (§E.2.2).
+- The approvals: those that wait (showing the tool name under the action, and the gate note and redacted input cut at 600 characters inside a `<details>` element), and how past requests ended, as the database keeps them (§E.2.2).
 - The record of changes (§E.2.2).
 - The last 200 lines of the harness's log file, after the redactor (§A.5). The page reads the file only when it is a regular file in `state/logs/`, where the service writes it (§H).
 
@@ -2056,14 +2075,15 @@ The Audit section has two parts. It changes nothing.
 
 ### 5.8 Admin
 
-The Admin group holds the configuration of the agent and the service, on four pages:
+The Admin page shows four tabs at its top: Agent, Models and limits, Computer and Version. Their addresses stay `/settings/admin/agent`, `/settings/admin/models`, `/settings/admin/computer` and `/settings/admin/version`. `/settings/admin` opens Agent.
 
-- Agent, at `/settings/admin/agent`: the agent name, the default surface, the core system prompt and the paragraph about saving notes. It shows how to reach the agent: the terminal command and the Telegram bot. It also has pause and resume, which do what the `/pause` and `/resume` commands do (§B.1), with the same code. Its part Pages has `open_dashboard_at_start` (§A.1), and the button "End every page session" (§J.3). The button ends the session of this page too, so the page then says to open it again with the `settings` command. It writes one row in the record of changes.
-- Models and limits, at `/settings/admin/models`: the default model and effort, the triage model and effort, `keep_chat_process_ready` (§3.3), and every limit in the table of §A.1. Emptying a box goes back to its default.
-- Computer, at `/settings/admin/computer`: the service, with its state, what its file holds and the install (§H). Then the checks of the computer's settings (§H), read again every minute. For a check that is not in order it shows what to change and the command, and it can open System Settings at that place. The page itself changes no setting of the computer. A check that every agent needs and that is not in order is also named at the top of every page, with a link to this page.
-- Version, at `/settings/admin/version`: the installed version and the newest release, with the buttons "Check for updates" and "Install version X", as in the dashboard (chapter 6).
+- Agent (`/settings/admin/agent`) starts with the Appearance card. The user can upload a PNG, JPEG or WebP logo up to 2 MB, remove it, choose the logo shape (Circle, Square or Squircle), and choose the theme (Same as the system, Light or Dark). Theme and shape apply at once without a reload. Appearance is stored in `appearance/appearance.json` and `appearance/logo.<ext>` with mode 0600, outside `agent.yaml`. The server checks the image format from its first bytes and refuses SVG and other types. `GET /pages/agent-logo` serves the stored logo with `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. With no logo, the pages draw the agent's initial on a tile in the accent colour. Every shape draws a 1 px `--line-strong` ring around the avatar (for squircle, via an outer clipped wrapper with 1 px padding).
+- Below Appearance, the Agent tab holds the agent name, default surface, core system prompt, paragraph about saving notes, how to reach the agent, pause and resume, `open_dashboard_at_start` (§A.1), and "End every page session" (§J.3). Each change writes one row in the record of changes.
+- Models and limits (`/settings/admin/models`) holds the default model and effort, triage model and effort, `keep_chat_process_ready` (§3.3), and every limit in §A.1. Emptying a box restores its default.
+- Computer (`/settings/admin/computer`) shows the service state, its plist file, and the install button (§H). Below it are the macOS system checks (§H), refreshed every minute. Each failing check shows what to change, the terminal command, and a button to open System Settings. Required failing checks also appear in a banner at the top of every Settings page.
+- Version (`/settings/admin/version`) shows the installed version and newest release, with "Check for updates" and "Install version X", matching the dashboard (chapter 6).
 
-The data wipe is not on the page. It stays a command in a terminal, which asks twice (chapter 7.5).
+The data wipe is not on the page. It stays a terminal command that asks twice (chapter 7.5). Data wipe deletes the whole root folder, including `appearance/`. Update backups copy and restore `appearance/` with the rest of the root folder. Shared missions, tools, skills and notes never include `appearance/`.
 
 ### 5.9 Moving the agent to another machine
 
@@ -2082,23 +2102,30 @@ To move one mission instead of the whole agent, transfer it (5.2).
 
 ## 6 Dashboard
 
-The dashboard is a local web page served by the harness (§J). The user monitors the agent there. The `dashboard` command of the harness program opens it in the browser, and the harness opens it at a start when no page of the agent is open (§J.3). One Dashboard page stays open in a browser: a newer one makes the older one stop and close itself (§J.3). When the harness stops, an open dashboard says that the agent is not answering, and goes on when the harness is back. It reads the mission folders (§E.2.3), the logbook database, which also holds the harness state (§E.2.2), and the tools and triggers in the harness (§A.5, §B.2).
+The dashboard is a local web page served by the harness (§J). The user monitors the agent there. The `dashboard` command opens it in the browser, and the harness opens it at start when no page is open (§J.3). Only one Dashboard page stays open in a browser (§J.3). When the harness stops, an open dashboard says the agent is not answering, keeps trying, and resumes when the harness returns. Its top bar holds the single breadcrumb item "Dashboard".
 
-The dashboard shows nine things:
+The dashboard reads `GET /api/dashboard/summary` and `GET /api/dashboard/version` every 5 seconds. The older `/api/dashboard/*` routes remain available and read-only. The layout is a CSS grid up to 1180 px wide: 3 columns at 900 px and wider, 2 columns from 600 px, and 1 column below. Each card has a minimum height so loading never makes the grid jump. The card list and column/row spans live in one constant list at the top of `dashboard.ts`.
 
-- The harness: the agent name, whether it is running or paused, when it started, and which timer runs it missed while it was stopped (§B.2).
-- The version: the installed version, the newest release that the last check found, the time of that check, and the notes of a newer release. It has two buttons. "Check for updates" runs the release check now (chapter 7.4). "Install version X" starts the update (chapter 7.5). It also shows the command that does the same in a terminal.
-- The missions: for each one, its name, description, status and version, its last run with the outcome, and its next timer run.
-- The runs: for each one, the mission, the time, the input, the tools called, the tokens, the cost and the outcome. Failed runs are marked (§H).
-- The cost: the total per mission and per period, computed from the logbook.
-- The approvals: each waiting action, with the time left before it is cancelled (§G). It is the same queue as in the chat.
-- The memory: for each mission, the number of notes and the size of the index against its limit (§C). For core memory, the number of lines against its limit (§C.2).
-- The self-improve pass: the date of the last pass and the proposal list waiting for approval (§I.3).
-- The tools and the triggers: each id, the missions that use it, and whether its credentials are present.
+The fixed main card spans all 3 columns on the first row. It shows the 64 px agent logo linking to `/settings/admin/agent` ("Customise the agent"), the agent's name as the page's `<h1>`, a status pill ("Running", "Paused" or "Stopped"), pause reason and time when paused, and "Running since". Below a divider sit the installed version and "Check for updates". When a newer release exists, it shows "Version X is available", "Install version X", and the release notes behind an info control or `<details>` element. The refresh timestamp and terminal update command live inside an info control in this card. Partial read errors stay visible in this card.
 
-Each part links to the matching section of the Settings page: the harness to Admin, Agent, the version to Admin, Version, the missions to Missions, the memory to Memory, the runs and the approvals to Audit, the cost to the Cost center, the tools to the page Tools of the Library group, and the triggers to the page Integrations of the same group. The link at the top of the page opens the Settings page.
+A "Needs attention" card spans all 3 columns directly below the main card, and appears only when at least one issue exists. Each line links to where the user fixes it:
 
-The dashboard changes nothing in the agent. The Install button starts the maintenance program, which does the update and shows its progress on a page of its own (chapter 7.5). The button is refused in the cases where the update refuses (chapter 7.4), and the page says why. The user answers an approval in the chat (§G). A mission, the configuration and the pause are changed in the Settings page ([chapter 5](#5-settings-page)), through the mission admin ([Mission admin](#42-mission-admin)) or with a command (§B.1).
+- Invalid `agent.yaml` with the error text, linking to `/settings/admin/agent`.
+- Manifests that failed to load, linking to `/settings/missions`.
+- Timer runs missed while stopped, linking to `/settings/audit/observability`.
+- Tools or triggers missing a credential, linking to their credentials tab or `/settings/library/integrations/credentials`.
+- Waiting approvals count with a note to answer in the chat, linking to `/settings/audit`.
+
+Six summary cards follow. Each summary card is one clickable link with a hover state, a focus ring, a muted title, an icon, one large figure, and short lines below. No card nests buttons or links inside itself:
+
+- Approvals (1 column, links to `/settings/audit`) shows how many approvals wait and the oldest mission and wait time, or "None waits".
+- Missions (1 column, links to `/settings/missions`) shows active missions, paused and running counts, and the next scheduled timer run.
+- Cost (1 column, links to `/settings/cost`) shows cost today, last 7 days and last 30 days.
+- Runs (2 columns, and 2 rows only in the 3-column layout at 900 px and wider; links to `/settings/audit`) shows runs today, failed runs today, and a compact list of the last 6 runs with time, mission, outcome badge and cost.
+- Memory (1 column, links to `/settings/memory`) shows core memory lines against their limit and the mission with the fullest index, coloured by the existing threshold levels.
+- Library (1 column, links to `/settings/library/tools`) shows counts of tools, skills, MCP servers and connected accounts, plus the default surface and whether Telegram is connected, using the same icons as the Library pages.
+
+The dashboard changes nothing in the agent. "Install version X" starts the maintenance program, which runs the update and serves its own progress page (chapter 7.5). The button is disabled when the update refuses (chapter 7.4), and the card shows why. The user answers approvals in the chat (§G) and changes missions, settings or pauses in the Settings page ([chapter 5](#5-settings-page)), through the mission admin ([Mission admin](#42-mission-admin)) or with a command (§B.1).
 
 ---
 

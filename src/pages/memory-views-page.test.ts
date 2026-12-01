@@ -9,7 +9,7 @@ import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
-import { pagesRig, runPageScript, until, type PageRun, type PagesRig } from './test-helpers.js';
+import { infoText, pagesRig, runPageScript, until, type PageRun, type PagesRig } from './test-helpers.js';
 
 /** The page script of the three views of the memory (chapter 5.3), in the fake DOM against a real harness. */
 
@@ -96,7 +96,7 @@ describe('what the model sees', () => {
     expect(p.text()).toContain('not loaded: past 50 lines');
     expect(p.text()).toContain('not loaded: past 200 lines');
     expect(p.text()).toContain('2 line(s) not loaded');
-    expect(p.text()).toContain('The model opens a note when it needs it');
+    expect(await infoText(p, 'About The notes')).toContain('The model opens a note when it needs it');
     expect(p.text()).toContain('n0.md');
     expect(p.text()).toContain(HOSTILE);
     noElementFrom(p);

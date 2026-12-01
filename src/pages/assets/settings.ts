@@ -47,6 +47,8 @@ window.MAS = window.MAS || { sections: {} };
       return;
     }
     data = r.data;
+    integrationsGridNode = null;
+    if (data.appearance) MA.applyTheme(data.appearance.theme);
     if (data.agentName) document.title = 'Settings · ' + data.agentName;
     render();
     watchPairing();
@@ -75,15 +77,46 @@ window.MAS = window.MAS || { sections: {} };
     return n ? el('div', { className: 'banner ' + n.kind, attrs: { role: n.kind === 'bad' ? 'alert' : 'status' }, text: n.text }) : null;
   }
 
-  /** A card of the page with a title, and a state badge next to it when given. */
-  /** A card. state is { kind, text } for a badge after the title, and { action } for a button there, such as "+ New". */
+  function infoNode(content, label) {
+    if (!content) return null;
+    if (typeof content === 'string' || Array.isArray(content)) return MA.info(content, { label: label });
+    return content;
+  }
+
+  /** A heading with an optional info control at its right. */
+  function headingInfo(tag, text, content, label) {
+    const h = el(tag, { text: text });
+    if (!content) return h;
+    return el('div', { className: 'heading-row' }, [h, infoNode(content, label || ('About ' + text))]);
+  }
+
+  /** A field label with an optional info control after it. */
+  function labelInfo(htmlFor, text, content, label) {
+    const lbl = el('label', { htmlFor: htmlFor }, typeof text === 'string' ? text : text);
+    if (!content) return lbl;
+    const plain = typeof text === 'string' ? text : 'this field';
+    return el('div', { className: 'label-row' }, [lbl, infoNode(content, label || ('About ' + plain))]);
+  }
+
+  /** A checkbox label with an optional info control after it. */
+  function checkInfo(box, text, content, label) {
+    const lbl = el('label', { htmlFor: box.id }, [box, ' ' + text]);
+    if (!content) return el('p', { className: 'check-box' }, lbl);
+    return el('div', { className: 'check-info-row' }, [lbl, infoNode(content, label || ('About ' + text))]);
+  }
+
+  /** A card. state is { kind, text } for a badge, { action } for a button, and { info } for an info control next to the title. */
   function card(id, title, items, state) {
     const end = [];
     if (state && state.text) end.push(el('span', { className: 'badge ' + state.kind, text: state.text }));
     if (state && state.action) end.push(state.action);
-    const head = end.length > 0
-      ? el('div', { className: 'card-head' }, [el('h2', { text: title }), end.length === 1 ? end[0] : el('div', { className: 'card-head-end' }, end)])
+    const info = state && state.info ? infoNode(state.info, state.infoLabel || ('About ' + title)) : null;
+    const titleNode = info
+      ? el('div', { className: 'card-title-row' }, [el('h2', { text: title }), info])
       : el('h2', { text: title });
+    const head = end.length > 0
+      ? el('div', { className: 'card-head' }, [titleNode, end.length === 1 ? end[0] : el('div', { className: 'card-head-end' }, end)])
+      : (info ? el('div', { className: 'card-head' }, [titleNode]) : titleNode);
     return el('section', { className: 'card', id: id }, [head].concat(items));
   }
 
@@ -109,7 +142,6 @@ window.MAS = window.MAS || { sections: {} };
     const current = values[key];
     const def = data.config.defaults[key];
     let input;
-    const helpId = id + '-help';
     if (kind === 'boolean') {
       input = el('select', { id: id, name: key });
       for (const choice of [{ value: 'true', text: 'Yes' }, { value: 'false', text: 'No' }]) {
@@ -138,21 +170,20 @@ window.MAS = window.MAS || { sections: {} };
     const errorBox = el('div', { id: id + '-error' });
     const shownDefault = kind === 'boolean' ? (def ? 'Yes' : 'No') : def;
     const helpText = [o.help || '', def !== undefined && def !== '' && o.showDefault !== false ? 'Default: ' + shownDefault + '.' : ''].join(' ').trim();
-    if (helpText) input.setAttribute('aria-describedby', helpId);
     const node = el('div', { className: 'field' }, [
-      el('label', { htmlFor: id, text: label }),
+      labelInfo(id, label, helpText || null),
       input,
-      helpText ? el('p', { className: 'help', id: helpId, text: helpText }) : null,
       errorBox,
     ]);
     function setErrors(list) {
       MA.clear(errorBox);
       if (list && list.length > 0) {
         input.setAttribute('aria-invalid', 'true');
-        input.setAttribute('aria-describedby', id + '-error' + (helpText ? ' ' + helpId : ''));
+        input.setAttribute('aria-describedby', id + '-error');
         for (const text of list) errorBox.appendChild(el('p', { className: 'error', attrs: { role: 'alert' }, text: text }));
       } else {
         input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
       }
     }
     setErrors(data.config.fieldErrors[key]);
@@ -205,7 +236,7 @@ window.MAS = window.MAS || { sections: {} };
   // ------------------------------------------------------------ credentials
 
   /** Set, replace or delete one credential. The value is read once, sent once, and the box is emptied. */
-  function secretRow(id, present, label, partKey) {
+  function secretRow(id, present, label, partKey, helpText) {
     const inputId = 'secret-' + id.replace(/[^a-z0-9]+/g, '-');
     const input = el('input', { id: inputId, type: 'password', autocomplete: 'new-password', spellcheck: false, placeholder: present ? 'Type a new value to replace it' : 'Paste the value' });
     const setButton = el('button', { type: 'submit', text: present ? 'Replace' : 'Save' });
@@ -234,11 +265,197 @@ window.MAS = window.MAS || { sections: {} };
       await reload();
     } } }) : null;
     return el('div', { className: 'field' }, [
-      el('label', { htmlFor: inputId, text: label || id }),
+      labelInfo(inputId, label || id, helpText || null),
       el('p', { className: 'help meta' }, [el('code', { text: id }), ' ', el('span', { className: 'badge ' + (present ? 'ok' : 'bad'), text: present ? 'value present' : 'no value' })]),
       form,
       del,
     ]);
+  }
+
+  // ------------------------------------------------------------ appearance (§5.8)
+
+  let logoVersion = 0;
+  let appearanceError = null;
+  let appearanceBusy = false;
+
+  function appearanceState() {
+    return (data && data.appearance) || { theme: 'system', logoShape: 'circle', logo: null, logoUrl: null };
+  }
+
+  function currentLogoUrl() {
+    const a = appearanceState();
+    if (!a.logoUrl) return null;
+    return logoVersion > 0 ? a.logoUrl + '?v=' + logoVersion : a.logoUrl;
+  }
+
+  async function saveAppearance(patch) {
+    const prev = appearanceState();
+    data.appearance = Object.assign({}, prev, patch);
+    if (patch.theme) MA.applyTheme(patch.theme);
+    appearanceError = null;
+    render();
+    const r = await MA.api('POST', '/api/settings/appearance', patch);
+    if (!r.ok) {
+      appearanceError = MA.errorText(r);
+      await reload();
+      return;
+    }
+    data.appearance = {
+      theme: r.data.theme,
+      logoShape: r.data.logoShape,
+      logo: r.data.logo,
+      logoUrl: r.data.logoUrl,
+    };
+    MA.applyTheme(data.appearance.theme);
+    render();
+  }
+
+  async function uploadLogo(file) {
+    if (!file) return;
+    appearanceBusy = true;
+    appearanceError = null;
+    render();
+    const r = await MA.api('POST', '/api/settings/appearance/logo', file, {
+      sendAsIs: true,
+      contentType: file.type || 'application/octet-stream',
+    });
+    appearanceBusy = false;
+    if (!r.ok) {
+      appearanceError = MA.errorText(r);
+      render();
+      return;
+    }
+    logoVersion += 1;
+    data.appearance = {
+      theme: r.data.theme,
+      logoShape: r.data.logoShape,
+      logo: r.data.logo,
+      logoUrl: r.data.logoUrl,
+    };
+    render();
+  }
+
+  async function removeLogo() {
+    appearanceBusy = true;
+    appearanceError = null;
+    render();
+    const r = await MA.api('POST', '/api/settings/appearance/logo/remove', {});
+    appearanceBusy = false;
+    if (!r.ok) {
+      appearanceError = MA.errorText(r);
+      render();
+      return;
+    }
+    data.appearance = {
+      theme: r.data.theme,
+      logoShape: r.data.logoShape,
+      logo: r.data.logo,
+      logoUrl: r.data.logoUrl,
+    };
+    render();
+  }
+
+  const SHAPE_OPTIONS = [
+    ['circle', 'Circle'],
+    ['square', 'Square'],
+    ['squircle', 'Squircle'],
+  ];
+
+  const THEME_OPTIONS = [
+    ['system', 'Same as the system'],
+    ['light', 'Light'],
+    ['dark', 'Dark'],
+  ];
+
+  function appearancePart() {
+    const a = appearanceState();
+    const logoUrl = currentLogoUrl();
+    const agentName = data.agentName || 'Agent';
+    const fileInput = el('input', {
+      id: 'appearance-logo-input',
+      type: 'file',
+      className: 'sr-only',
+      accept: 'image/png,image/jpeg,image/webp',
+      attrs: { 'aria-label': 'Choose an image' },
+      on: { change: function () {
+        const file = fileInput.files && fileInput.files[0];
+        fileInput.value = '';
+        if (file) uploadLogo(file);
+      } },
+    });
+    const chooseBtn = el('button', {
+      type: 'button',
+      className: 'secondary',
+      text: 'Choose an image',
+      disabled: appearanceBusy,
+      on: { click: function () {
+        if (typeof fileInput.click === 'function') fileInput.click();
+      } },
+    });
+    const removeBtn = a.logo ? el('button', {
+      type: 'button',
+      className: 'secondary',
+      text: 'Remove the logo',
+      disabled: appearanceBusy,
+      on: { click: removeLogo },
+    }) : null;
+
+    const shapeChoices = el('fieldset', { className: 'choices' }, [
+      el('legend', { text: 'Logo shape' }),
+      el('div', { className: 'shape-grid' }, SHAPE_OPTIONS.map(function (opt) {
+        const val = opt[0];
+        const label = opt[1];
+        const id = 'shape-' + val;
+        const selected = a.logoShape === val;
+        const input = el('input', {
+          id: id,
+          type: 'radio',
+          name: 'logo_shape',
+          value: val,
+          checked: selected,
+          on: { change: function () { if (input.checked) saveAppearance({ logoShape: val }); } },
+        });
+        return el('label', { htmlFor: id, className: 'shape-choice' + (selected ? ' selected' : '') }, [
+          input,
+          MA.avatar({ name: agentName, logoUrl: logoUrl, shape: val, size: 'md' }),
+          el('span', { text: label }),
+        ]);
+      })),
+    ]);
+
+    const themeChoices = el('fieldset', { className: 'choices' }, [
+      el('legend', { text: 'Theme' }),
+      el('div', { className: 'theme-grid' }, THEME_OPTIONS.map(function (opt) {
+        const val = opt[0];
+        const label = opt[1];
+        const id = 'theme-' + val;
+        const selected = a.theme === val;
+        const input = el('input', {
+          id: id,
+          type: 'radio',
+          name: 'theme',
+          value: val,
+          checked: selected,
+          on: { change: function () { if (input.checked) saveAppearance({ theme: val }); } },
+        });
+        return el('label', { htmlFor: id, className: 'theme-choice' + (selected ? ' selected' : '') }, [
+          input,
+          el('span', { text: label }),
+        ]);
+      })),
+    ]);
+
+    return card('part-appearance', 'Appearance', [
+      el('div', { className: 'appearance-logo-row' }, [
+        MA.avatar({ name: agentName, logoUrl: logoUrl, shape: a.logoShape, size: 'lg', alt: agentName + ' logo' }),
+        el('div', { className: 'appearance-logo-actions' }, [fileInput, chooseBtn, removeBtn]),
+      ]),
+      appearanceError ? el('p', { className: 'error', attrs: { role: 'alert' }, text: appearanceError }) : null,
+      shapeChoices,
+      themeChoices,
+    ], {
+      info: MA.info('The logo and theme apply to both local pages and the update progress page. Images may be PNG, JPEG or WebP up to 2 MB, stored in appearance/ in the root folder.', { label: 'About appearance' }),
+    });
   }
 
   // ------------------------------------------------------------ the parts
@@ -262,15 +479,13 @@ window.MAS = window.MAS || { sections: {} };
     return card('part-agent', 'Agent', [
       noteNode('agent'),
       configForm(fields, 'Save name and surface'),
-      el('h3', { text: 'Core system prompt' }),
-      el('p', { className: 'help', text: data.texts.corePromptIsDefault ? 'This is the default text. It is the first part of the system prompt of every run.' : 'This is your own text, from core-prompt.md. It is the first part of the system prompt of every run.' }),
+      headingInfo('h3', 'Core system prompt', data.texts.corePromptIsDefault ? 'This is the default text. It is the first part of the system prompt of every run.' : 'This is your own text, from core-prompt.md. It is the first part of the system prompt of every run.'),
       el('div', { className: 'field' }, [el('label', { htmlFor: 'core-prompt', text: 'Core system prompt' }), core]),
       el('div', { className: 'row' }, [
         el('button', { type: 'button', text: 'Save the core system prompt', on: { click: function () { saveTexts({ corePrompt: core.value }, 'The core system prompt'); } } }),
         el('button', { type: 'button', className: 'secondary', text: 'Use the default text', on: { click: function () { saveTexts({ corePrompt: '' }, 'The default core system prompt'); } } }),
       ]),
-      el('h3', { text: 'Paragraph about saving notes' }),
-      el('p', { className: 'help', text: 'Added after the mission instructions on every run. Leave it empty to have no paragraph: the file note-paragraph.md is then removed.' }),
+      headingInfo('h3', 'Paragraph about saving notes', 'Added after the mission instructions on every run. Leave it empty to have no paragraph: the file note-paragraph.md is then removed.'),
       el('div', { className: 'field' }, [el('label', { htmlFor: 'note-paragraph', text: 'Paragraph about saving notes' }), notesText]),
       el('button', { type: 'button', text: 'Save the paragraph', on: { click: function () { saveTexts({ noteParagraph: notesText.value }, 'The paragraph about saving notes'); } } }),
     ]);
@@ -393,7 +608,10 @@ window.MAS = window.MAS || { sections: {} };
     const s = l.signIn || { state: 'idle' };
     const items = [];
     if (l.state === 'ready') {
-      items.push(el('p', { className: 'help', text: 'A sign-in ends after some time. The agent then pauses and this page offers the sign-in again.' }));
+      items.push(el('div', { className: 'row' }, [
+        el('span', { className: 'muted small', text: 'Signed in.' }),
+        MA.info('A sign-in ends after some time. The agent then pauses and this page offers the sign-in again.', { label: 'About sign-in expiry' }),
+      ]));
     } else if (s.state === 'waiting') {
       items.push(el('div', { className: 'wait', attrs: { role: 'status' } }, [
         el('p', { className: 'wait-title' }, [el('span', { className: 'spinner', attrs: { 'aria-hidden': 'true' } }), 'Waiting for you to sign in']),
@@ -415,8 +633,7 @@ window.MAS = window.MAS || { sections: {} };
 
   function apiKeyPanel() {
     return [
-      secretRow(data.login.apiKeyId, data.login.apiKeyPresent, 'API key', 'login'),
-      el('p', { className: 'help', text: 'The key is stored in the macOS Keychain. It is never written to a file and never shown again.' }),
+      secretRow(data.login.apiKeyId, data.login.apiKeyPresent, 'API key', 'login', 'The key is stored in the macOS Keychain. It is never written to a file and never shown again.'),
     ];
   }
 
@@ -474,25 +691,29 @@ window.MAS = window.MAS || { sections: {} };
 
   function loginCard() {
     const l = data.login;
-    const state = l.state === 'ready' ? { kind: 'ok', text: 'ready' } : l.state === 'not_ready' ? { kind: 'bad', text: 'not ready' } : { kind: 'warn', text: 'not checked' };
-    return card('part-login', 'Model login', [
-      el('p', { className: 'help', text: 'How runs log in to the model. The agent never reads, stores or passes on a Claude login.' }),
+    const dot = libraryDotInfo(Object.assign({ kind: 'login' }, l));
+    return el('section', { className: 'card', id: 'part-login' }, [
+      itemHead({
+        iconKind: 'login',
+        iconId: 'login',
+        title: 'Model login',
+        dot: dot,
+        info: 'How runs log in to the model. The agent never reads, stores or passes on a Claude login.',
+      }),
       loginPart(),
-    ], state);
+    ]);
   }
 
   function modelsPart() {
     return card('part-models', 'Models', [
-      el('p', { className: 'help', text: 'A manifest can set its own model and effort. These are the defaults.' }),
       configForm(modelFields().concat([readyField()]), 'Save models'),
-    ]);
+    ], { info: 'A manifest can set its own model and effort. These are the defaults.' });
   }
 
   function limitsPart() {
     return card('part-limits', 'Limits', [
-      el('p', { className: 'help', text: 'Empty a box to go back to its default.' }),
       el('div', null, configForm(limitFields(), 'Save limits')),
-    ]);
+    ], { info: 'Empty a box to go back to its default.' });
   }
 
   // ------------------------------------------------------------ Telegram (§5.1 step 3)
@@ -576,8 +797,8 @@ window.MAS = window.MAS || { sections: {} };
 
   /** Checks the bot and starts the pairing by themselves, each once, while the Telegram stages show. */
   function telegramAuto() {
-    // Only while the Telegram stages show: in step 3 of the first setup, or in Integrations.
-    if (!data || (wizard !== null && wizard !== 3) || (wizard === null && route.key !== 'library/integrations')) return;
+    // Only while the Telegram stages show: in step 3 of the first setup, or on the Telegram page.
+    if (!data || (wizard !== null && wizard !== 3) || (wizard === null && !(route.key === 'library/integrations' && route.rest[0] === 'telegram'))) return;
     const t = data.telegram;
     if (t.tokenPresent && !t.bot && !tg.checking && !tg.autoChecked && !tg.newToken) {
       tg.autoChecked = true;
@@ -677,7 +898,7 @@ window.MAS = window.MAS || { sections: {} };
       autocomplete: 'new-password',
       spellcheck: false,
       placeholder: '123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ',
-      attrs: { 'aria-describedby': 'tg-token-help' + (tg.tokenError ? ' tg-token-error' : ''), 'aria-invalid': tg.tokenError ? 'true' : 'false' },
+      attrs: tg.tokenError ? { 'aria-describedby': 'tg-token-error', 'aria-invalid': 'true' } : { 'aria-invalid': 'false' },
     });
     const button = el('button', { type: 'submit', text: 'Save and check', disabled: tg.checking });
     const form = el('form', { className: 'row input-row', attrs: { 'aria-label': 'Bot token' } }, [input, button]);
@@ -702,9 +923,8 @@ window.MAS = window.MAS || { sections: {} };
     }
     return [
       el('div', { className: 'field' }, [
-        el('label', { htmlFor: inputId, text: 'Bot token' }),
+        labelInfo(inputId, 'Bot token', 'The token is stored in the macOS Keychain. The page never shows it again.'),
         form,
-        el('p', { className: 'help', id: 'tg-token-help', text: 'The token is stored in the macOS Keychain. The page never shows it again.' }),
       ]),
       tg.checking ? checkingLine() : null,
       tg.tokenError ? el('p', { className: 'error', id: 'tg-token-error', attrs: { role: 'alert' }, text: tg.tokenError }) : null,
@@ -805,7 +1025,6 @@ window.MAS = window.MAS || { sections: {} };
     const t = data.telegram;
     const items = [
       noteNode('telegram'),
-      el('p', { className: 'help', text: 'Chat with your agent from your phone. Without Telegram, you chat with the agent in a terminal on this computer.' }),
       telegramStages(),
     ];
     if (t.userId !== null && t.pairing.state !== 'waiting') {
@@ -829,8 +1048,16 @@ window.MAS = window.MAS || { sections: {} };
         } } }),
       ]));
     }
-    const state = t.userId !== null ? { kind: 'ok', text: t.surfaceRunning ? 'connected' : 'paired, not reading' } : t.tokenPresent ? { kind: 'warn', text: 'not paired' } : { kind: '', text: 'not set up' };
-    return card('part-telegram', 'Telegram', items, state);
+    const dot = libraryDotInfo(Object.assign({ kind: 'telegram' }, t));
+    return el('section', { className: 'card', id: 'part-telegram' }, [
+      itemHead({
+        iconKind: 'telegram',
+        iconId: 'telegram',
+        title: 'Telegram',
+        dot: dot,
+        info: 'Chat with your agent from your phone. Without Telegram, you chat with the agent in a terminal on this computer.',
+      }),
+    ].concat(items));
   }
 
   // ------------------------------------------------------------ credentials and service
@@ -840,27 +1067,31 @@ window.MAS = window.MAS || { sections: {} };
     const rows = list.length === 0
       ? [el('p', { className: 'muted', text: 'No credential is required now.' })]
       : list.map(function (c) { return secretRow(c.id, c.present, c.id, 'credentials'); });
-    const missing = list.filter(function (c) { return !c.present; }).length;
     // The Keychain items of the Google and X accounts: the sign-in writes them, so there is no field to type one.
     const accountRows = function (title, items) {
       return items.length === 0 ? [] : [
-        el('h3', { text: title }),
-        el('p', { className: 'help', text: 'The sign-in on the page of each account writes these items, and the disconnect deletes them. The client secret is set in the Edit tab of the account.' }),
+        headingInfo('h3', title, 'The sign-in on the page of each account writes these items, and the disconnect deletes them. The client secret is set in the Edit tab of the account.'),
         el('ul', { className: 'facts' }, items.map(function (c) {
           return el('li', { className: 'help meta' }, [el('code', { text: c.id }), ' ', el('span', { className: 'badge ' + (c.present ? 'ok' : 'bad'), text: c.present ? 'value present' : 'no value: sign in on the page of the account' })]);
         })),
       ];
     };
     const googleRows = accountRows('Google accounts', data.googleCredentials || []).concat(accountRows('X accounts', data.xCredentials || []));
-    return card('part-credentials', 'Credentials', [
+    const dot = libraryDotInfo({ kind: 'credentials', list: list });
+    return el('section', { className: 'card', id: 'part-credentials' }, [
+      itemHead({
+        iconKind: 'credentials',
+        iconId: 'credentials',
+        title: 'Credentials',
+        dot: dot,
+        info: 'Each credential that the harness, the tools and the triggers of active missions need. Values are in the macOS Keychain. The page never shows a value.',
+      }),
       noteNode('credentials'),
-      el('p', { className: 'help', text: 'Each credential that the harness, the tools and the triggers of active missions need. Values are in the macOS Keychain. The page never shows a value.' }),
-    ].concat(rows).concat(googleRows), list.length === 0 ? null : (missing === 0 ? { kind: 'ok', text: 'all present' } : { kind: 'bad', text: missing + ' missing' }));
+    ].concat(rows).concat(googleRows));
   }
 
   function serviceBody() {
     const items = [noteNode('service')];
-    if (wizard === null) items.push(el('p', { text: 'The service starts the harness when you log in, and starts it again after a crash. It is a LaunchAgent of your macOS account.' }));
     if (service === null) {
       items.push(el('p', { className: 'muted', text: 'Reading the state of the service.' }));
     } else if (!service.ok) {
@@ -906,7 +1137,9 @@ window.MAS = window.MAS || { sections: {} };
   }
 
   function servicePart() {
-    return card('part-service', 'Service', serviceBody());
+    return card('part-service', 'Service', serviceBody(), {
+      info: 'The service starts the harness when you log in, and starts it again after a crash. It is a LaunchAgent of your macOS account.',
+    });
   }
 
   // ------------------------------------------------------------ the computer (§H)
@@ -970,7 +1203,6 @@ window.MAS = window.MAS || { sections: {} };
 
   function systemBody() {
     const items = [noteNode('system')];
-    if (wizard === null) items.push(el('p', { text: 'The settings of this computer that the agent depends on. The page only reads them. You change them in System Settings, or with the command shown.' }));
     if (system === null) {
       items.push(el('p', { className: 'muted', text: 'Checking the computer.' }));
     } else if (!system.ok) {
@@ -979,10 +1211,11 @@ window.MAS = window.MAS || { sections: {} };
       ['needed', 'unattended'].forEach(function (group) {
         const list = system.checks.filter(function (c) { return c.group === group; });
         if (list.length === 0) return;
-        items.push(el('h3', { text: system.groups[group] }));
         if (group === 'unattended') {
-          items.push(el('p', { className: 'help', text: 'These matter for a computer with no screen that must keep the agent running. On a computer that you sit at, they are your choice.' }));
+          items.push(headingInfo('h3', system.groups[group], 'These matter for a computer with no screen that must keep the agent running. On a computer that you sit at, they are your choice.'));
           items.push(unattendedBox());
+        } else {
+          items.push(el('h3', { text: system.groups[group] }));
         }
         items.push(el('ul', { className: 'checks' }, list.map(checkRow)));
       });
@@ -998,7 +1231,9 @@ window.MAS = window.MAS || { sections: {} };
   }
 
   function systemPart() {
-    return card('part-system', 'Computer', systemBody());
+    return card('part-system', 'Computer', systemBody(), {
+      info: 'The settings of this computer that the agent depends on. The page only reads them. You change them in System Settings, or with the command shown.',
+    });
   }
 
   function reachPart() {
@@ -1021,7 +1256,7 @@ window.MAS = window.MAS || { sections: {} };
       return el('div', { className: 'status', attrs: { role: 'status' } }, [
         el('span', { className: 'pill ok' }, [el('span', { className: 'dot', attrs: { 'aria-hidden': 'true' } }), 'Running']),
         el('span', { text: 'The agent is running.' }),
-        el('span', { className: 'muted', text: 'A new value applies from the next run.' }),
+        MA.info('A new value applies from the next run.', { label: 'When changes apply' }),
       ]);
     }
     const reason = el('span', { className: 'status-reason', text: h.pauseReason });
@@ -1110,11 +1345,17 @@ window.MAS = window.MAS || { sections: {} };
     } } });
   }
 
-  /** One step: a caption, the title, what the step asks, and its row of buttons. */
-  function step(n, items) {
+  /** One step: a caption, the title (with optional info control), what the step asks, and its row of buttons. */
+  function step(n, items, infoText) {
+    const titleNode = infoText
+      ? el('div', { className: 'card-title-row' }, [
+        el('h2', { className: 'step-title', id: 'step-title', text: STEPS[n - 1] }),
+        MA.info(infoText, { label: 'About ' + STEPS[n - 1] }),
+      ])
+      : el('h2', { className: 'step-title', id: 'step-title', text: STEPS[n - 1] });
     return el('section', { className: 'card step', attrs: { 'aria-labelledby': 'step-title' } }, [
       el('p', { className: 'step-caption', text: 'Step ' + n + ' of ' + STEPS.length }),
-      el('h2', { className: 'step-title', id: 'step-title', text: STEPS[n - 1] }),
+      titleNode,
     ].concat(items));
   }
 
@@ -1153,10 +1394,10 @@ window.MAS = window.MAS || { sections: {} };
         render();
       } } });
       return step(3, [
-        el('p', { className: 'lead', text: 'Chat with your agent from your phone, in Telegram. This is optional. Without it, you chat with the agent in a terminal on this computer.' }),
+        el('p', { className: 'lead', text: 'Chat with your agent from your phone, in Telegram. This is optional.' }),
         telegramStages(),
         actions([back(), allSettings()], skip),
-      ]);
+      ], 'Without Telegram, you chat with the agent in a terminal on this computer.');
     }
     if (n === 4) {
       const fields = modelFields().concat(limitFields());
@@ -1167,17 +1408,17 @@ window.MAS = window.MAS || { sections: {} };
     }
     if (n === 5) {
       return step(5, [
-        el('p', { className: 'lead', text: 'Install the harness as a service of your macOS account. It then starts when you log in, and again after a crash. You can also do this later.' }),
+        el('p', { className: 'lead', text: 'Install the harness as a service of your macOS account. You can also do this later.' }),
         el('div', null, serviceBody()),
         actions([back(), allSettings()], next('Continue', true)),
-      ]);
+      ], 'The service starts the harness when you log in, and starts it again after a crash.');
     }
     return step(6, [
-      el('p', { className: 'lead', text: 'The settings of this computer that the agent depends on. The page only reads them. Change each setting that is not in order, then press Check the computer again. You can finish with a problem still open, because some changes need you to log out first.' }),
+      el('p', { className: 'lead', text: 'Change each setting that is not in order, then press Check the computer again. You can finish with a problem still open, because some changes need you to log out first.' }),
       el('div', null, systemBody()),
       computerSummary(),
       actions([back(), allSettings()], next('Finish', true)),
-    ]);
+    ], 'The settings of this computer that the agent depends on. The page only reads them.');
   }
 
   // What the last step says about the problems that are still open.
@@ -1232,9 +1473,15 @@ window.MAS = window.MAS || { sections: {} };
     drawVersion();
   }
 
+  let versionCommandNode = null;
+
   function drawVersion() {
     if (versionBox === null) return;
     const d = versionData;
+    if (versionCommandNode) {
+      if (d && d.command) MA.replace(versionCommandNode, ['The same in a terminal: ', el('code', { text: d.command })]);
+      else MA.replace(versionCommandNode, 'Checks for newer releases and installs an update.');
+    }
     const items = [];
     if (!d) {
       items.push(el('p', { className: versionError ? 'error' : 'muted', text: versionError || 'Reading the version.' }));
@@ -1259,14 +1506,16 @@ window.MAS = window.MAS || { sections: {} };
     if (versionWork) items.push(el('div', { className: 'wait' }, el('div', { className: 'wait-title' }, [el('span', { className: 'spinner', attrs: { 'aria-hidden': 'true' } }), versionWork])));
     if (versionError) items.push(el('p', { className: 'error', text: versionError }));
     if (d.newer && d.refusal) items.push(el('p', { className: 'error', text: 'The page cannot install it: ' + d.refusal }));
-    items.push(el('p', { className: 'muted small' }, ['The same in a terminal: ', el('code', { text: d.command })]));
     MA.replace(versionBox, items);
   }
 
   function versionPart() {
     if (versionBox === null) versionBox = el('div');
+    if (versionCommandNode === null) versionCommandNode = el('p', { text: 'Checks for newer releases and installs an update.' });
     drawVersion();
-    return card('part-version', 'Version', [versionBox]);
+    return card('part-version', 'Version', [versionBox], {
+      info: MA.info(versionCommandNode, { label: 'About Version' }),
+    });
   }
 
   /** Pause and resume do what /pause and /resume do, with the same code (§B.1). No model takes part. */
@@ -1289,9 +1538,12 @@ window.MAS = window.MAS || { sections: {} };
       } } });
     return card('part-pause', 'Pause', [
       noteNode('pause'),
-      el('p', { className: 'help', text: 'The same as the commands /pause and /resume in the chat. A pause stops the runs in progress. Timer runs and events that arrive meanwhile wait.' }),
       button,
-    ], h.paused ? { kind: 'warn', text: 'paused' } : { kind: 'ok', text: 'running' });
+    ], {
+      kind: h.paused ? 'warn' : 'ok',
+      text: h.paused ? 'paused' : 'running',
+      info: 'The same as the commands /pause and /resume in the chat. A pause stops the runs in progress. Timer runs and events that arrive meanwhile wait.',
+    });
   }
 
   /** The open of the dashboard at a start, and the end of every page session (§J.3). */
@@ -1316,8 +1568,7 @@ window.MAS = window.MAS || { sections: {} };
       configForm([
         field('open_dashboard_at_start', 'Open the dashboard when the agent starts', 'boolean', { help: 'When the agent starts and no page of it is open, it opens the dashboard once. It opens nothing during the first setup and after an update. "mission-agent start --no-open" turns it off for one start.' }),
       ], 'Save'),
-      el('h3', { text: 'Page sessions' }),
-      el('p', { className: 'help', text: 'A page that you open with the settings or dashboard command gets a page session. The page keeps working when the agent restarts. A session ends after 30 days without use. End every session when a browser that you no longer use has one. The command "mission-agent end-page-sessions" does the same.' }),
+      headingInfo('h3', 'Page sessions', 'A page that you open with the settings or dashboard command gets a page session. The page keeps working when the agent restarts. A session ends after 30 days without use. End every session when a browser that you no longer use has one. The command "mission-agent end-page-sessions" does the same.'),
       end,
     ]);
   }
@@ -1325,13 +1576,25 @@ window.MAS = window.MAS || { sections: {} };
   // ------------------------------------------------------------ the side bar and the sections (chapter 5)
 
   // The order of the side bar. Each item is a page, and its id is its address after /settings/.
-  // The scripts of Memory, Tools, Skills and MCP servers register their pages (§5.3, §5.4, §5.5). The
-  // Library group holds what missions can be given: tools, skills, MCP servers and integrations.
+  // The scripts of Memory, Tools, Skills and MCP servers register their pages (§5.3, §5.4, §5.5).
+  // Operate holds daily work, Library holds what missions can be given, and Admin sits at the bottom.
   const NAV = [
-    { label: null, keys: ['missions', 'memory', 'cost', 'audit'] },
+    { label: 'Operate', keys: ['missions', 'memory', 'cost', 'audit'] },
     { label: 'Library', icon: 'library', keys: ['library/tools', 'library/skills', 'library/mcp', 'library/integrations'] },
-    { label: 'Admin', shield: true, keys: ['admin/agent', 'admin/models', 'admin/computer', 'admin/version'] },
   ];
+
+  // The four tabs of the Admin page (§5.8).
+  const ADMIN_TABS = [
+    ['admin/agent', 'Agent'],
+    ['admin/models', 'Models and limits'],
+    ['admin/computer', 'Computer'],
+    ['admin/version', 'Version'],
+  ];
+  const ADMIN_KEYS = ADMIN_TABS.map(function (t) { return t[0]; });
+
+  function isAdminKey(key) {
+    return ADMIN_KEYS.indexOf(key) !== -1;
+  }
 
   const SVG = 'http://www.w3.org/2000/svg';
   // Small line icons, drawn from fixed path data. None comes from outside.
@@ -1432,25 +1695,225 @@ window.MAS = window.MAS || { sections: {} };
     place(tip, anchor, 'start');
   }
 
-  // The colours of the progress page: green done or working, amber running or waiting, red failed,
-  // grey off. "run" is green with a ring: a run in progress.
-  const DOT_KINDS = ['ok', 'warn', 'bad', 'off', 'run'];
+  // The five dot states plus a pulsing ring for a run in progress:
+  // ok (green): works and in use; ready (light grey): ready, no mission uses it;
+  // off (dark grey): not configured, disabled or archived; warn (amber): waits; bad (red): broken or blocked.
+  const DOT_KINDS = ['ok', 'ready', 'off', 'warn', 'bad', 'run'];
+
+  const DOT_LEGEND = 'Status dot: green works and is used by a mission. Light grey is ready with no mission using it. Dark grey is not configured, disabled or archived. Amber waits for something, such as a restart. Red is broken, blocked or its sign-in ended.';
 
   /**
-   * A round dot that shows a state before a name. The text names the state in words, so the dot
-   * never depends on colour alone. It is in the aria-label, and in a box that the page draws on
-   * hover and on focus. The dot can be reached with the keyboard.
+   * A round dot that shows a state. The text names the state in words, so the dot never depends on
+   * colour alone. It is in the aria-label, and in a box that the page draws on hover and on focus.
+   * Pass { focusable: false } inside a link tile to avoid nested focusable elements.
    */
-  function statusDot(kind, text) {
+  function statusDot(kind, text, opts) {
+    const o = opts || {};
     const k = DOT_KINDS.indexOf(kind) === -1 ? 'off' : kind;
-    const dot = el('span', { className: 'dot dot-' + k, tabIndex: 0, attrs: { role: 'img', 'aria-label': text, 'data-state': k } });
+    const props = { className: 'dot dot-' + k, attrs: { role: 'img', 'aria-label': text, 'data-state': k } };
+    if (o.focusable !== false) props.tabIndex = 0;
+    const dot = el('span', props);
     const show = function () { showTip(dot, text); };
     dot.addEventListener('mouseenter', show);
-    dot.addEventListener('focus', show);
     dot.addEventListener('mouseleave', hideTip);
-    dot.addEventListener('blur', hideTip);
-    dot.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') hideTip(); });
+    if (o.focusable !== false) {
+      dot.addEventListener('focus', show);
+      dot.addEventListener('blur', hideTip);
+      dot.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') hideTip(); });
+    }
     return dot;
+  }
+
+  /** One mapping from any Library item to its five-state status dot { kind, text }. */
+  function libraryDotInfo(item) {
+    const kind = item.kind;
+    const count = Array.isArray(item.missions) ? item.missions.length : 0;
+    const inUse = function () {
+      return count > 0
+        ? { kind: 'ok', text: 'In use by ' + count + (count === 1 ? ' mission.' : ' missions.') }
+        : { kind: 'ready', text: 'Ready, no mission uses it.' };
+    };
+    if (kind === 'tool' || kind === 'builtin' || kind === 'own' || kind === 'integration') {
+      if (item.state === 'broken') return { kind: 'bad', text: 'Broken' + (item.reason ? ': ' + item.reason : '.') };
+      if (item.state === 'blocked') return { kind: 'bad', text: 'Blocked' + (item.reason ? ': ' + item.reason : '.') };
+      if (item.state === 'restart') return { kind: 'warn', text: 'Waits for a restart.' + (item.reason ? ' ' + item.reason : '') };
+      if (item.state === 'archived') return { kind: 'off', text: 'Archived. Not loaded.' };
+      if (item.state === 'not_signed_in') return { kind: 'warn', text: 'Not signed in yet. Sign in to give the agent access.' };
+      return inUse();
+    }
+    if (kind === 'skill') {
+      if (item.problems && item.problems.length > 0) return { kind: 'bad', text: 'Broken: ' + item.problems.join(' ') };
+      return inUse();
+    }
+    if (kind === 'mcp') {
+      const problem = item.error || item.reason || '';
+      if (item.state === 'broken' || item.state === 'error') return { kind: 'bad', text: 'Broken' + (problem ? ': ' + problem : '.') };
+      if (item.state === 'disabled') return { kind: 'off', text: 'Disabled. No mission can use it until you enable it.' };
+      if (item.state === 'not_read') return { kind: 'warn', text: 'Waits for its tools to be read.' };
+      return inUse();
+    }
+    if (kind === 'google' || kind === 'x') {
+      if (item.placeholder) return { kind: 'off', text: 'Not configured.' };
+      if (item.state === 'ended') return { kind: 'bad', text: 'Sign-in ended.' + (item.stateText ? ' ' + item.stateText : '') };
+      if (item.state === 'error' || item.state === 'broken') return { kind: 'bad', text: 'Broken' + (item.stateText ? ': ' + item.stateText : '.') };
+      if (item.state === 'not_signed_in') return { kind: 'warn', text: 'Not signed in yet. Sign in to give the agent access to this account.' };
+      return inUse();
+    }
+    if (kind === 'login') {
+      if (item.state === 'ready') return { kind: 'ok', text: 'Working.' };
+      if (item.state === 'unknown') return { kind: 'warn', text: 'Not checked yet.' + (item.reason ? ' ' + item.reason : '') };
+      return { kind: 'bad', text: 'Not ready.' + (item.reason ? ' ' + item.reason : '') };
+    }
+    if (kind === 'telegram') {
+      if (item.userId !== null && item.surfaceRunning) return { kind: 'ok', text: 'Connected.' };
+      if (item.userId !== null) return { kind: 'ready', text: 'Paired, not reading messages now.' };
+      if (item.tokenPresent) return { kind: 'warn', text: 'Waits for your account to pair.' };
+      return { kind: 'off', text: 'Not configured.' };
+    }
+    if (kind === 'credentials') {
+      const list = Array.isArray(item.list) ? item.list : [];
+      const missing = list.filter(function (c) { return !c.present; }).length;
+      if (missing > 0) return { kind: 'off', text: 'Not configured. ' + missing + (missing === 1 ? ' credential has no value.' : ' credentials have no value.') };
+      if (list.length === 0) return { kind: 'ready', text: 'Ready, no credential is required now.' };
+      return { kind: 'ok', text: 'All ' + list.length + (list.length === 1 ? ' credential is present.' : ' credentials are present.') };
+    }
+    return { kind: 'off', text: 'Not configured.' };
+  }
+
+  function libraryDot(item, opts) {
+    const info = libraryDotInfo(item);
+    return statusDot(info.kind, info.text, opts);
+  }
+
+  /** Builds the info control explaining the five dot colours (with optional extra card text). */
+  function dotLegendInfo(extra, label) {
+    const content = extra ? [el('p', { text: extra }), el('p', { text: DOT_LEGEND })] : DOT_LEGEND;
+    return MA.info(content, { label: label || 'Status dot colours' });
+  }
+
+  function iconBox(kind, id) {
+    const brand = MA.isBrandIcon(kind, id);
+    return el('span', { className: 'icon-box' + (brand ? ' brand' : '') }, MA.itemIcon(kind, id));
+  }
+
+  /**
+   * One tile of a Library icon grid. The whole tile is one link that opens the item's page in place.
+   * item: { href, name, sub, iconKind, iconId, dot ({ kind, text }), muted }.
+   */
+  function iconTile(item) {
+    const d = item.dot || { kind: 'off', text: 'Not configured.' };
+    const spoken = item.name + (item.sub ? ', ' + item.sub : '') + '. ' + d.text;
+    return el('a', {
+      href: item.href,
+      className: 'icon-tile' + (item.muted ? ' muted-tile' : ''),
+      attrs: { 'aria-label': spoken },
+      on: { click: function (ev) { ev.preventDefault(); go(item.href); } },
+    }, [
+      el('span', { className: 'icon-tile-media' }, [
+        iconBox(item.iconKind, item.iconId),
+        el('span', { className: 'icon-tile-dot' }, statusDot(d.kind, d.text, { focusable: false })),
+      ]),
+      el('span', { className: 'icon-tile-name', text: item.name }),
+      item.sub ? el('span', { className: 'icon-tile-sub', text: item.sub }) : null,
+    ]);
+  }
+
+  /** A grid of Library tiles. */
+  function iconGrid(items) {
+    return el('div', { className: 'icon-grid' }, items.map(iconTile));
+  }
+
+  /** The head of an item's detail page: larger icon with its dot, title, and one status line. */
+  function itemHead(o) {
+    const d = o.dot || { kind: 'off', text: 'Not configured.' };
+    const info = o.info ? infoNode(o.info, o.infoLabel || ('About ' + o.title)) : null;
+    const titleRow = el('div', { className: 'item-head-title' }, [
+      el('h2', { text: o.title }),
+      o.shield || null,
+      info,
+    ]);
+    let statusText = d.text || '';
+    if (o.statusWord) {
+      const raw = String(o.statusWord).trim();
+      if (raw) {
+        const cap = raw.charAt(0).toUpperCase() + raw.slice(1);
+        if (statusText.toLowerCase().indexOf(raw.toLowerCase()) !== 0) {
+          statusText = statusText ? cap + '. ' + statusText : cap + '.';
+        }
+      }
+    }
+    return el('div', { className: 'item-head' }, [
+      el('span', { className: 'item-head-media' }, [
+        iconBox(o.iconKind, o.iconId),
+        el('span', { className: 'icon-tile-dot' }, statusDot(d.kind, d.text)),
+      ]),
+      el('div', { className: 'item-head-body' }, [
+        titleRow,
+        el('p', { className: 'item-head-status', text: statusText }),
+      ]),
+    ]);
+  }
+
+  /** A button that opens a dropdown menu of actions, such as "Connect an account". */
+  function actionMenu(text, items, className) {
+    const list = items.filter(function (x) { return !!x; });
+    const button = el('button', {
+      type: 'button',
+      className: className || 'new-button',
+      text: text,
+      attrs: { 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+    });
+    function open(focusLast) {
+      closeMenu(false);
+      hideTip();
+      const nodes = [];
+      const menu = el('div', { className: 'row-menu', attrs: { role: 'menu', 'aria-label': text } });
+      list.forEach(function (it, i) {
+        if (it.danger && i > 0) menu.appendChild(el('div', { className: 'menu-sep', attrs: { role: 'separator' } }));
+        const item = el('button', { type: 'button', className: 'menu-item' + (it.danger ? ' danger' : ''), tabIndex: -1, text: it.text, attrs: { role: 'menuitem' }, on: { click: function () {
+          closeMenu(false);
+          it.run();
+        } } });
+        nodes.push(item);
+        menu.appendChild(item);
+      });
+      menu.addEventListener('keydown', function (ev) {
+        const at = nodes.indexOf(ev.target);
+        let next = -1;
+        if (ev.key === 'ArrowDown') next = (at + 1) % nodes.length;
+        else if (ev.key === 'ArrowUp') next = (at - 1 + nodes.length) % nodes.length;
+        else if (ev.key === 'Home') next = 0;
+        else if (ev.key === 'End') next = nodes.length - 1;
+        else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeMenu(true);
+          return;
+        } else if (ev.key === 'Tab') {
+          closeMenu(false);
+          return;
+        }
+        if (next !== -1) {
+          ev.preventDefault();
+          focusOn(nodes[next]);
+        }
+      });
+      host().appendChild(menu);
+      openMenu = { menu: menu, button: button };
+      button.setAttribute('aria-expanded', 'true');
+      place(menu, button, 'end');
+      focusOn(nodes[focusLast ? nodes.length - 1 : 0]);
+    }
+    button.addEventListener('click', function () {
+      if (openMenu && openMenu.button === button) closeMenu(true);
+      else open(false);
+    });
+    button.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        open(ev.key === 'ArrowUp');
+      }
+    });
+    return button;
   }
 
   /** The shield after the name of a part that comes with the program, such as a system mission. */
@@ -1829,9 +2292,6 @@ window.MAS = window.MAS || { sections: {} };
     } } });
     const anyOpen = a.ready && blocks.some(function (b) { return b.m.locked === null; });
     return [
-      el('p', { className: 'help', text: 'Each operation of the tool is Off, Ask or Allowed for each mission. Off: the mission cannot use it. Ask: each call waits for your approval. Allowed: it runs without asking. A mission has the tool when at least one operation is not Off. Every operation of a new tool starts Off.' }),
-      el('p', { className: 'help', text: 'Switching an operation off applies to its next call, also in a run in progress. A tool that a mission gets is there from its next run.' }),
-      a.missions.some(function (m) { return m.folders; }) ? el('p', { className: 'help', text: 'Folders: the tool reaches only the folders given to the mission, and what is inside them. Google gives the account access to the whole Drive: this limit is kept by this agent, on every call, not by Google. A change applies to the next call, also in a run in progress.' }) : null,
       a.note ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, el('span', { text: a.note })) : null,
       blocks.length === 0 ? el('p', { className: 'muted', text: 'No mission can be given this tool.' }) : blocks.map(function (b) { return b.node; }),
       a.notLoaded.length > 0 ? el('p', { className: 'help', text: 'These missions list the tool, but they do not load, so their access is not shown here: ' + a.notLoaded.map(function (m) { return m.name; }).join(', ') + '.' }) : null,
@@ -1840,8 +2300,30 @@ window.MAS = window.MAS || { sections: {} };
     ];
   }
 
+  /** The explanation of accessPart, placed in the info control of the Access card head. */
+  function accessPartHelp(a) {
+    const items = [
+      el('p', { text: 'Each operation of the tool is Off, Ask or Allowed for each mission. Off: the mission cannot use it. Ask: each call waits for your approval. Allowed: it runs without asking. A mission has the tool when at least one operation is not Off. Every operation of a new tool starts Off.' }),
+      el('p', { text: 'Switching an operation off applies to its next call, also in a run in progress. A tool that a mission gets is there from its next run.' }),
+    ];
+    if (a && Array.isArray(a.missions) && a.missions.some(function (m) { return m.folders; })) {
+      items.push(el('p', { text: 'Folders: the tool reaches only the folders given to the mission, and what is inside them. Google gives the account access to the whole Drive: this limit is kept by this agent, on every call, not by Google. A change applies to the next call, also in a run in progress.' }));
+    }
+    return items;
+  }
+
   const ui = {
     statusDot: statusDot,
+    libraryDotInfo: libraryDotInfo,
+    libraryDot: libraryDot,
+    dotLegendInfo: dotLegendInfo,
+    iconTile: iconTile,
+    iconGrid: iconGrid,
+    itemHead: itemHead,
+    actionMenu: actionMenu,
+    headingInfo: headingInfo,
+    labelInfo: labelInfo,
+    checkInfo: checkInfo,
     shieldMark: shieldMark,
     newButton: newButton,
     rowMenu: rowMenu,
@@ -1854,27 +2336,160 @@ window.MAS = window.MAS || { sections: {} };
     nameCell: nameCell,
     menuCell: menuCell,
     accessPart: accessPart,
+    accessPartHelp: accessPartHelp,
   };
+
+  // The Integrations grid loads Google and X accounts once per visit.
+  let integrationsGridNode = null;
+
+  async function drawIntegrationsGrid(node) {
+    const connectBtn = actionMenu('Connect an account', [
+      { text: 'Google account', run: function () { go('/settings/library/integrations/google/new'); } },
+      { text: 'X account', run: function () { go('/settings/library/integrations/x/new'); } },
+    ]);
+    const headState = {
+      info: dotLegendInfo(null, 'Status dot colours'),
+      action: connectBtn,
+    };
+    const unknownGoogle = /[?&]google=unknown/.test(window.location.search || '')
+      ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: 'Google sent back a sign-in that this agent does not know: it was used already, it was replaced by a newer one, or it was started on another agent. Start the sign-in again on the page of the account.' }))
+      : null;
+    const unknownX = /[?&]x=unknown/.test(window.location.search || '')
+      ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: 'X sent back a sign-in that this agent does not know: it was used already, it was replaced by a newer one, or it was started on another agent. Start the sign-in again on the page of the account.' }))
+      : null;
+    const gMsg = window.MAS.google && typeof window.MAS.google.messageNode === 'function' ? window.MAS.google.messageNode() : null;
+    const xMsg = window.MAS.x && typeof window.MAS.x.messageNode === 'function' ? window.MAS.x.messageNode() : null;
+
+    MA.replace(node, card('part-integrations', 'Connections', [el('p', { className: 'muted', text: 'Loading.' })], headState));
+    const both = await Promise.all([MA.api('GET', '/api/settings/google'), MA.api('GET', '/api/settings/x')]);
+    if (stopped || !data) return;
+    const gRes = both[0];
+    const xRes = both[1];
+    const gAccounts = gRes.ok && gRes.data && Array.isArray(gRes.data.accounts) ? gRes.data.accounts : [];
+    const xAccounts = xRes.ok && xRes.data && Array.isArray(xRes.data.accounts) ? xRes.data.accounts : [];
+
+    const l = data.login;
+    const t = data.telegram;
+    const creds = data.credentials || [];
+    const missingCreds = creds.filter(function (c) { return !c.present; }).length;
+
+    const tiles = [
+      {
+        href: '/settings/library/integrations/login',
+        name: 'Model login',
+        sub: l.modelLogin === 'api_key' ? 'API key' : 'Claude plan',
+        iconKind: 'login',
+        iconId: 'login',
+        dot: libraryDotInfo(Object.assign({ kind: 'login' }, l)),
+      },
+      {
+        href: '/settings/library/integrations/telegram',
+        name: 'Telegram',
+        sub: t.bot ? '@' + t.bot.username : (t.userId !== null ? 'paired' : 'not set up'),
+        iconKind: 'telegram',
+        iconId: 'telegram',
+        dot: libraryDotInfo(Object.assign({ kind: 'telegram' }, t)),
+      },
+    ];
+
+    if (gAccounts.length === 0) {
+      tiles.push({
+        href: '/settings/library/integrations/google/new',
+        name: 'Google',
+        sub: 'not configured',
+        iconKind: 'google',
+        iconId: 'google',
+        dot: libraryDotInfo({ kind: 'google', placeholder: true }),
+      });
+    } else {
+      gAccounts.forEach(function (a) {
+        tiles.push({
+          href: '/settings/library/integrations/google/' + a.name,
+          name: a.name,
+          sub: a.address || (a.broken ? 'broken file' : 'not signed in'),
+          iconKind: 'google',
+          iconId: 'google:' + a.name,
+          dot: libraryDotInfo(Object.assign({ kind: 'google' }, a)),
+        });
+      });
+    }
+
+    if (xAccounts.length === 0) {
+      tiles.push({
+        href: '/settings/library/integrations/x/new',
+        name: 'X',
+        sub: 'not configured',
+        iconKind: 'x',
+        iconId: 'x',
+        dot: libraryDotInfo({ kind: 'x', placeholder: true }),
+      });
+    } else {
+      xAccounts.forEach(function (a) {
+        tiles.push({
+          href: '/settings/library/integrations/x/' + a.name,
+          name: a.name,
+          sub: a.username ? '@' + a.username : (a.broken ? 'broken file' : 'not signed in'),
+          iconKind: 'x',
+          iconId: 'x:' + a.name,
+          dot: libraryDotInfo(Object.assign({ kind: 'x' }, a)),
+        });
+      });
+    }
+
+    tiles.push({
+      href: '/settings/library/integrations/credentials',
+      name: 'Credentials',
+      sub: creds.length === 0 ? 'none required' : (missingCreds === 0 ? creds.length + ' present' : missingCreds + ' missing'),
+      iconKind: 'credentials',
+      iconId: 'credentials',
+      dot: libraryDotInfo({ kind: 'credentials', list: creds }),
+    });
+
+    const errors = [];
+    if (!gRes.ok) errors.push(el('p', { className: 'error', text: 'Google accounts: ' + MA.errorText(gRes) }));
+    if (!xRes.ok) errors.push(el('p', { className: 'error', text: 'X accounts: ' + MA.errorText(xRes) }));
+
+    const gridTitle = tiles.length + (tiles.length === 1 ? ' integration' : ' integrations');
+    MA.replace(node, [
+      unknownGoogle,
+      unknownX,
+      gMsg,
+      xMsg,
+      card('part-integrations', gridTitle, errors.concat([iconGrid(tiles)]), headState),
+    ]);
+  }
+
+  function integrationsGridPart() {
+    if (integrationsGridNode === null) {
+      integrationsGridNode = el('div', { className: 'section-root' });
+      drawIntegrationsGrid(integrationsGridNode);
+    }
+    return integrationsGridNode;
+  }
 
   // The sections of this file. The other files add theirs to window.MAS.sections.
   const OWN = {
-    // The Library group: the Integrations page. Tools and MCP servers are in their own files.
+    // The Library group: the Integrations page. Tools, Skills and MCP servers are in their own files.
     'library/integrations': {
       title: 'Integrations',
       description: 'The connections of the agent: the model login, Telegram, Google accounts, X accounts and the credentials. A credential goes to the macOS Keychain, and the page never shows it. MCP servers have their own page in the Library.',
       draw: function () {
+        const sub = route.rest[0] || '';
+        const back = el('p', null, navLink('/settings/library/integrations', 'Back to Integrations', 'quiet-link'));
+        if (sub === 'login') return [back, loginCard()];
+        if (sub === 'telegram') return [back, telegramPart()];
+        if (sub === 'credentials') return [back, credentialsPart()];
         // The page of one account, or the form of a new one: /settings/library/integrations/google/<name> or /x/<name>.
-        if ((route.rest[0] === 'google' || route.rest[0] === 'x') && route.rest.length > 1) return [integrationPart(route.rest[0], 'page', route.rest.slice(1))];
-        return [loginCard(), telegramPart(), integrationPart('google', 'card', []), integrationPart('x', 'card', []), credentialsPart()];
+        if ((sub === 'google' || sub === 'x') && route.rest.length > 1) return [integrationPart(sub, 'page', route.rest.slice(1))];
+        return [integrationsGridPart()];
       },
     },
-    // The Admin group: four pages (§5.8).
+    // The Admin group: four tabs (§5.8).
     'admin/agent': {
       title: 'Agent',
-      description: 'The name of the agent, where it writes to you, its core system prompt, and how to reach it. A new value applies from the next run.',
+      description: 'The appearance and name of the agent, where it writes to you, its core system prompt, and how to reach it. A new value applies from the next run. The data wipe is not on this page. It is a command in a terminal, which asks twice.',
       draw: function () {
-        return [agentPart(), reachPart(), pausePart(), pagesPart(),
-          el('p', { className: 'muted small', text: 'The data wipe is not on this page. It is a command in a terminal, which asks twice.' })];
+        return [appearancePart(), agentPart(), reachPart(), pausePart(), pagesPart()];
       },
     },
     'admin/models': {
@@ -1960,17 +2575,76 @@ window.MAS = window.MAS || { sections: {} };
   }
 
   function knownKey(key) {
-    return key !== null && NAV.some(function (g) { return g.keys.indexOf(key) !== -1; }) && sectionOf(key) !== null;
+    if (key === null || sectionOf(key) === null) return false;
+    return isAdminKey(key) || NAV.some(function (g) { return g.keys.indexOf(key) !== -1; });
+  }
+
+  // Breadcrumb items set by the active section after its own item.
+  let customCrumbs = null;
+  let customCrumbsFor = '';
+
+  function routeSignature() {
+    return wizard !== null ? 'wizard' : (route.key || '') + '/' + route.rest.join('/');
+  }
+
+  function safeDecode(part) {
+    try {
+      return decodeURIComponent(part);
+    } catch (err) {
+      return part;
+    }
+  }
+
+  function renderCrumbs() {
+    const ol = document.getElementById('crumbs');
+    if (!ol) return;
+    const items = [
+      { text: 'Dashboard', href: '/dashboard', external: true },
+      { text: 'Settings', path: '/settings' },
+    ];
+    if (wizard !== null) {
+      items.push({ text: 'First setup' });
+    } else if (route.key && sectionOf(route.key)) {
+      const s = sectionOf(route.key);
+      if (route.key.indexOf('library/') === 0) items.push({ text: 'Library', path: '/settings/library/tools' });
+      else if (isAdminKey(route.key)) items.push({ text: 'Admin', path: '/settings/admin/agent' });
+      items.push({ text: s.title, path: '/settings/' + route.key });
+      let tail = null;
+      if (customCrumbs !== null && customCrumbsFor === routeSignature()) {
+        tail = customCrumbs;
+      } else if (route.rest.length > 0) {
+        const LABELS = route.key === 'library/integrations' ? { login: 'Model login', telegram: 'Telegram', credentials: 'Credentials' } : null;
+        tail = route.rest.map(function (seg, i) {
+          const decoded = safeDecode(seg);
+          return { text: (i === 0 && LABELS && LABELS[decoded]) || decoded, path: '/settings/' + route.key + '/' + route.rest.slice(0, i + 1).join('/') };
+        });
+      }
+      if (tail && tail.length > 0) {
+        for (let i = 0; i < tail.length; i++) items.push(tail[i]);
+      }
+    }
+    const nodes = items.map(function (it, idx) {
+      const last = idx === items.length - 1;
+      if (last) return el('li', { text: it.text, attrs: { 'aria-current': 'page' } });
+      if (it.external) return el('li', null, el('a', { href: it.href, text: it.text }));
+      if (it.path) return el('li', null, navLink(it.path, it.text));
+      return el('li', { text: it.text });
+    });
+    MA.replace(ol, nodes);
   }
 
   /** Opens an address of the Settings page without loading the page again. */
   function go(path) {
+    MA.closeInfo(false);
     route = routeOf(path);
     if (!knownKey(route.key)) route = { key: 'missions', rest: [] };
     route = { key: route.key, rest: route.rest };
+    customCrumbs = null;
+    customCrumbsFor = '';
     if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', addressOf(route));
     // An address that is opened is drawn again, even when it is the same address.
     mounted = null;
+    integrationsGridNode = null;
     integrationMounted.google = null;
     integrationMounted.x = null;
     if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
@@ -1999,13 +2673,31 @@ window.MAS = window.MAS || { sections: {} };
         }, inner));
       });
       return el('div', { className: 'nav-group' }, [
-        g.label ? el('p', { className: 'nav-label' }, [g.shield ? icon('shield') : g.icon ? icon(g.icon) : null, el('span', { text: g.label })]) : null,
+        g.label ? el('p', { className: 'nav-label' }, [g.icon ? icon(g.icon) : null, el('span', { text: g.label })]) : null,
         el('ul', null, items),
       ]);
     });
+    const adminCurrent = !disabled && isAdminKey(route.key);
+    const adminInner = [icon('shield'), el('span', { text: 'Admin' })];
+    const adminNode = disabled
+      ? el('span', { className: 'nav-item disabled', attrs: { 'aria-disabled': 'true' } }, adminInner)
+      : el('a', {
+        href: '/settings/admin/agent',
+        className: 'nav-item' + (adminCurrent ? ' current' : ''),
+        attrs: adminCurrent ? { 'aria-current': 'page' } : {},
+        on: { click: function (ev) { ev.preventDefault(); go('/settings/admin/agent'); } },
+      }, adminInner);
     return el('nav', { className: 'side', attrs: { 'aria-label': 'Sections of the Settings page' } }, [
       disabled ? el('p', { className: 'nav-note muted small', text: 'The sections open after the first setup.' }) : null,
-    ].concat(groups));
+      el('div', { className: 'nav-groups' }, groups),
+      el('div', { className: 'nav-admin' }, adminNode),
+    ]);
+  }
+
+  function adminTabs(currentKey) {
+    return el('nav', { className: 'tabs', attrs: { 'aria-label': 'Parts of Admin' } }, ADMIN_TABS.map(function (t) {
+      return navLink('/settings/' + t[0], t[1], 'tab' + (t[0] === currentKey ? ' current' : ''));
+    }));
   }
 
   /** What the shell offers to the sections of the other files. */
@@ -2016,6 +2708,11 @@ window.MAS = window.MAS || { sections: {} };
     state: function () { return data; },
     reload: reload,
     route: function () { return route; },
+    crumbs: function (items) {
+      customCrumbsFor = routeSignature();
+      customCrumbs = Array.isArray(items) ? items : [];
+      renderCrumbs();
+    },
     ui: ui,
   };
 
@@ -2038,7 +2735,14 @@ window.MAS = window.MAS || { sections: {} };
   function sectionBody() {
     const key = route.key;
     const s = sectionOf(key);
-    const head = [el('h1', { className: 'page-title', text: s.title }), s.description ? el('p', { className: 'page-lead', text: s.description }) : null];
+    const isAdmin = isAdminKey(key);
+    const head = [
+      el('div', { className: 'page-head' }, [
+        el('h1', { className: 'page-title', text: isAdmin ? 'Admin' : s.title }),
+        s.description ? MA.info(s.description, { label: 'About ' + s.title }) : null,
+      ]),
+      isAdmin ? adminTabs(key) : null,
+    ];
     if (OWN[key]) return head.concat(s.draw());
     const id = key + '/' + route.rest.join('/');
     if (mounted === null || mounted.id !== id) {
@@ -2069,6 +2773,7 @@ window.MAS = window.MAS || { sections: {} };
       side,
       el('div', { className: 'content ' + (wizard !== null ? 'wizard' : 'settings') }, content),
     ]));
+    renderCrumbs();
     showCurrent(side);
     telegramAuto();
   }
@@ -2087,9 +2792,15 @@ window.MAS = window.MAS || { sections: {} };
     showAddress();
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('popstate', function () {
+        MA.closeInfo(false);
         route = routeOf(window.location.pathname);
         showAddress();
+        customCrumbs = null;
+        customCrumbsFor = '';
         mounted = null;
+        integrationsGridNode = null;
+        integrationMounted.google = null;
+        integrationMounted.x = null;
         render();
       });
     }
@@ -2107,6 +2818,7 @@ window.MAS = window.MAS || { sections: {} };
     // When the agent answers again after a stop, the page reads its state again and draws the section again.
     MA.watchConnection(async function () {
       mounted = null;
+      integrationsGridNode = null;
       await reload();
       await loadService();
       await loadSystem();

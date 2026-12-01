@@ -18,7 +18,7 @@ import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { readShareFile } from './mission-file.js';
-import { pagesRig, runPageScript, until, type PagesRig } from './test-helpers.js';
+import { infoText, pagesRig, runPageScript, until, type PagesRig } from './test-helpers.js';
 
 /**
  * Google Drive in the Settings page (§A.6): the folder list of an account, the Folders block of
@@ -297,15 +297,16 @@ describe('the Settings page script for Google Drive (§A.6)', () => {
     await post(r, `/api/settings/missions/${m.id}/folders`, { toolId: 'tool:drive_work', folders: { invoices: 'write' } });
     const edit = await settingsPage(r, '/settings/library/integrations/google/work/edit');
     await edit.waitForText('Folders of Google Drive');
-    expect(edit.text()).toContain('This limit is kept by the agent, not by Google.');
+    expect(await infoText(edit, 'About Folders of Google Drive')).toContain('This limit is kept by the agent, not by Google.');
     expect(edit.byId('google-folder-link')).toBeDefined();
     expect(edit.byId('google-folder-level-0').value).toBe('write');
-    expect(edit.text()).toContain('Turn on the Google Drive API in your Google Cloud project first.');
+    expect(await infoText(edit, 'About Google Drive')).toContain('Turn on the Google Drive API in your Google Cloud project first.');
     const overview = await settingsPage(r, '/settings/library/integrations/google/work');
     await until(() => overview.text().includes('filer Read and write'), 'the folders on the Overview');
     const access = await settingsPage(r, '/settings/library/integrations/google/work/access');
     await access.waitForText('Google Drive: tool:drive_work');
-    await until(() => access.text().includes('this limit is kept by this agent, on every call, not by Google'), 'the Folders help');
+    await until(() => access.find((n) => n.id === 'google-access-drive-0-folder-0') !== undefined, 'the Folders block');
+    expect(await infoText(access, 'About Google Drive: tool:drive_work')).toContain('this limit is kept by this agent, on every call, not by Google');
     expect(access.byId('google-access-drive-0-folder-0')).toBeDefined();
     const tab = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await tab.waitForText('tool:drive_work');

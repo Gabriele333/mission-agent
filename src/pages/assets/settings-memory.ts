@@ -130,7 +130,6 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     const d = r.data;
     MA.replace(node, [
       tabsOf('map'),
-      el('p', { className: 'help', text: 'What the agent knows. Core memory reaches every mission. Each mission also has its own notes, which only that mission can read. This view only reads.' }),
       coreMapCard(d),
       el('div', { className: 'map-grid' }, d.missions.map(function (m) { return missionMapCard(m, d); })),
     ]);
@@ -147,16 +146,18 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         l.long ? el('span', { className: 'badge warn', text: 'longer than ' + c.maxLineChars + ' characters' }) : null,
       ]);
     });
-    return el('section', { className: 'card', id: 'map-core' }, [
-      el('div', { className: 'card-head' }, [
-        el('h2', { text: 'What every mission knows' }),
-        el('span', { className: 'badge ' + kind, text: c.count + ' of ' + c.maxLines + ' lines' }),
-      ]),
+    return shell.card('map-core', 'What every mission knows', [
       meter(share, 'Core memory: ' + c.count + ' of ' + c.maxLines + ' lines'),
-      el('p', { className: 'help' }, ['Core memory, ', el('code', { text: 'core/memory.md' }), '. Every run of every mission reads it.']),
       lines.length === 0 ? el('p', { className: 'muted', text: 'Core memory is empty.' }) : el('ul', { className: 'note-list core-lines' }, collapsed(lines, 12, function (n) { return 'Show the other ' + n + ' lines'; })),
       el('p', null, shell.link('/settings/memory/edit', 'Edit core memory', 'quiet-link')),
-    ]);
+    ], {
+      kind: kind,
+      text: c.count + ' of ' + c.maxLines + ' lines',
+      info: [
+        el('p', { text: 'What the agent knows. Core memory reaches every mission. Each mission also has its own notes, which only that mission can read. This view only reads.' }),
+        el('p', null, ['Core memory, ', el('code', { text: 'core/memory.md' }), '. Every run of every mission reads it.']),
+      ],
+    });
   }
 
   function missionMapCard(m, d) {
@@ -228,6 +229,11 @@ export const SETTINGS_MEMORY_JS = `'use strict';
       return;
     }
     const d = r.data;
+    if (shell.crumbs) {
+      const trail = [{ text: 'What the model sees', path: '/settings/memory/model' }];
+      if (shell.route().rest[1] && d.mission && d.mission.name) trail.push({ text: d.mission.name });
+      shell.crumbs(trail);
+    }
     const choose = el('select', { id: 'model-mission', on: { change: function () { shell.go('/settings/memory/model/' + encodeURIComponent(choose.value)); } } });
     d.missions.forEach(function (x) {
       const opt = el('option', { value: x.id, text: x.name });
@@ -240,19 +246,27 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     const indexOut = ix.totalLines - ix.loadedLines;
     MA.replace(node, [
       tabsOf('model'),
-      el('div', { className: 'row' }, [el('label', { htmlFor: 'model-mission', text: 'Mission' }), choose]),
-      el('p', { className: 'help', text: 'The memory exactly as a run of ' + d.mission.name + ' loads it at its start. A line that is past a limit is marked: the run does not load it, and the model does not see it.' }),
+      el('div', { className: 'row' }, [
+        ui.labelInfo('model-mission', 'Mission', 'The memory exactly as a run of ' + d.mission.name + ' loads it at its start. A line that is past a limit is marked: the run does not load it, and the model does not see it.'),
+        choose,
+      ]),
       shell.card('model-core', 'Core memory in the system prompt', [
-        el('p', { className: 'help', text: 'The harness adds core memory to the system prompt of every run, under the heading below. It keeps the first ' + c.maxLines + ' lines.' }),
         el('p', null, el('code', { text: c.heading })),
         c.count === 0 ? el('p', { className: 'muted', text: 'Core memory is empty, so the system prompt has no part for it.' }) : lineList(c.lines, true, function () { return 'not loaded: past ' + c.maxLines + ' lines'; }),
-      ], coreOut > 0 ? { kind: 'bad', text: coreOut + ' line(s) not loaded' } : { kind: 'ok', text: c.loadedCount + ' of ' + c.maxLines + ' lines' }),
+      ], {
+        kind: coreOut > 0 ? 'bad' : 'ok',
+        text: coreOut > 0 ? coreOut + ' line(s) not loaded' : c.loadedCount + ' of ' + c.maxLines + ' lines',
+        info: 'The harness adds core memory to the system prompt of every run, under the heading below. It keeps the first ' + c.maxLines + ' lines.',
+      }),
       shell.card('model-index', 'The index, MEMORY.md', [
-        el('p', { className: 'help', text: 'The SDK loads the index at the start of each run: at most ' + ix.maxLines + ' lines or ' + MA.bytes(ix.maxBytes) + '. The index now has ' + ix.totalLines + ' lines and ' + MA.bytes(ix.bytes) + '.' }),
+        el('p', { className: 'muted small', text: ix.totalLines + ' lines, ' + MA.bytes(ix.bytes) + '.' }),
         ix.totalLines === 0 ? el('p', { className: 'muted', text: 'The index is empty. The model reads no line about a note at the start.' }) : lineList(ix.lines, true, function (l) { return l.past === 'bytes' ? 'not loaded: past ' + MA.bytes(ix.maxBytes) : 'not loaded: past ' + ix.maxLines + ' lines'; }),
-      ], indexOut > 0 ? { kind: 'bad', text: indexOut + ' line(s) not loaded' } : { kind: 'ok', text: 'loaded in full' }),
+      ], {
+        kind: indexOut > 0 ? 'bad' : 'ok',
+        text: indexOut > 0 ? indexOut + ' line(s) not loaded' : 'loaded in full',
+        info: 'The SDK loads the index at the start of each run: at most ' + ix.maxLines + ' lines or ' + MA.bytes(ix.maxBytes) + '.',
+      }),
       shell.card('model-notes', 'The notes', [
-        el('p', { className: 'help', text: 'The notes are files in the memory folder of the mission. A run does not load them at its start. The model opens a note when it needs it, through its line in the index or a search.' }),
         d.notes.length === 0 ? el('p', { className: 'muted', text: 'No notes.' }) : table([{ text: 'Note' }, { text: 'Size', num: true }, { text: 'Changed' }, { text: 'In the index' }], d.notes.map(function (n) {
           return el('tr', null, [
             td(el('div', null, [shell.link(notePath(d.mission.id, n.file), n.title, 'strong-link'), el('div', { className: 'muted small' }, el('code', { text: n.file }))])),
@@ -261,7 +275,7 @@ export const SETTINGS_MEMORY_JS = `'use strict';
             td(!n.inIndex ? badge('no index line', 'warn') : n.indexLoaded ? badge('line loaded', 'ok') : badge('line not loaded', 'bad')),
           ]);
         })),
-      ]),
+      ], { info: 'The notes are files in the memory folder of the mission. A run does not load them at its start. The model opens a note when it needs it, through its line in the index or a search.' }),
     ]);
   }
 
@@ -357,9 +371,8 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     MA.replace(node, [
       tabsOf('search'),
       shell.card('memory-search', 'Search the memory', [
-        el('p', { className: 'help', text: 'Finds a text in core memory, and in the index and the notes of each mission. It takes plain text, not a pattern, and it is not case-sensitive. The text has 2 to 200 characters. The result shows at most 100 files, and at most 5 lines of each.' }),
         form,
-      ]),
+      ], { info: 'Finds a text in core memory, and in the index and the notes of each mission. It takes plain text, not a pattern, and it is not case-sensitive. The text has 2 to 200 characters. The result shows at most 100 files, and at most 5 lines of each.' }),
       box,
     ]);
     drawResult(box);
@@ -384,11 +397,9 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         td(m.running ? badge('run in progress', '') : el('span', { className: 'muted', text: 'no run' })),
       ]);
     });
-    out.push(el('section', { className: 'card' }, [
-      el('h2', { text: 'The memory of each mission' }),
-      el('p', { className: 'help', text: 'Each mission keeps notes in its memory folder, and one index, MEMORY.md, with one line for each note. The model reads the index at the start of each run, and a note when it needs it.' }),
+    out.push(shell.card('memory-missions', 'The memory of each mission', [
       table([{ text: 'Mission' }, { text: 'Notes', num: true }, { text: 'Index' }, { text: 'Run' }], rows),
-    ]));
+    ], { info: 'Each mission keeps notes in its memory folder, and one index, MEMORY.md, with one line for each note. The model reads the index at the start of each run, and a note when it needs it.' }));
     MA.replace(node, out);
     message = null;
   }
@@ -417,11 +428,10 @@ export const SETTINGS_MEMORY_JS = `'use strict';
       redraw();
     } } });
     return shell.card('memory-core', 'Core memory', [
-      el('p', { className: 'help', text: 'Facts that every mission needs. Every run of every mission reads them. Keep only facts that are true for all missions.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: 'core-text', text: 'core/memory.md' }), box, count]),
       result,
       el('div', { className: 'actions' }, save),
-    ]);
+    ], { info: 'Facts that every mission needs. Every run of every mission reads them. Keep only facts that are true for all missions.' });
   }
 
   // ------------------------------------------------------------ one mission
@@ -435,6 +445,11 @@ export const SETTINGS_MEMORY_JS = `'use strict';
     }
     const d = r.data;
     const m = d.mission;
+    if (shell.crumbs) {
+      const trail = [{ text: m.name, path: '/settings/memory/' + encodeURIComponent(m.id) }];
+      if (openFile) trail.push({ text: openFile });
+      shell.crumbs(trail);
+    }
     const redraw = function () { drawMission(node, id); };
     const editor = el('div');
     const out = [
@@ -527,15 +542,13 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         ui.menuCell(ui.rowMenu(n.file, items)),
       ]);
     });
-    return el('section', { className: 'card', id: 'memory-notes' }, [
-      el('div', { className: 'card-head' }, [
-        el('h2', { text: 'Notes' }),
-        ui.newButton('note', function () { drawEditor(editor, d, null, redraw); }),
-      ]),
-      el('p', { className: 'help', text: 'A note can hold text that came from outside, such as a web page that a run read. The page shows it as text only.' }),
+    return shell.card('memory-notes', 'Notes', [
       rows.length === 0 ? el('p', { className: 'muted', text: 'No note yet.' }) : ui.listTable([{ text: 'Note' }, { text: 'Index line' }, { text: 'Size', num: true }, { menu: true }], rows),
       result,
-    ]);
+    ], {
+      info: 'A note can hold text that came from outside, such as a web page that a run read. The page shows it as text only.',
+      action: ui.newButton('note', function () { drawEditor(editor, d, null, redraw); }),
+    });
   }
 
   /** The form of one note. For a new note: the header fields and the text. For a note: its whole text and its index line. */
@@ -559,7 +572,6 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         redraw();
       } } });
       MA.replace(editor, shell.card('note-editor', 'A new note', [
-        el('p', { className: 'help', text: 'The page writes the note with the header that the model writes: its name, a one-line description and its type. It adds one line to the index, with a link to the note. A note has at most ' + MA.bytes(d.limits.maxNoteBytes) + '.' }),
         el('div', { className: 'field' }, [el('label', { htmlFor: 'note-file', text: 'File name, ending in .md' }), file]),
         el('div', { className: 'field' }, [el('label', { htmlFor: 'note-name', text: 'Name' }), name]),
         el('div', { className: 'field' }, [el('label', { htmlFor: 'note-description', text: 'One-line description, also used in the index line' }), description]),
@@ -567,7 +579,7 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         el('div', { className: 'field' }, [el('label', { htmlFor: 'note-body', text: 'Text' }), body]),
         result,
         el('div', { className: 'actions' }, save),
-      ]));
+      ], { info: 'The page writes the note with the header that the model writes: its name, a one-line description and its type. It adds one line to the index, with a link to the note. A note has at most ' + MA.bytes(d.limits.maxNoteBytes) + '.' }));
       return;
     }
     MA.replace(editor, el('p', { className: 'muted', text: 'Loading the note.' }));
@@ -621,21 +633,17 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         ])),
       ]);
     });
-    return el('section', { className: 'card', id: 'memory-archived' }, [
-      el('h2', { text: 'Archived notes' }),
-      el('p', { className: 'help', text: 'These notes are in archive/ of the root folder. No run can read them. Restore one to put it and its index line back.' }),
+    return shell.card('memory-archived', 'Archived notes', [
       ui.listTable([{ text: 'Note' }, { text: 'Index line' }, { text: 'Archived' }, { menu: true }], rows),
       result,
-    ]);
+    ], { info: 'These notes are in archive/ of the root folder. No run can read them. Restore one to put it and its index line back.' });
   }
 
   function manageCard(d, redraw) {
     const m = d.mission;
     const result = el('div');
     const typed = el('input', { id: 'clear-name', type: 'text', autocomplete: 'off', spellcheck: false });
-    return el('section', { className: 'card', id: 'memory-manage' }, [
-      el('h2', { text: 'Manage' }),
-      el('p', { className: 'help', text: 'Share writes every file of the memory folder to one zip file, which the browser downloads. The memory also goes with the mission when you share the mission in Missions.' }),
+    return shell.card('memory-manage', 'Manage', [
       el('button', { type: 'button', className: 'secondary', text: 'Download the whole memory', on: { click: async function () {
         const r = await MA.api('POST', '/api/settings/memory/' + m.id + '/share', {}, { file: true });
         if (!r.ok) {
@@ -664,7 +672,7 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         redraw();
       } } }),
       result,
-    ]);
+    ], { info: 'Share writes every file of the memory folder to one zip file, which the browser downloads. The memory also goes with the mission when you share the mission in Missions.' });
   }
 
   // ------------------------------------------------------------ the section
@@ -682,10 +690,16 @@ export const SETTINGS_MEMORY_JS = `'use strict';
         }
       };
       if (rest.length === 0) drawMap(node);
-      else if (rest[0] === 'model') drawModel(node, part(1));
-      else if (rest[0] === 'search') drawSearch(node);
-      else if (rest[0] === 'edit') drawList(node);
-      else drawMission(node, part(0), part(1));
+      else if (rest[0] === 'model') {
+        if (shell.crumbs) shell.crumbs([{ text: 'What the model sees' }]);
+        drawModel(node, part(1));
+      } else if (rest[0] === 'search') {
+        if (shell.crumbs) shell.crumbs([{ text: 'Search' }]);
+        drawSearch(node);
+      } else if (rest[0] === 'edit') {
+        if (shell.crumbs) shell.crumbs([{ text: 'Edit' }]);
+        drawList(node);
+      } else drawMission(node, part(0), part(1));
     },
   };
 })();

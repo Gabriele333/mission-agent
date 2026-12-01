@@ -134,7 +134,7 @@ export async function save_count(input, context) {
 
 ## Add a tool
 
-Open the Settings page with `mission-agent settings`, then Library, Tools, then "+ New" in Own tools.
+Open the Settings page with `mission-agent settings`, then Library, Tools, then "+ New".
 
 1. Type the whole path of the folder, such as `~/tools/word_count`, and choose "Show what will be copied". The folder must be outside the root folder of the agent. The page shows the declaration, each problem in it, and the files.
 2. Read the warning. Type the id of the tool, then choose "Add this tool". The page copies the files to `library/tools/<name>/` in the root folder.
@@ -160,6 +160,6 @@ Fix the folder, then restart the agent.
 
 ## Change, archive, share and delete
 
-The menu at the end of the row of an own tool shares it as a zip file, transfers it to another agent, archives it to `archive/tools/`, where the harness does not load it, and deletes it. Each of these waits for a restart. A tool that a mission lists can be deleted only together with its place and its access in those missions. The dot before the name shows the state: green when loaded, amber when it waits for a restart, red when broken, grey when archived. The values of its credentials stay in the Keychain until you delete them.
+Open the tool from its tile on the Tools page to share it as a zip file, transfer it to another agent, archive it to `archive/tools/` (where the harness does not load it), restore it, or delete it. Each file change waits for a restart. A tool that a mission lists can be deleted only together with its access in those missions. The status dot on the tile shows the state: green when loaded and in use, light grey when ready with no mission using it, amber when waiting for a restart, red when broken, and dark grey when archived. Credential values stay in the Keychain until you delete them.
 
 To change the code of a tool, change the files in `library/tools/<name>/` and restart the agent. The Settings page has no code editor. No model can add or change a tool, the mission admin included.

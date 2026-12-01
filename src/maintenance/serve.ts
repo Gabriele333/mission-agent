@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import { readAppearance } from '../appearance.js';
 import { pageUrl } from '../server/server-file.js';
 import { createLocalServer, type LocalServer, type RouteHandler } from '../server/server.js';
 import { COMMON_JS } from '../pages/assets/common.js';
-import { PROGRESS_HTML } from '../pages/assets/html.js';
+import { progressHtml } from '../pages/assets/html.js';
 import { PROGRESS_JS } from '../pages/assets/progress.js';
 import { STYLE_CSS } from '../pages/assets/style.js';
 import { bodyObject, fail, sendPageFile } from '../pages/http.js';
@@ -56,7 +57,7 @@ export interface ProgressServer {
   stopped: Promise<void>;
 }
 
-export async function startProgressServer(layout: Layout, options: { stopAfterMs?: number } = {}): Promise<ProgressServer> {
+export async function startProgressServer(layout: Layout, options: { stopAfterMs?: number; root?: string } = {}): Promise<ProgressServer> {
   const state: ProgressState = {
     operation: 'update',
     title: '',
@@ -79,8 +80,15 @@ export async function startProgressServer(layout: Layout, options: { stopAfterMs
 
   const server: LocalServer = createLocalServer({ paths: { stateDir: layout.home, serverFile: layout.server } });
   const file = (path: string, type: string, body: string): [string, RouteHandler] => [path, (_req, res) => sendPageFile(res, type, body)];
+  const progressPage: [string, RouteHandler] = [
+    '/',
+    (_req, res) => {
+      const theme = options.root !== undefined ? readAppearance(options.root).theme : 'system';
+      sendPageFile(res, 'text/html; charset=utf-8', progressHtml(theme));
+    },
+  ];
   for (const [path, handler] of [
-    file('/', 'text/html; charset=utf-8', PROGRESS_HTML),
+    progressPage,
     file('/pages/style.css', 'text/css; charset=utf-8', STYLE_CSS),
     file('/pages/common.js', 'text/javascript; charset=utf-8', COMMON_JS),
     file('/pages/progress.js', 'text/javascript; charset=utf-8', PROGRESS_JS),

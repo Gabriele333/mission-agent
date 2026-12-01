@@ -18,7 +18,7 @@ import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { copyExampleTool, EXAMPLE_TOOL_DIR } from '../tools/own/test-helpers.js';
 import { qrEncode } from './qr.js';
 import { STDIO_SERVER } from '../tools/mcp/test-helpers.js';
-import { pagesRig, runPageScript, until, zipContents, type FakeNode, type PagesRig, type RigOptions } from './test-helpers.js';
+import { infoText, pagesRig, runPageScript, until, zipContents, type FakeNode, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * Runs the real page scripts against a real harness, in a small fake DOM. There is no browser here:
@@ -136,7 +136,7 @@ describe('the Settings page script: first setup and Admin', () => {
     expect(login).toContain('not set');
     expect(login).not.toContain('problem');
     expect(page.byId('check-keychain').textContent).toContain('in order');
-    expect(page.text()).toContain('On a computer that you sit at, they are your choice.');
+    expect(await infoText(page, 'About What a computer needs to run the agent with nobody at it')).toContain('On a computer that you sit at, they are your choice.');
 
     const sleep = page.byId('check-sleep');
     expect(sleep.textContent).toContain('sudo pmset -c sleep 0');
@@ -225,8 +225,11 @@ describe('the Settings page script: first setup and Admin', () => {
     // The Missions section holds only missions. How to reach the agent is under Admin, Agent.
     expect(page.find((n) => n.tagName === 'H2' && n.textContent === 'Reach the agent')).toBeUndefined();
     const h2 = () => page.app.all().filter((n) => n.tagName === 'H2').map((n) => n.textContent);
+    await link(page, 'Admin').fire('click');
+    expect(page.path()).toBe('/settings/admin/agent');
+    expect(h2()).toEqual(['Appearance', 'Agent', 'Reach the agent', 'Pause', 'Pages']);
     const pages: [string, string, string[]][] = [
-      ['Agent', '/settings/admin/agent', ['Agent', 'Reach the agent', 'Pause', 'Pages']],
+      ['Agent', '/settings/admin/agent', ['Appearance', 'Agent', 'Reach the agent', 'Pause', 'Pages']],
       ['Models and limits', '/settings/admin/models', ['Models', 'Limits']],
       ['Computer', '/settings/admin/computer', ['Service', 'Computer']],
       ['Version', '/settings/admin/version', ['Version']],
@@ -239,24 +242,35 @@ describe('the Settings page script: first setup and Admin', () => {
     await link(page, 'Agent').fire('click');
     expect(page.text()).toContain('mission-agent chat --root');
     await link(page, 'Integrations').fire('click');
-    for (const part of ['Model login', 'Telegram', 'Credentials']) {
-      expect(page.find((n) => n.tagName === 'H2' && n.textContent === part), part).toBeDefined();
+    await page.waitForText('Model login');
+    for (const [part, href] of [
+      ['Model login', '/settings/library/integrations/login'],
+      ['Telegram', '/settings/library/integrations/telegram'],
+      ['Credentials', '/settings/library/integrations/credentials'],
+    ] as const) {
+      expect(page.find((n) => n.tagName === 'A' && n.getAttribute('href') === href && n.textContent.includes(part)), part).toBeDefined();
     }
   });
 
-  it('opens Agent at /settings/admin, and links the banner of the computer to Admin, Computer', async () => {
+  it('opens Agent at /settings/admin, shows Admin tabs and side bar, and links the computer banner to Admin, Computer', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
     const page = await settingsPage(r, '/settings/admin');
     await page.waitForText('Reach the agent');
-    expect(page.find((n) => n.tagName === 'H1' && n.textContent === 'Agent')).toBeDefined();
+    expect(page.find((n) => n.tagName === 'H1' && n.textContent === 'Admin')).toBeDefined();
     const current = page.find((n) => n.tagName === 'A' && n.getAttribute('aria-current') === 'page');
-    expect(current?.textContent).toBe('Agent');
+    expect(current?.textContent).toBe('Admin');
     expect(current?.getAttribute('href')).toBe('/settings/admin/agent');
-    // The side bar: the groups Library and Admin, each with its label, and no item named Admin.
-    expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Admin')).toBeUndefined();
-    expect(page.app.all().filter((n) => n.tagName === 'P' && n.className === 'nav-label').map((n) => n.textContent)).toEqual(['Library', 'Admin']);
+    // The side bar: Operate and Library groups, and one Admin item at the bottom.
+    expect(page.app.all().filter((n) => n.tagName === 'P' && n.className === 'nav-label').map((n) => n.textContent)).toEqual(['Operate', 'Library']);
+    // Admin tabs at the top of the Admin page.
+    const tabs = page.app.all().filter((n) => n.tagName === 'A' && typeof n.className === 'string' && n.className.split(' ').includes('tab'));
+    expect(tabs.map((t) => t.textContent)).toEqual(['Agent', 'Models and limits', 'Computer', 'Version']);
+    expect(tabs[0]?.className).toContain('current');
     await link(page, 'Admin, Computer').fire('click');
     expect(page.path()).toBe('/settings/admin/computer');
+    // Admin item in the side bar stays current across all four Admin tabs.
+    const currentAfter = page.find((n) => n.tagName === 'A' && n.getAttribute('aria-current') === 'page');
+    expect(currentAfter?.textContent).toBe('Admin');
   });
 
   it('keeps the side bar closed during the first setup, and opens the first setup on a new agent at any address', async () => {
@@ -290,6 +304,8 @@ describe('the Settings page script: first setup and Admin', () => {
     await page.waitForText('agent.yaml is invalid.');
     expect(page.text()).toContain('Unknown key "max_steps_typo".');
     expect(page.text()).toContain('The harness keeps the last valid values');
+    await page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/login')!.fire('click');
+    await page.waitForText('Model login');
     expect(page.text()).toContain(`CLAUDE_CONFIG_DIR=${join(r.root, 'state', 'claude')} ${terminalClaudeCommand()} auth login`);
   });
 
@@ -362,7 +378,7 @@ describe('the Settings page script: first setup and Admin', () => {
 describe('the Telegram part of the Settings page script', () => {
   it('stores the token, checks the bot by itself, opens the bot with the code, and reports the pairing', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
-    const page = await settingsPage(r, '/settings/integrations');
+    const page = await settingsPage(r, '/settings/library/integrations/telegram');
     await page.waitForText('Create the bot');
 
     // Stage 1: BotFather, in a new tab, and what to send to it.
@@ -388,7 +404,7 @@ describe('the Telegram part of the Settings page script', () => {
     expect(token.type).toBe('password');
     expect(page.text()).not.toContain('credential:telegram.bot_token');
     expect(page.text()).not.toContain('no value');
-    expect(page.text()).toContain('The token is stored in the macOS Keychain. The page never shows it again.');
+    expect(await infoText(page, 'About Bot token')).toContain('The token is stored in the macOS Keychain. The page never shows it again.');
     expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Open BotFather in Telegram')).toBeUndefined();
     token.value = BOT_TOKEN;
     await token.parent?.fire('submit');
@@ -433,7 +449,7 @@ describe('the Telegram part of the Settings page script', () => {
   it('pairs at once, whether or not Threaded Mode is on for the bot', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', secrets: { [TELEGRAM_BOT_TOKEN]: BOT_TOKEN } });
     r.telegram.script('getMe', () => ({ ok: true, result: { id: 1, is_bot: true, first_name: 'A', username: 'ada_bot', has_topics_enabled: false } }));
-    const page = await settingsPage(r, '/settings/integrations');
+    const page = await settingsPage(r, '/settings/library/integrations/telegram');
     // The token is stored already, so the page checks the bot by itself and the pairing starts by itself.
     await page.waitForText('Waiting for you to press Start in Telegram');
     expect(page.text()).toContain('Bot @ada_bot connected');
@@ -445,7 +461,7 @@ describe('the Telegram part of the Settings page script', () => {
   it('shows an error of Telegram in plain words, and keeps the token stage open', async () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
     r.telegram.script('getMe', () => ({ ok: false, error_code: 401, description: 'Unauthorized' }));
-    const page = await settingsPage(r, '/settings/integrations');
+    const page = await settingsPage(r, '/settings/library/integrations/telegram');
     await page.waitForText('Create the bot');
     await page.button('I have the token').fire('click');
     const token = page.byId('secret-credential-telegram-bot-token');
@@ -469,7 +485,11 @@ describe('the Telegram part of the Settings page script', () => {
     r.signIns[0]!.exit(0);
     await waitForStep(page, 3, 'Telegram');
     expect(page.text()).toContain('Chat with your agent from your phone, in Telegram. This is optional.');
-    expect(page.text()).toContain('Without it, you chat with the agent in a terminal on this computer.');
+    const infoBtn = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'About Telegram');
+    expect(infoBtn).toBeDefined();
+    await infoBtn?.fire('focus');
+    expect(page.text()).toContain('Without Telegram, you chat with the agent in a terminal on this computer.');
+    await infoBtn?.fire('blur');
     expect(page.button('Skip for now')).toBeDefined();
     expect(page.text()).not.toContain('default surface');
 
@@ -494,11 +514,11 @@ describe('the Telegram part of the Settings page script', () => {
 });
 
 describe('the dashboard script', () => {
-  it('shows every part, with text from outside as text', async () => {
-    const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n' });
+  it('shows the main card, Needs attention and all summary cards, with text from outside as text', async () => {
+    const r = await rig({ agentYaml: `agent_name: ${JSON.stringify(HOSTILE)}\nmodel_login: subscription\n` });
     const now = new Date().toISOString();
     r.harness.store.insertRun({
-      missionId: SYS_GENERAL,
+      missionId: HOSTILE,
       manifestVersion: 1,
       startedAt: now,
       endedAt: now,
@@ -513,25 +533,44 @@ describe('the dashboard script', () => {
     });
     void r.harness.approvals.request({ missionId: SYS_GENERAL, action: 'action:email.send', toolName: HOSTILE, input: {}, note: HOSTILE });
     const page = await runPageScript(r, [COMMON_JS, DASHBOARD_JS]);
-    await page.waitForText('Updated at');
-    for (const part of ['The harness', 'Approvals that wait', 'Missions', 'Runs', 'Cost', 'Memory', 'Tools and triggers']) {
-      expect(page.find((n) => n.tagName === 'H2' && n.textContent === part), part).toBeDefined();
+    await page.waitForText('Running since');
+    // Main card h1 is the agent name, status pill is Running, logo links to Admin, Agent.
+    expect(page.find((n) => n.tagName === 'H1')?.textContent).toBe(HOSTILE);
+    const logoLink = page.find((n) => n.tagName === 'A' && n.getAttribute('aria-label') === 'Customise the agent');
+    expect(logoLink?.getAttribute('href')).toBe('/settings/admin/agent');
+    expect(page.text()).toContain('Running');
+    // Needs attention card appears because one approval waits.
+    expect(page.byId('card-attention').textContent).toContain('1 approval waits. Answer in the chat.');
+    // All 6 summary cards are whole links to their Settings sections with no nested links or buttons.
+    const expectedCards: [string, string][] = [
+      ['card-approvals', '/settings/audit'],
+      ['card-missions', '/settings/missions'],
+      ['card-cost', '/settings/cost'],
+      ['card-runs', '/settings/audit'],
+      ['card-memory', '/settings/memory'],
+      ['card-library', '/settings/library/tools'],
+    ];
+    for (const [id, href] of expectedCards) {
+      const card = page.byId(id);
+      expect(card.tagName, id).toBe('A');
+      expect(card.getAttribute('href'), id).toBe(href);
+      expect(card.all().some((n) => n.tagName === 'A' || n.tagName === 'BUTTON'), id).toBe(false);
     }
-    expect(page.text()).toContain('Running.');
-    expect(page.text()).toContain('sys-mission-admin');
-    expect(page.text()).toContain('tool:web_search');
-    // The hostile text is in text nodes, and no element came from it.
+    expect(page.byId('card-runs').textContent).toContain('1 failed today');
+    expect(page.byId('card-cost').textContent).toContain('$0.5000');
+    // Hostile text is in text nodes, and no element came from it.
     const holders = page.app.all().filter((n) => n.nodeType === 3 && n.textContent.includes('<img src=x onerror=alert(1)>'));
-    expect(holders.length).toBeGreaterThanOrEqual(4);
+    expect(holders.length).toBeGreaterThanOrEqual(2);
     expect(page.tags.has('img')).toBe(false);
     expect(page.tags.has('script')).toBe(false);
-    const failedRow = page.find((n) => n.tagName === 'TR' && n.className === 'failed');
-    expect(failedRow?.textContent).toContain('failed');
-    expect(page.document.title).toBe('Dashboard · Ada');
-    // Each part links to the page of the Settings page where it is changed.
-    expect(link(page, 'Settings: Agent').getAttribute('href')).toBe('/settings/admin/agent');
-    expect(link(page, 'Settings: Version').getAttribute('href')).toBe('/settings/admin/version');
-    expect(link(page, 'Settings: Cost center').getAttribute('href')).toBe('/settings/cost');
+    expect(page.document.title).toBe('Dashboard · ' + HOSTILE);
+    // "Updated at" is behind the info control in the main card.
+    const infoBtn = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Dashboard update details');
+    expect(infoBtn).toBeDefined();
+    await infoBtn?.fire('focus');
+    expect(page.text()).toContain('Updated at');
+    expect(page.text()).toContain('The page updates every 5 seconds.');
+    await infoBtn?.fire('blur');
     r.harness.approvals.cancelAll('test');
   });
 });
@@ -796,10 +835,11 @@ describe('the Tools page of the Library (§5.4)', () => {
     await r.harness.settle();
     const m = r.harness.registry.create({ name: 'counter', description: 'Counts', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
     const page = await settingsPage(r, '/settings/library/tools');
-    await page.waitForText('Own tools');
-    expect(page.text()).toContain('tool:word_count');
-    expect(page.text()).toContain('action:text.save_count');
-    expect(page.text()).toContain('Tools that come with the agent');
+    await page.waitForText('word_count');
+    expect(page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/tools/word_count')).toBeDefined();
+    expect(page.text()).toContain('web_search');
+    expect(page.text()).toContain('built in');
+    expect(page.text()).toContain('Triggers');
     expect(page.text()).toContain('The agent does not run as the service, so this page cannot restart it.');
     // The side bar: Missions, Memory, Cost center and Audit, then the Library group, then Admin.
     const nav = page.app.all().filter((n) => n.tagName === 'A' && typeof n.className === 'string' && n.className.includes('nav-item')).map((n) => n.textContent);
@@ -830,7 +870,7 @@ describe('the Tools page of the Library (§5.4)', () => {
     await page.button('Add this tool').fire('click');
     await page.waitForText('The tool tool:letters is added to library/tools/letters.');
     expect(page.path()).toBe('/settings/library/tools/letters');
-    expect(page.text()).toContain('waits for a restart');
+    expect(page.text()).toContain('Waits for a restart.');
     // A tool that is not loaded yet cannot be given to a mission.
     await page.waitForText('The tool is not loaded yet. You can give it to missions after the restart that loads it.');
     expect(accessSelect(page, 'counter', 'count').disabled).toBe(true);
@@ -838,9 +878,10 @@ describe('the Tools page of the Library (§5.4)', () => {
 
     // The loaded example: every operation starts Off. A shortcut sets the selects, and Save writes the manifest.
     await link(page, 'Back to the tools').fire('click');
-    await page.waitForText('Own tools');
-    await link(page, 'tool:word_count').fire('click');
+    await page.waitForText('word_count');
+    await page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/tools/word_count')!.fire('click');
     await page.waitForText('Missions with access');
+    expect(page.text()).toContain('action:text.save_count');
     expect(page.path()).toBe('/settings/library/tools/word_count');
     expect(accessSelect(page, 'counter', 'count').value).toBe('off');
     expect(accessSelect(page, 'counter', 'save_count').value).toBe('off');
@@ -886,7 +927,8 @@ describe('the Tools page of the Library (§5.4)', () => {
     expect(r.harness.registry.get(m.id)?.gates).toEqual([{ use: 'gate:allow', for: 'action:text.count' }]);
 
     await link(page, 'Credentials').fire('click');
-    await page.waitForText('The values go to the macOS Keychain.');
+    await until(() => page.find((n) => n.id === 'tool-cred-0') !== undefined, 'the credential field');
+    expect(await infoText(page, 'About Credentials')).toContain('The values go to the macOS Keychain.');
     page.byId('tool-cred-0').value = 'word-count-browser-test-value';
     await page.button('Save the value').fire('click');
     await page.waitForText('The value of credential:word_count.key is stored in the Keychain.');
@@ -907,14 +949,16 @@ describe('the Tools page of the Library (§5.4)', () => {
     await page.waitForText('The tool tool:word_count is archived. It was removed from counter first.');
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
     expect(r.harness.registry.get(m.id)?.gates).toEqual([]);
-    await link(page, 'Archive').fire('click');
-    await page.waitForText('Restore moves the folder back');
+    await link(page, 'Restore').fire('click');
+    await page.waitForText('Restore the tool');
+    expect(await infoText(page, 'About Restore')).toContain('Restore moves the folder back');
     await page.button('Restore the tool').fire('click');
     await page.waitForText('The tool tool:word_count is back in library/tools/.');
 
     // Give it to the mission again, then delete it: the page asks to remove it from the mission first.
     await link(page, 'Access').fire('click');
-    await page.waitForText('Every operation of a new tool starts Off.');
+    await page.waitForText('Save the access');
+    expect(await infoText(page, 'About Access')).toContain('Every operation of a new tool starts Off.');
     await shortcut(page, 'All reads on', 'counter').fire('click');
     await page.button('Save the access').fire('click');
     await page.waitForText('counter: count: Off to Allowed');
@@ -936,9 +980,9 @@ describe('the Tools page of the Library (§5.4)', () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', before: (root) => void copyExampleTool(pathsFor(root).toolsDir, 'word_count') });
     await r.harness.settle();
     const cases: [string, string, string][] = [
-      ['/settings/tools', 'Own tools', '/settings/library/tools'],
+      ['/settings/tools', 'word_count', '/settings/library/tools'],
       ['/settings/tools/word_count/missions', 'Missions with access', '/settings/library/tools/word_count/missions'],
-      ['/settings/library', 'Own tools', '/settings/library/tools'],
+      ['/settings/library', 'word_count', '/settings/library/tools'],
       ['/settings/integrations', 'Model login', '/settings/library/integrations'],
       ['/settings/integrations/mcp', 'Connect an MCP server', '/settings/library/mcp/new'],
       ['/settings/library/mcp', 'No server is connected.', '/settings/library/mcp'],
@@ -975,7 +1019,7 @@ describe('the MCP servers page of the Library (§5.5)', () => {
     // The three warnings and the note about a sign-in.
     expect(page.text()).toContain('runs on this computer with the access of your own account');
     expect(page.text()).toContain('can write them to mislead the model');
-    expect(page.text()).toContain('(OAuth) is not supported');
+    expect(await infoText(page, 'About Connect an MCP server')).toContain('(OAuth) is not supported');
     page.byId('mcp-kind-address').checked = true;
     await page.byId('mcp-kind-address').fire('change');
     await page.waitForText('receives everything that the model sends to its tools');
@@ -1010,11 +1054,12 @@ describe('the MCP servers page of the Library (§5.5)', () => {
     expect(r.harness.catalogs.tools.findOperation('mcp__mcp_notes__read_note')?.operation.effect).toBe('read');
 
     // A mark is a label: it does not let a call run without asking.
-    expect(page.text()).toContain('It is a label: it does not let a call run without asking.');
+    expect(await infoText(page, 'About Tools')).toContain('It is a label: it does not let a call run without asking.');
 
     // Access: every tool starts Off. All reads on uses the marks: read_note is Allowed, write_note stays Off.
     await tab(page, 'Access').fire('click');
-    await page.waitForText('Every operation of a new tool starts Off.');
+    await page.waitForText('Save the access');
+    expect(await infoText(page, 'About Access')).toContain('Every operation of a new tool starts Off.');
     expect(accessSelect(page, 'keeper', 'read_note').value).toBe('off');
     await shortcut(page, 'All reads on', 'keeper').fire('click');
     expect(accessSelect(page, 'keeper', 'read_note').value).toBe('allowed');
@@ -1038,15 +1083,16 @@ describe('the MCP servers page of the Library (§5.5)', () => {
     await page.button('Enable').fire('click');
     await page.waitForText('The server notes is enabled.');
 
-    // The list of servers shows the kind and links to the page. The list of tools has no row for it.
+    // The grid of servers shows the kind and links to the page. The grid of tools has no tile for it.
     await link(page, 'Back to the MCP servers').fire('click');
     await page.waitForText('1 connected');
-    expect(page.text()).toContain('MCP server, by command');
+    const notesTile = page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/mcp/notes');
+    expect(notesTile?.textContent).toContain('command');
     const tools = await settingsPage(r, '/settings/library/tools');
-    await tools.waitForText('Own tools');
-    expect(tools.text()).not.toContain('tool:mcp_notes');
+    await tools.waitForText('web_search');
+    expect(tools.text()).not.toContain('mcp_notes');
 
-    await page.find((n) => n.tagName === 'A' && n.textContent === 'notes')!.fire('click');
+    await notesTile!.fire('click');
     await page.waitForText('Missions with access: keeper');
     await tab(page, 'Delete').fire('click');
     await page.waitForText('These missions list the server: keeper.');

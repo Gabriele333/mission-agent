@@ -8,7 +8,7 @@ import { pathsFor } from '../paths.js';
 import { SYS_GENERAL, type RunRow } from '../types.js';
 import { COMMON_JS } from './assets/common.js';
 import { DASHBOARD_JS } from './assets/dashboard.js';
-import { DASHBOARD_HTML, PROGRESS_HTML, SETTINGS_HTML } from './assets/html.js';
+import { dashboardHtml, progressHtml, settingsHtml } from './assets/html.js';
 import { PROGRESS_JS } from './assets/progress.js';
 import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
@@ -122,9 +122,13 @@ describe('the rules of both pages (§J.3)', () => {
     expect(PAGE_CSP).toBe(
       "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     );
-    for (const html of [SETTINGS_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
+    for (const [label, html] of [
+      ['settings', settingsHtml('system')],
+      ['dashboard', dashboardHtml('system')],
+      ['progress', progressHtml('system')],
+    ] as const) {
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-      expect(scripts.length).toBe(html === SETTINGS_HTML ? 11 : 2);
+      expect(scripts.length, label).toBe(label === 'settings' ? 11 : 2);
       for (const s of scripts) {
         expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z-]+\.js"/);
         expect(s[2]).toBe('');
@@ -132,6 +136,10 @@ describe('the rules of both pages (§J.3)', () => {
       expect(html).not.toMatch(/<style\b/i);
       expect(html).not.toMatch(/\sstyle\s*=/i);
       expect(html).not.toMatch(/\son[a-z]+\s*=/i);
+      // The top bar holds only the breadcrumb nav: no h1 and no separate page link.
+      const header = /<header class="top">([\s\S]*?)<\/header>/.exec(html)?.[1] ?? '';
+      expect(header).toContain('<nav class="crumbs" aria-label="Breadcrumb">');
+      expect(header).not.toContain('<h1');
     }
   });
 
@@ -203,7 +211,7 @@ describe('the rules of both pages (§J.3)', () => {
   it('refuses a POST to every dashboard route: the dashboard only reads', async () => {
     const r = await rig();
     const dashboard = r.pages.routes.filter((x) => x.page === 'dashboard');
-    expect(dashboard.length).toBe(8);
+    expect(dashboard.length).toBe(9);
     for (const route of dashboard) {
       expect(route.method).toBe('GET');
       const res = await r.post(route.path, {});
@@ -425,6 +433,39 @@ describe('the dashboard routes (chapter 6)', () => {
     expect(d.tools.find((t) => t.id === 'tool:mission_registry')?.reservedFor).toEqual(['sys-mission-admin']);
     expect(d.triggers.find((t) => t.id === 'trigger:cron')?.missions.map((m) => m.id)).toEqual([DAILY_ID]);
     expect(d.triggers.map((t) => t.id).sort()).toEqual(['trigger:calendar.changed', 'trigger:calendar.starting', 'trigger:chat', 'trigger:cron', 'trigger:drive.changed', 'trigger:gmail.received', 'trigger:x.mention', 'trigger:x.post']);
+  });
+
+  it('returns the dashboard summary data in one read-only call', async () => {
+    const r = await dashboardRig();
+    const d = await r.json<{
+      appearance: { theme: string; logoShape: string; logo: string | null; logoUrl: string | null };
+      harness: { agentName: string; running: boolean; paused: boolean; missedTimerRuns: unknown[] };
+      attention: { configError: string | null; manifestErrors: unknown[]; missedTimerRuns: unknown[]; missingCredentials: unknown[]; waitingApprovals: number };
+      approvals: { waiting: number; oldest: unknown };
+      missions: { active: number; paused: number; runningNow: number; nextTimerRun: { missionName: string; at: string } | null };
+      cost: { today: number; week: number; month: number };
+      runs: { today: number; failedToday: number; recent: { missionName: string; status: string }[] };
+      memory: { core: { lines: number; maxLines: number }; fullest: { missionName: string; share: number; level: string } | null };
+      library: { tools: number; skills: number; mcpServers: number; accounts: number; defaultSurface: string; telegramRunning: boolean };
+    }>(await r.get('/api/dashboard/summary'));
+    expect(d.appearance).toEqual({ theme: 'system', logoShape: 'circle', logo: null, logoUrl: null });
+    expect(d.harness).toMatchObject({ agentName: 'Ada', running: true, paused: false });
+    expect(d.attention.missedTimerRuns).toHaveLength(1);
+    expect(d.attention.waitingApprovals).toBe(0);
+    expect(d.approvals).toEqual({ waiting: 0, oldest: null });
+    expect(d.missions.active).toBeGreaterThanOrEqual(2);
+    expect(d.missions.nextTimerRun?.missionName).toBe('daily');
+    expect(d.cost.today).toBeCloseTo(0.751, 6);
+    expect(d.cost.week).toBeCloseTo(0.751, 6);
+    expect(d.cost.month).toBeCloseTo(1.751, 6);
+    expect(d.runs.today).toBeGreaterThanOrEqual(3);
+    expect(d.runs.failedToday).toBe(1);
+    expect(d.runs.recent.length).toBeLessThanOrEqual(6);
+    expect(d.memory.core).toMatchObject({ lines: 2, maxLines: 50 });
+    expect(d.memory.fullest?.missionName).toBe('daily');
+    expect(d.memory.fullest?.level).toBe('ok');
+    expect(d.library.tools).toBeGreaterThan(0);
+    expect(d.library.defaultSurface).toBe('terminal');
   });
 
   it('changes nothing in the database when every dashboard route is read', async () => {

@@ -184,7 +184,7 @@ async function dashboardOf(m: Maint, root: string): Promise<string | null> {
 async function serveUpdate(home: string, root: string, version: string | undefined): Promise<number> {
   const layout = layoutFor(home);
   mkdirSync(home, { recursive: true });
-  const server = await startProgressServer(layout);
+  const server = await startProgressServer(layout, { root });
   const lines: string[] = [];
   const m = realMaint({
     home,

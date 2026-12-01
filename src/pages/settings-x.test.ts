@@ -16,7 +16,7 @@ import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { SETTINGS_X_JS } from './assets/settings-x.js';
-import { pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
+import { infoText, pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * The X accounts in the Settings page (§A.7), against a real harness and the fake X: the card, the
@@ -336,20 +336,26 @@ const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_MEMORY_
 const settingsPage = (r: PagesRig, path: string) => runPageScript(r, SETTINGS, { location: { assign: () => undefined, href: '', pathname: path } });
 
 describe('the Settings page script for X (§A.7)', () => {
-  it('draws the card "X accounts" beside the Google card, with a dot, the spending and a menu', async () => {
+  it('draws X tiles beside the Google placeholder on the Integrations grid, with dots and Connect an account', async () => {
     const r = await rig();
     await connect(r);
     await post(r, '/api/settings/x/new', { ...NEW, name: 'home', level: 'read' });
     const page = await settingsPage(r, '/settings/library/integrations');
-    await page.waitForText('X accounts');
-    expect(page.text()).toContain('Google accounts');
-    await until(() => page.text().includes('@owner_account'), 'the row of the account');
-    expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New X account')).toBeDefined();
-    expect(page.text()).toContain('of $5.00');
-    const menu = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Actions for news');
-    await menu?.fire('click');
-    expect(page.app.all().filter((n) => n.getAttribute('role') === 'menuitem').map((n) => n.textContent)).toEqual(['Open', 'Sign in again', 'Disconnect']);
-    expect(page.text()).toContain('1 connected, 1 not signed in');
+    await until(() => page.text().includes('@owner_account'), 'the tile of the account');
+    // No Google account exists: Google shows as a single placeholder tile.
+    const googlePlaceholder = page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/google/new');
+    expect(googlePlaceholder?.textContent).toContain('Google');
+    expect(googlePlaceholder?.all().find((n) => n.getAttribute('data-state') !== null)?.getAttribute('data-state')).toBe('off');
+    const newsTile = page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/x/news');
+    const homeTile = page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/x/home');
+    expect(newsTile?.all().find((n) => n.getAttribute('data-state') !== null)?.getAttribute('data-state')).toBe('ready');
+    expect(homeTile?.all().find((n) => n.getAttribute('data-state') !== null)?.getAttribute('data-state')).toBe('warn');
+    await page.button('Connect an account').fire('click');
+    expect(page.app.all().filter((n) => n.getAttribute('role') === 'menuitem').map((n) => n.textContent)).toEqual(['Google account', 'X account']);
+    await newsTile!.fire('click');
+    await page.waitForText('Sign in again');
+    expect(page.text()).toContain('$5.00');
+    expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Disconnect')).toBeDefined();
   });
 
   it('draws the form of a new account with the price table and its date, and saves it', async () => {
@@ -357,9 +363,10 @@ describe('the Settings page script for X (§A.7)', () => {
     const page = await settingsPage(r, '/settings/library/integrations/x/new');
     await page.waitForText('Connect an X account');
     expect(page.text()).toContain(`The return address of this agent: ${r.base}/`);
-    expect(page.text()).toContain('The prices of X on 2026-11-30.');
-    expect(page.text()).toContain('X sets these prices and can change them.');
-    expect(page.text()).toContain('Each post that X returns costs a read');
+    const pricesInfo = await infoText(page, 'About Prices');
+    expect(pricesInfo).toContain('The prices of X on 2026-11-30.');
+    expect(pricesInfo).toContain('X sets these prices and can change them.');
+    expect(await infoText(page, 'About Minutes between two checks of the triggers')).toContain('Each post that X returns costs a read');
     expect(page.byId('x-price-postCreateLink').value).toBe('0.2');
     expect(page.byId('x-limit').value).toBe('5');
     expect(page.byId('x-minutes').value).toBe('15');
@@ -380,7 +387,7 @@ describe('the Settings page script for X (§A.7)', () => {
     await overview.waitForText('@owner_account');
     await until(() => overview.text().includes('Use in 20'), 'the usage card');
     expect(overview.text()).toContain('Estimated cost:');
-    expect(overview.text()).toContain('The developer console of X shows the real amount.');
+    expect(await infoText(overview, 'About Use in 20')).toContain('The developer console of X shows the real amount.');
     expect(overview.text()).toContain('Sign-in');
     expect(overview.text()).toContain('action:x_posts_news.reply');
     for (const tab of ['Overview', 'Access', 'Edit', 'Disconnect']) expect(overview.find((n) => n.tagName === 'A' && n.textContent === tab)).toBeDefined();
@@ -392,24 +399,25 @@ describe('the Settings page script for X (§A.7)', () => {
     expect(edit.byId('x-edit-level').value).toBe('write');
   });
 
-  it('lists the X tool under Integrations in the Tools list and in the Access tab of a mission', async () => {
+  it('lists the X tool as a tile in the Tools grid and under Integrations in the Access tab of a mission', async () => {
     const r = await rig();
     await connect(r);
     const m = mission(r, 'social', [], []);
     const tools = await settingsPage(r, '/settings/library/tools');
-    await tools.waitForText('Integrations');
-    await until(() => tools.text().includes('tool:x_posts_news'), 'the row of the X tool');
-    expect(tools.find((n) => n.tagName === 'A' && n.textContent === 'tool:x_posts_news')?.getAttribute('href')).toBe('/settings/library/integrations/x/news');
+    await until(() => tools.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/x/news') !== undefined, 'the tile of the X tool');
+    const tile = tools.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/x/news');
+    expect(tile?.textContent).toContain('X posts');
+    expect(tile?.textContent).toContain('news');
     const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await access.waitForText('tool:x_posts_news');
     const groups = access.app.all().filter((n) => n.className === 'access-group').map((n) => n.all().find((x) => x.tagName === 'H3')?.textContent);
     expect(groups).toContain('Integrations');
   });
 
-  it('lists the X items in the Credentials card, and the X part in the Cost center', async () => {
+  it('lists the X items in the Credentials page, and the X part in the Cost center', async () => {
     const r = await rig();
     await connect(r);
-    const page = await settingsPage(r, '/settings/library/integrations');
+    const page = await settingsPage(r, '/settings/library/integrations/credentials');
     await page.waitForText('Credentials');
     await until(() => page.text().includes(xRefreshTokenId('news')), 'the X items');
     expect(page.text()).toContain('value present');

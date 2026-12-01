@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { appearanceView } from '../appearance.js';
 import { EFFORTS } from '../config/index.js';
 import type { Harness } from '../harness/index.js';
 import { terminalClaudeCommand, type LoginCheck } from '../run/index.js';
@@ -166,6 +167,7 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
     return {
       root: paths.root,
       agentName: st.agentName ?? null,
+      appearance: appearanceView(paths.root),
       harness: {
         paused: st.paused,
         pauseReason: st.pauseReason,

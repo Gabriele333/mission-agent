@@ -105,6 +105,10 @@ The service test installs and removes a service for a temporary folder. Set `MIS
 | `mission-library` | Missions that people publish. The harness reads it, and copies a mission into an agent when asked |
 | `install.sh` | The install script. It checks what the program needs, then runs the maintenance program |
 
+## Trademarks and icons
+
+Names and logos of other services belong to their owners. They appear only to identify each service, with no endorsement or link. The service icon shapes come from Simple Icons (CC0 1.0), except the Google "G" mark.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE). The Claude Agent SDK, which this project depends on, has its own terms.

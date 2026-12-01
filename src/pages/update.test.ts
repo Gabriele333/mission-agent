@@ -187,8 +187,17 @@ describe('the Version part of the dashboard', () => {
     await page.waitForText('Check for updates');
     await page.button('Check for updates').fire('click');
     await page.waitForText('Version 99.0.0 is available.');
-    await page.waitForText('The notes of 99.0.0.');
+    // Release notes and terminal command are revealed by their info controls.
+    const notesBtn = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Release notes for version 99.0.0');
+    expect(notesBtn).toBeDefined();
+    await notesBtn?.fire('focus');
+    expect(page.text()).toContain('The notes of 99.0.0.');
+    await notesBtn?.fire('blur');
+    const detailsBtn = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Dashboard update details');
+    expect(detailsBtn).toBeDefined();
+    await detailsBtn?.fire('focus');
     expect(page.text()).toContain(`The same in a terminal: mission-agent update --root ${r.root}`);
+    await detailsBtn?.fire('blur');
     await page.button('Install version 99.0.0').fire('click');
     for (let i = 0; i < 100 && went.length === 0; i++) await new Promise((x) => setTimeout(x, 20));
     expect(went).toEqual(['http://127.0.0.1:4999/?token=progress-token']);

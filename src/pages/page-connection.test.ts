@@ -63,22 +63,22 @@ describe('an open page when the harness stops (§J.3)', () => {
     const r = await rig();
     const b = await browserFetch(r);
     const page = await runPageScript(r, [COMMON_JS, DASHBOARD_JS], { fetch: b.fetch, MA_TIMING: FAST });
-    await page.waitForText('Updated at');
+    await page.waitForText('Running since');
     const port = r.harness.server.port;
     await r.harness.server.stop();
     await page.waitForText(NOT_ANSWERING);
     expect(bannerText(page).some((t) => t.startsWith(NOT_ANSWERING))).toBe(true);
     // It keeps what it showed under the line.
-    expect(page.text()).toContain('Approvals that wait');
+    expect(page.text()).toContain('Approvals');
     const pingsWhileDown = b.asked.filter((p) => p === '/api/ping').length;
     await new Promise((res) => setTimeout(res, 200));
     expect(b.asked.filter((p) => p === '/api/ping').length).toBeGreaterThan(pingsWhileDown);
 
     await r.harness.server.start();
     expect(r.harness.server.port).toBe(port);
-    const readsBefore = b.asked.filter((p) => p === '/api/dashboard/harness').length;
+    const readsBefore = b.asked.filter((p) => p === '/api/dashboard/summary').length;
     await until(() => !page.text().includes(NOT_ANSWERING), 'the line to go');
-    await until(() => b.asked.filter((p) => p === '/api/dashboard/harness').length > readsBefore, 'a new read of the data');
+    await until(() => b.asked.filter((p) => p === '/api/dashboard/summary').length > readsBefore, 'a new read of the data');
     expect(page.text()).not.toContain('can no longer reach the agent');
   });
 
@@ -103,7 +103,7 @@ describe('an open page when the harness stops (§J.3)', () => {
     const r = await rig();
     const b = await browserFetch(r);
     const page = await runPageScript(r, [COMMON_JS, DASHBOARD_JS], { fetch: b.fetch, MA_TIMING: FAST });
-    await page.waitForText('Updated at');
+    await page.waitForText('Running since');
     r.harness.pageSessions.endAll();
     await page.waitForText('its page session has ended');
     const asked = b.asked.length;
@@ -180,7 +180,7 @@ describe('one dashboard page in a browser (§J.3)', () => {
     const closed: string[] = [];
     const a = await browserFetch(r);
     const older = await runPageScript(r, [COMMON_JS, DASHBOARD_JS], { fetch: a.fetch, MA_TIMING: FAST, ...browser, close: () => closed.push('older') });
-    await older.waitForText('Updated at');
+    await older.waitForText('Running since');
     await new Promise((res) => setTimeout(res, 5));
     const b = await browserFetch(r);
     const newer = await runPageScript(r, [COMMON_JS, DASHBOARD_JS], { fetch: b.fetch, MA_TIMING: FAST, ...browser, close: () => closed.push('newer') });
@@ -191,7 +191,7 @@ describe('one dashboard page in a browser (§J.3)', () => {
     const asked = a.asked.length;
     await new Promise((res) => setTimeout(res, 200));
     expect(a.asked.length).toBe(asked);
-    await newer.waitForText('Updated at');
+    await newer.waitForText('Running since');
     expect(newer.text()).not.toContain('A newer dashboard page');
   });
 
@@ -200,12 +200,12 @@ describe('one dashboard page in a browser (§J.3)', () => {
     const browser = fakeStorageBrowser();
     const closed: string[] = [];
     const older = await runPageScript(r, [COMMON_JS, DASHBOARD_JS], { MA_TIMING: FAST, ...browser.window(), close: () => closed.push('older') });
-    await older.waitForText('Updated at');
+    await older.waitForText('Running since');
     await new Promise((res) => setTimeout(res, 5));
     const newer = await runPageScript(r, [COMMON_JS, DASHBOARD_JS], { MA_TIMING: FAST, ...browser.window(), close: () => closed.push('newer') });
     await older.waitForText('A newer dashboard page is open in this browser');
     expect(closed).toEqual(['older']);
-    await newer.waitForText('Updated at');
+    await newer.waitForText('Running since');
     expect(newer.text()).not.toContain('A newer dashboard page');
   });
 
@@ -221,7 +221,7 @@ describe('one dashboard page in a browser (§J.3)', () => {
         throw new Error('Scripts may close only the windows that were opened by them.');
       },
     });
-    await older.waitForText('Updated at');
+    await older.waitForText('Running since');
     await new Promise((res) => setTimeout(res, 5));
     await runPageScript(r, [COMMON_JS, DASHBOARD_JS], { MA_TIMING: FAST, ...browser, close: () => undefined });
     await older.waitForText('A newer dashboard page is open in this browser');

@@ -265,6 +265,9 @@ describe('file tools: reading', () => {
     expectDeny(check('Read', { file_path: paths.dbFile }));
     expectDeny(check('Read', { file_path: '../../state/agent.db' }));
     expectDeny(check('Read', { file_path: paths.backupsDir }));
+    expectDeny(check('Read', { file_path: paths.appearanceDir }));
+    expectDeny(check('Read', { file_path: paths.appearanceFile }));
+    expectDeny(check('Write', { file_path: paths.appearanceFile, content: '{}' }));
     expectDeny(check('Read', { file_path: '../../agent.yaml' }));
     expectDeny(check('Read', { file_path: '../INDEX.md' }));
     expectDeny(check('Read', { file_path: '/etc/passwd' }));

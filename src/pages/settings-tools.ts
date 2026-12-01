@@ -11,6 +11,7 @@ import { checkToolFolder, isToolName, toolFolderNames, toolName, type ToolDeclar
 import { mcpToolId } from '../tools/mcp/index.js';
 import { SERVICE_TOOLS, serviceToolOf } from '../integrations/google/index.js';
 import { X_POSTS_TOOL } from '../integrations/x/index.js';
+import { triggersView } from './dashboard-data.js';
 import { brokenSummary, connectionSummary } from './settings-mcp.js';
 import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile, unlistTool } from './tool-missions.js';
 import { AccessError, applyAccess, applyFolders, foldersFor, newChangingAllows, operationsFor, parseChanges, parseFolders } from './tool-access.js';
@@ -298,6 +299,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
   const getList: RouteHandler = async (_req, res) => {
     res.json({
       tools: await allRows(),
+      triggers: await triggersView(h),
       restart: await restartInfo(),
       limits: { files: MAX_TOOL_FILES, bytes: MAX_TOOL_BYTES, pathChars: MAX_TOOL_PATH_CHARS, fileBytes: MAX_TOOL_SHARE_FILE_BYTES },
       // What the move to library/tools/ at the start left in the old folder (§E.2.3).

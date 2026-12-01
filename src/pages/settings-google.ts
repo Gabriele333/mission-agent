@@ -402,8 +402,23 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
   };
 
   const getOne: RouteHandler = async (req, res) => {
-    const a = current(req, res);
-    if (a === undefined) return;
+    const name = req.params.name ?? '';
+    if (!isAccountName(name)) return fail(res, 404, 'There is no Google account with this name.');
+    const stored = readAccount(paths, name);
+    if (!stored.ok) {
+      if (stored.problem.startsWith('There is no file')) return fail(res, 404, stored.problem);
+      return res.json({
+        broken: {
+          name,
+          state: 'broken',
+          stateText: stored.problem,
+          broken: true,
+          listedBy: unique(SERVICE_TOOLS.flatMap((st) => missionsListing(h, st.toolId(name)))),
+          subscribers: subscribers(h, name),
+        },
+      });
+    }
+    const a = stored.account;
     // The access of the missions to the tool of each service, by tool id.
     const access = Object.fromEntries(SERVICE_TOOLS.map((st) => [st.toolId(a.name), accessListing(h, st.toolId(a.name), opsOfTool(h, a, st))]));
     res.json({ account: await summary(a), access, redirectUri: redirectUri() ?? null });

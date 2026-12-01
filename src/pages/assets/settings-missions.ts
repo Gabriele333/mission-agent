@@ -402,7 +402,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     });
 
     function fieldOf(id, label, input, help) {
-      return el('div', { className: 'field' }, [el('label', { htmlFor: id, text: label }), input, help ? el('p', { className: 'help', text: help }) : null]);
+      return el('div', { className: 'field' }, [ui.labelInfo(id, label, help || null), input]);
     }
 
     const node = el('div', { className: 'manifest-form' }, [
@@ -411,16 +411,14 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         : 'Lowercase words joined by hyphens, such as inbox-curator. It gives the chat command of the mission and the name of its folder, missions/<name>/.'),
       fieldOf(prefix + 'description', 'Description', description, 'One line. The chat mission reads it to choose the mission for a message.'),
       fieldOf(prefix + 'instructions', 'Instructions', instructions, 'What the mission is, what it is for, and what a good result is. Not the task of the day.'),
-      el('h3', { text: 'Triggers' }),
+      ui.headingInfo('h3', 'Triggers', 'Timers use cron text in the local time zone, such as 0 7 * * * for 07:00 every day.'),
       el('p', { className: 'check-box' }, [el('label', { htmlFor: prefix + 'chat' }, [chat, ' Takes chat messages'])]),
-      el('p', { className: 'help', text: 'Timers use cron text in the local time zone, such as 0 7 * * * for 07:00 every day.' }),
       timerList,
       el('button', { type: 'button', className: 'secondary', text: 'Add a timer', on: { click: function () { timerList.appendChild(timerRow('')); } } }),
       others.length > 0 ? el('p', { className: 'help', text: 'Other triggers are kept as they are: ' + others.map(function (t) { return t.use; }).join(', ') + '. Change them with Edit as text.' }) : null,
-      el('h3', { text: 'Tools' }),
-      el('p', { className: 'help', text: m
+      ui.headingInfo('h3', 'Tools', m
         ? 'The tools of the mission and what each one may do are set in the Access tab.'
-        : 'A new mission has no tools. After you create it, the page opens its Access tab, where you choose what it may use.' }),
+        : 'A new mission has no tools. After you create it, the page opens its Access tab, where you choose what it may use.'),
       el('h3', { text: 'Model' }),
       el('div', { className: 'grid' }, [fieldOf(prefix + 'model', 'Model', model, 'Empty: the default model.'), fieldOf(prefix + 'effort', 'Effort', effort)]),
     ]);
@@ -495,13 +493,11 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     MA.replace(node, [
       messageBox,
       el('p', null, shell.link('/settings/missions', 'Back to the missions', 'quiet-link')),
-      el('section', { className: 'card', id: 'add-form' }, [el('h2', { text: 'From an empty form' }), form.node, el('div', { className: 'actions' }, create)]),
-      el('section', { className: 'card', id: 'add-library' }, [
-        el('h2', { text: 'From the mission library' }),
-        el('p', { className: 'help', text: 'Missions that came with the program. Each one arrives with the access it is published with, and none of its operations that change something runs without your approval. Change its access in its Access tab.' }),
+      shell.card('add-form', 'From an empty form', [form.node, el('div', { className: 'actions' }, create)]),
+      shell.card('add-library', 'From the mission library', [
         d.library.problem ? el('p', { className: 'error', text: d.library.problem }) : null,
         libRows.length === 0 ? el('p', { className: 'muted', text: 'The library has no mission.' }) : ui.listTable([{ text: 'Name' }, { text: 'Description' }, { menu: true }], libRows),
-      ]),
+      ], { info: 'Missions that came with the program. Each one arrives with the access it is published with, and none of its operations that change something runs without your approval. Change its access in its Access tab.' }),
       importCard(d.limits),
     ]);
   }
@@ -528,8 +524,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     });
     return {
       node: el('div', null, [
-        el('h3', { text: 'Google accounts' }),
-        el('p', { className: 'help', text: 'The mission uses Google accounts by their name on the agent it came from. Pick an account of this agent for each one, or none. The choice applies to the Gmail, Google Calendar and Google Drive tools of the account alike. A tool of a service that the chosen account does not have is left out. The access to its operations then follows the ticks below: each tool keeps the name of the file in that list.' }),
+        ui.headingInfo('h3', 'Google accounts', 'The mission uses Google accounts by their name on the agent it came from. Pick an account of this agent for each one, or none. The choice applies to the Gmail, Google Calendar and Google Drive tools of the account alike. A tool of a service that the chosen account does not have is left out. The access to its operations then follows the ticks below: each tool keeps the name of the file in that list.'),
         p.driveNote ? el('div', { className: 'banner warn', id: 'import-drive-note', attrs: { role: 'note' } }, el('span', { text: p.driveNote })) : null,
         g.here.length === 0 ? el('p', { className: 'muted', text: 'This agent has no signed-in Google account with a service on. Connect one in Library, Integrations, then add the mission again, or add it without.' }) : null,
       ].concat(selects.map(function (x) { return x.node; }))),
@@ -558,8 +553,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     });
     return {
       node: el('div', null, [
-        el('h3', { text: 'X accounts' }),
-        el('p', { className: 'help', text: 'The mission uses X accounts by their name on the agent it came from. Pick an X account of this agent for each one, or none. A gate of an operation that the chosen account does not have, such as post on a read-only account, is left out.' }),
+        ui.headingInfo('h3', 'X accounts', 'The mission uses X accounts by their name on the agent it came from. Pick an X account of this agent for each one, or none. A gate of an operation that the chosen account does not have, such as post on a read-only account, is left out.'),
         g.here.length === 0 ? el('p', { className: 'muted', text: 'This agent has no signed-in X account with a level other than Off. Connect one in Library, Integrations, then add the mission again, or add it without.' }) : null,
       ].concat(selects.map(function (x) { return x.node; }))),
       chosen: function () { return selects.map(function (x) { return x.name + ':' + x.select.value; }).join(','); },
@@ -665,12 +659,10 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       ]);
     }
     input.addEventListener('change', preview);
-    return el('section', { className: 'card', id: 'add-file' }, [
-      el('h2', { text: 'From a shared file' }),
-      el('p', { className: 'help', text: 'A file that another agent wrote with Share or Transfer. Its name ends in .mission.zip, or in .mission.json for a file of version 0.2.7 or earlier. A zip file has at most ' + MA.bytes(limits.zipBytes) + ', and its files add up to at most ' + MA.bytes(limits.contentBytes) + '.' }),
+    return shell.card('add-file', 'From a shared file', [
       el('div', { className: 'field' }, [el('label', { htmlFor: 'import-file', text: 'Shared file' }), input]),
       result,
-    ]);
+    ], { info: 'A file that another agent wrote with Share or Transfer. Its name ends in .mission.zip, or in .mission.json for a file of version 0.2.7 or earlier. A zip file has at most ' + MA.bytes(limits.zipBytes) + ', and its files add up to at most ' + MA.bytes(limits.contentBytes) + '.' });
   }
 
   /** The layers of a shared file at an import: a box for each layer that the file holds. */
@@ -749,8 +741,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         r.where.textContent = SOURCE_WORDS[r.tool.source] || '';
       });
       MA.replace(node, [
-        el('h3', { text: 'Access' }),
-        el('p', { className: 'help', text: 'The mission arrives with every operation off. Tick a tool to give it the access that the file asks for. An operation that changes something never arrives as Allowed: it asks you first. You can change the access later in the Access tab of the mission.' }),
+        ui.headingInfo('h3', 'Access', 'The mission arrives with every operation off. Tick a tool to give it the access that the file asks for. An operation that changes something never arrives as Allowed: it asks you first. You can change the access later in the Access tab of the mission.'),
         a.legacy ? el('p', { className: 'help', text: 'The manifest in the file is from before version 0.2.10. The states below are the ones it had there.' }) : null,
         a.problems.length > 0 ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [el('span', { text: 'The manifest in the file has problems, so the mission cannot be added:' }), el('ul', null, a.problems.map(function (x) { return el('li', { text: x }); }))]) : null,
         rows.length === 0 ? el('p', { className: 'muted', text: 'The mission in the file lists no tool.' }) : el('ul', { className: 'access-ask' }, rows.map(function (r) { return r.node; })),
@@ -795,8 +786,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         r.where.textContent = text;
       });
       MA.replace(node, list.length === 0 ? null : [
-        el('h3', { text: 'Skills of the library' }),
-        el('p', { className: 'help', text: 'The mission arrives with every skill of the library off. Tick a skill to give it. A skill is text that the model follows, and may hold scripts: read it first in Library, Skills, or in the file.' }),
+        ui.headingInfo('h3', 'Skills of the library', 'The mission arrives with every skill of the library off. Tick a skill to give it. A skill is text that the model follows, and may hold scripts: read it first in Library, Skills, or in the file.'),
         el('ul', { className: 'access-ask' }, rows.map(function (r) { return r.node; })),
       ]);
     }
@@ -862,6 +852,13 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       return !m.system;
     });
     const current = tabs.some(function (t) { return t[0] === asked; }) ? asked : (tabs[0] ? tabs[0][0] : null);
+    const tabEntry = tabs.find(function (t) { return t[0] === current; });
+    const restNow = shell.route().rest;
+    if (shell.crumbs) {
+      const trail = [{ text: m.displayName, path: base }];
+      if (restNow.length > 1 && tabEntry) trail.push({ text: tabEntry[1] });
+      shell.crumbs(trail);
+    }
     const body = el('div');
     const out = [
       el('p', null, shell.link('/settings/missions', 'Back to the missions', 'quiet-link')),
@@ -979,13 +976,11 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       else say('ok', 'Saved. The mission is now version ' + r.data.mission.version + '.' + folderText(d.mission, r.data.mission) + (r.addedAllow ? ' ' + r.addedAllow + ' now runs with no approval.' : ''));
       shell.go('/settings/missions/' + d.mission.id + '/text');
     } } });
-    MA.replace(body, el('section', { className: 'card', id: 'mission-text' }, [
-      el('h2', { text: 'Edit as text' }),
-      el('p', { className: 'help', text: 'The whole manifest as YAML. The registry checks it before it is saved, and sets the version. The id cannot change.' }),
+    MA.replace(body, shell.card('mission-text', 'Edit as text', [
       el('div', { className: 'field' }, [el('label', { htmlFor: 'manifest-text', text: 'manifest.yaml' }), area]),
       errors,
       el('div', { className: 'actions' }, save),
-    ]));
+    ], { info: 'The whole manifest as YAML. The registry checks it before it is saved, and sets the version. The id cannot change.' }));
   }
 
   function drawShare(body, d) {
@@ -996,9 +991,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     const step2Holder = el('div');
     let step2Shown = false;
     MA.replace(body, [
-      el('section', { className: 'card', id: 'mission-share' }, [
-        el('h2', { text: 'Share' }),
-        el('p', { className: 'help', text: SHARE_HELP }),
+      shell.card('mission-share', 'Share', [
         layers.node,
         layers.own.length > 0 ? el('p', { className: 'help', text: TOOL_HELP }) : null,
         el('button', { type: 'button', text: 'Download the shared file', on: { click: async function () {
@@ -1006,9 +999,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
           resultLine(result, await downloadShare(m, layers.choice(), false));
         } } }),
         result,
-      ]),
-      el('section', { className: 'card', id: 'mission-transfer' }, [
-        el('h2', { text: 'Transfer' }),
+      ], { info: SHARE_HELP }),
+      shell.card('mission-transfer', 'Transfer', [
         el('p', { className: 'help', text: TRANSFER_HELP + ' The file holds what you ticked above.' }),
         el('button', { type: 'button', className: 'secondary', text: 'Step 1: download the file for the transfer', on: { click: async function () {
           const r = await downloadShare(m, layers.choice(), true);
@@ -1130,13 +1122,11 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         ]);
       });
       return el('div', { className: 'access-group', id: 'access-skills' }, [
-        el('h3', { text: 'Skills' }),
-        el('p', { className: 'help', text: 'The skills of the library. On: the mission may use the skill. Off: it cannot, and its runs do not see it.' }),
+        ui.headingInfo('h3', 'Skills', 'The skills of the library. On: the mission may use the skill. Off: it cannot, and its runs do not see it.'),
         skills.locked ? el('p', { className: 'help', text: skills.locked }) : null,
         rows.length === 0 ? el('p', { className: 'muted', text: 'The library has no skill. Add one in Library, Skills.' }) : ui.listTable([{ text: 'Skill' }, { text: 'Description' }, { text: 'Access' }], rows),
         skills.missing.length > 0 ? el('p', { className: 'help', attrs: { role: 'status' }, text: 'The manifest lists skills that the library does not have, so the runs go on without them: ' + skills.missing.join(', ') + '.' }) : null,
-        el('h4', { text: 'Its own skills' }),
-        el('p', { className: 'help', text: 'The skills in the folder skills/ of the mission. It always has them. Copy one to the library to give it to other missions.' }),
+        ui.headingInfo('h4', 'Its own skills', 'The skills in the folder skills/ of the mission. It always has them. Copy one to the library to give it to other missions.'),
         own.length === 0 ? el('p', { className: 'muted', text: 'None.' }) : el('ul', { className: 'facts' }, own),
       ]);
     }
@@ -1206,8 +1196,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         ]);
       });
       return el('div', { className: 'access-folders', id: 'access-folders-' + idPart(t.id) }, [
-        el('h5', { text: 'Folders' }),
-        el('p', { className: 'help', text: FOLDER_HELP }),
+        ui.headingInfo('h5', 'Folders', FOLDER_HELP),
         !t.listed ? el('p', { className: 'help', text: 'Switch on an operation of the tool first, then give the mission folders.' }) : null,
         rows.length === 0 ? el('p', { className: 'muted', text: 'The account lists no folder. Add folders on the page of the account, in Edit.' })
           : ui.listTable([{ text: 'Folder' }, { text: 'The account' }, { text: 'This mission' }], rows),
@@ -1238,20 +1227,17 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       return el('div', { className: 'access-group' }, [el('h3', { text: KIND_TITLES[kind] })].concat(list.map(toolCard)));
     });
     const unknown = access.unknown.length === 0 ? null : el('div', { className: 'access-group', id: 'access-unknown' }, [
-      el('h3', { text: 'Listed, but not here now' }),
-      el('p', { className: 'help', text: 'The manifest lists these tools, and this agent does not have them now: an own tool that waits for a restart, an MCP server that is not connected, or a tool that was removed. Every operation of them is off.' }),
+      ui.headingInfo('h3', 'Listed, but not here now', 'The manifest lists these tools, and this agent does not have them now: an own tool that waits for a restart, an MCP server that is not connected, or a tool that was removed. Every operation of them is off.'),
       el('ul', null, access.unknown.map(function (u) { return el('li', null, el('code', { text: u.id })); })),
     ]);
-    MA.replace(body, el('section', { className: 'card', id: 'mission-access' }, [
-      el('h2', { text: 'Access' }),
-      el('p', { className: 'help', text: ACCESS_HELP }),
+    MA.replace(body, shell.card('mission-access', 'Access', [
       access.locked ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, access.locked) : null,
       result ? el('div', { className: 'banner ' + result.kind, attrs: { role: result.kind === 'bad' ? 'alert' : 'status' } }, [
         el('span', { text: result.text }),
         result.list && result.list.length > 0 ? el('ul', null, result.list.map(function (x) { return el('li', { text: x }); })) : null,
       ]) : null,
       access.tools.length === 0 ? el('p', { className: 'muted', text: 'The library has no tool that this mission may be given.' }) : null,
-    ].concat(groups).concat([unknown, skillsGroup()])));
+    ].concat(groups).concat([unknown, skillsGroup()]), { info: ACCESS_HELP }));
   }
 
   // ------------------------------------------------------------ the section
@@ -1262,8 +1248,10 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     mount: function (node, rest, s) {
       shell = s;
       if (rest.length === 0) drawList(node);
-      else if (rest[0] === 'new') drawAdd(node);
-      else drawMission(node, rest[0], rest[1] || 'edit');
+      else if (rest[0] === 'new') {
+        if (shell.crumbs) shell.crumbs([{ text: 'New' }]);
+        drawAdd(node);
+      } else drawMission(node, rest[0], rest[1] || 'edit');
     },
   };
 })();

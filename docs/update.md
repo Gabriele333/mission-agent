@@ -230,6 +230,18 @@ The return address of the sign-in is the same for Google and X: the root of the 
 
 To go back to version 0.2.14, use the copy of the root folder that the update made. Without it, first disconnect each X account on its page, with "Also remove it from these missions", because version 0.2.14 does not load a mission that lists an X tool or trigger. Version 0.2.14 ignores the folder `library/integrations/x/` and the `x_usage` rows of the database.
 
+## From version 0.2.15
+
+Version 0.2.16 changes how the two pages look. It changes no mission, no tool and no access.
+
+The top bar of each page holds a breadcrumb trail, such as "Dashboard / Settings / Library / Tools". The first item opens the Dashboard. The Dashboard is a grid of cards. The first card shows the agent's logo, name, status and version, with the button "Check for updates". Each other card is a summary, and a click opens its section of the Settings page. The full tables of runs, cost, memory, tools and triggers are in those sections.
+
+In the Settings page, Admin is one item at the bottom of the side bar, and its four pages are tabs. Every address of version 0.2.15 still opens its page. The four pages of the Library show their items as a grid of icons. A click on an icon opens the page of the item, which now holds every action that the row menu had. The dot on an icon is green when the item works and a mission uses it, light grey when nothing uses it, dark grey when it is not configured, amber when it waits, and red when it is broken. Explanations moved behind a small "i" button next to a heading or a field. Errors, warnings and states stay visible.
+
+Admin, Agent has a new card, Appearance. There you choose a logo (a PNG, JPEG or WebP image of at most 2 MB), its shape, and the theme: the same as the system, light, or dark. The update creates nothing. The first change creates the folder `appearance/` in the root folder, with `appearance.json` and the logo file. No key is added to `agent.yaml`, and the database does not change.
+
+To go back to version 0.2.15, install it again. It does not read the folder `appearance/`, so you can leave the folder or delete it.
+
 ## Repair
 
 ```

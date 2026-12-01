@@ -45,11 +45,8 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
   };
   function stateOf(s) { return STATES[s] || [s, '']; }
 
-  function accountDot(a) {
-    const u = ui();
-    if (a.state === 'ready') return u.statusDot('ok', 'Signed in and working.');
-    if (a.state === 'not_signed_in') return u.statusDot('warn', 'Not signed in yet.');
-    return u.statusDot('bad', a.stateText || 'With a problem.');
+  function accountDotInfo(a) {
+    return ui().libraryDotInfo(Object.assign({ kind: 'google' }, a));
   }
 
   function servicesText(a) {
@@ -108,65 +105,22 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     });
   }
 
-  function accountMenu(a, after) {
-    const u = ui();
-    const items = [{ text: 'Open', run: function () { shell.go(pageOf(a.name)); } }];
-    if (!a.broken) items.push({ text: a.signedInAt ? 'Sign in again' : 'Sign in', run: function () { signIn(a.name, null).then(after); } });
-    items.push({ text: 'Disconnect', danger: true, run: function () { openDisconnect(a, after); } });
-    return u.rowMenu(a.name, items);
-  }
-
-  // ------------------------------------------------------------ the card of the Integrations page
-
-  async function drawCard(node) {
-    const u = ui();
-    const plus = function () { return u.newButton('Google account', BASE + '/new'); };
-    MA.replace(node, shell.card('part-google', 'Google accounts', [el('p', { className: 'muted', text: 'Loading.' })], { action: plus() }));
-    const r = await MA.api('GET', '/api/settings/google');
-    if (!r.ok) {
-      MA.replace(node, shell.card('part-google', 'Google accounts', [el('p', { className: 'error', text: MA.errorText(r) })], { action: plus() }));
-      return;
-    }
-    const list = r.data.accounts;
-    const redraw = function () { drawCard(node); };
-    const unknown = /[?&]google=unknown/.test(window.location.search) ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: 'Google sent back a sign-in that this agent does not know: it was used already, it was replaced by a newer one, or it was started on another agent. Start the sign-in again on the page of the account.' })) : null;
-    const rows = list.map(function (a) {
-      return el('tr', null, [
-        u.nameCell(accountDot(a), shell.link(pageOf(a.name), a.name, 'strong-link')),
-        u.td(a.address || (a.broken ? 'broken file' : 'not signed in')),
-        u.td(servicesText(a)),
-        u.td(a.missions && a.missions.length > 0 ? a.missions.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })),
-        u.menuCell(accountMenu(a, redraw)),
-      ]);
-    });
-    const bad = list.filter(function (a) { return a.state === 'ended' || a.state === 'error' || a.state === 'broken'; }).length;
-    const ready = list.filter(function (a) { return a.state === 'ready'; }).length;
-    const waiting = list.length - ready - bad;
-    // Only an account that is ready counts as connected.
-    const label = bad > 0 ? bad + ' with a problem' : waiting > 0 ? ready + ' connected, ' + waiting + ' not signed in' : ready + ' connected';
-    MA.replace(node, shell.card('part-google', 'Google accounts', [
-      unknown,
-      messageNode(),
-      el('p', { className: 'help', text: 'A Google account gives missions a Gmail tool, a Google Calendar tool and a Google Drive tool, and the triggers for new mail, for calendar events and for changed files. You sign in with your own sign-in app (OAuth client) of Google Cloud, so the access goes from Google to this computer only. Nothing is on until you set the access of a mission on the page of the account.' }),
-      list.length === 0 ? el('p', { className: 'muted', text: 'No Google account is connected.' })
-        : u.listTable([{ text: 'Account' }, { text: 'Address' }, { text: 'Services' }, { text: 'Missions' }, { menu: true }], rows),
-    ], { kind: list.length === 0 ? '' : bad > 0 ? 'bad' : waiting > 0 ? 'warn' : 'ok', text: list.length === 0 ? '' : label, action: plus() }));
-  }
-
   // ------------------------------------------------------------ the fields of an account
 
   function levelChoices(prefix, services, a) {
     const selects = {};
+    const SERVICE_FIELD_HELP = {
+      gmail: 'Read only lets missions search and read mail. Read and write also lets them save drafts, send, change labels and move mail to the trash. Nothing deletes mail for good.',
+      calendar: 'Read only lets missions list calendars and events, read an event and see free and busy times. Read and write also lets them create, change and delete events and answer invitations. An event with attendees can make Google send mail from this account. Turn on the Google Calendar API in your Google Cloud project first.',
+      drive: 'Read only lets missions list, search, read and download files. Read and write also lets them create and update files, create folders, rename, move, share with one person, and move to the trash. Nothing deletes a file for good. Google gives access to the whole Drive: missions reach only the folders that you list on the page of the account, and this agent keeps that limit, not Google. Turn on the Google Drive API in your Google Cloud project first.',
+    };
     const nodes = services.map(function (s) {
       const current = a ? (a.services.find(function (x) { return x.id === s.id; }) || {}).level || 'off' : 'off';
       const select = el('select', { id: prefix + 'level-' + s.id }, s.levels.map(function (l) {
         return el('option', { value: l.id, text: l.title + (l.scopes.length > 0 ? ' (' + l.scopes.join(', ') + ')' : ''), selected: l.id === current });
       }));
       selects[s.id] = select;
-      return el('div', { className: 'field' }, [el('label', { htmlFor: select.id, text: s.title }), select,
-        s.id === 'gmail' ? el('p', { className: 'help', text: 'Read only lets missions search and read mail. Read and write also lets them save drafts, send, change labels and move mail to the trash. Nothing deletes mail for good.' }) : null,
-        s.id === 'calendar' ? el('p', { className: 'help', text: 'Read only lets missions list calendars and events, read an event and see free and busy times. Read and write also lets them create, change and delete events and answer invitations. An event with attendees can make Google send mail from this account. Turn on the Google Calendar API in your Google Cloud project first.' }) : null,
-        s.id === 'drive' ? el('p', { className: 'help', text: 'Read only lets missions list, search, read and download files. Read and write also lets them create and update files, create folders, rename, move, share with one person, and move to the trash. Nothing deletes a file for good. Google gives access to the whole Drive: missions reach only the folders that you list on the page of the account, and this agent keeps that limit, not Google. Turn on the Google Drive API in your Google Cloud project first.' }) : null]);
+      return el('div', { className: 'field' }, [ui().labelInfo(select.id, s.title, SERVICE_FIELD_HELP[s.id] || null), select]);
     });
     if (a && a.signedInAt) nodes.push(el('p', { className: 'help', text: 'This account is signed in. A service that you turn on here, or a higher level, needs a new sign-in before it works: save, then press Sign in again.' }));
     return { nodes: nodes, read: function () { const o = {}; Object.keys(selects).forEach(function (k) { o[k] = selects[k].value; }); return o; } };
@@ -181,8 +135,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     const sub = el('input', { id: prefix + 'sub', type: 'text', autocomplete: 'off', spellcheck: false, value: a ? p.subscription : '', placeholder: 'leave empty for the default name' });
     const nodes = el('fieldset', { className: 'choices' }, [
       el('legend', { text: 'Real-time push (optional)' }),
-      el('p', { className: 'help', text: 'Without push, the agent asks Gmail for new mail at a fixed interval. With push, Google tells the agent through Pub/Sub of your Google Cloud project when mail arrives. The sign-in then also asks for the pubsub scope. ' + UNCONFIRMED }),
-      el('p', { className: 'check-box' }, [el('label', { htmlFor: on.id }, [on, ' Use real-time push'])]),
+      ui().checkInfo(on, 'Use real-time push', 'Without push, the agent asks Gmail for new mail at a fixed interval. With push, Google tells the agent through Pub/Sub of your Google Cloud project when mail arrives. The sign-in then also asks for the pubsub scope. ' + UNCONFIRMED, 'About real-time push'),
       el('div', { className: 'field' }, [el('label', { htmlFor: project.id, text: 'The Google Cloud project id' }), project]),
       el('p', { className: 'check-box' }, [el('label', { htmlFor: byHand.id }, [byHand, ' I made the topic and the subscription by hand'])]),
       el('div', { className: 'field' }, [el('label', { htmlFor: topic.id, text: 'Topic name' }), topic]),
@@ -214,33 +167,57 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     } } });
     MA.replace(node, [back, shell.card('google-new', 'Connect a Google account', [
       hostNote(r.data.redirectUri),
-      el('p', { className: 'help', text: 'You need a sign-in app (OAuth client) in your own Google Cloud project. The steps are in docs/configure.md, "Connect a Google account". Choose the type "Desktop app". Google then accepts the return address of this agent on any port.' }),
-      el('p', { className: 'help' }, ['The return address of this agent: ', el('code', { text: r.data.redirectUri || '(not known yet)' }), '. A client of the type "Web application" needs exactly this address in its list of return addresses, and its client secret.']),
-      el('div', { className: 'field' }, [el('label', { htmlFor: name.id, text: 'A name for the account' }), name,
-        el('p', { className: 'help', text: 'Lowercase letters, digits and underscores, starting with a letter, at most ' + r.data.maxNameChars + ' characters. Its tools get the ids tool:gmail_, tool:calendar_ and tool:drive_ followed by this name.' })]),
+      el('p', { className: 'small' }, ['The return address of this agent: ', el('code', { text: r.data.redirectUri || '(not known yet)' })]),
+      el('div', { className: 'field' }, [ui().labelInfo(name.id, 'A name for the account', 'Lowercase letters, digits and underscores, starting with a letter, at most ' + r.data.maxNameChars + ' characters. Its tools get the ids tool:gmail_, tool:calendar_ and tool:drive_ followed by this name.'), name]),
       el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
-      el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret (optional)' }), secret,
-        el('p', { className: 'help', text: 'It goes to the macOS Keychain. No file holds it, and the page never shows it.' })]),
+      el('div', { className: 'field' }, [ui().labelInfo(secret.id, 'Client secret (optional)', 'It goes to the macOS Keychain. No file holds it, and the page never shows it.'), secret]),
       levels.nodes,
       push.nodes,
       result,
       el('div', { className: 'actions' }, button),
-    ])]);
+    ], { info: 'You need a sign-in app (OAuth client) in your own Google Cloud project. The steps are in docs/configure.md, "Connect a Google account". Choose the type "Desktop app". Google then accepts the return address of this agent on any port. A client of the type "Web application" needs exactly this return address in its list of return addresses, and its client secret.' })]);
   }
 
   // ------------------------------------------------------------ one account
 
   const TABS = [['overview', 'Overview'], ['access', 'Access'], ['edit', 'Edit'], ['push', 'Push'], ['disconnect', 'Disconnect']];
 
+  function drawBroken(node, back, b) {
+    if (shell.crumbs) shell.crumbs([{ text: 'Google', path: LIST }, { text: b.name }]);
+    MA.replace(node, [back, el('section', { className: 'card', id: 'google-account' }, [
+      ui().itemHead({
+        iconKind: 'google',
+        iconId: 'google:' + b.name,
+        title: b.name,
+        dot: accountDotInfo(b),
+      }),
+      el('p', { text: 'The file library/integrations/google/' + b.name + '.json cannot be used:' }),
+      el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: b.stateText })),
+      el('button', { type: 'button', className: 'danger', text: 'Disconnect the account', on: { click: function () {
+        openDisconnect(b, function () { shell.go(LIST); });
+      } } }),
+    ])]);
+  }
+
   async function drawAccount(node, name, tab) {
     MA.replace(node, el('p', { className: 'muted', text: 'Loading.' }));
     const r = await MA.api('GET', '/api/settings/google/' + encodeURIComponent(name));
     const back = el('p', null, shell.link(LIST, 'Back to Integrations', 'quiet-link'));
     if (!r.ok) { MA.replace(node, [back, el('p', { className: 'error', text: MA.errorText(r) })]); return; }
+    if (r.data.broken) {
+      drawBroken(node, back, r.data.broken);
+      return;
+    }
     const d = r.data;
     const a = d.account;
     const tabs = TABS.filter(function (x) { return x[0] !== 'push' || a.push.enabled; });
     const current = tabs.some(function (x) { return x[0] === tab; }) ? tab : 'overview';
+    const tabEntry = tabs.find(function (x) { return x[0] === current; });
+    if (shell.crumbs) {
+      const trail = [{ text: 'Google', path: LIST }, { text: a.name, path: pageOf(a.name) }];
+      if (shell.route().rest.length > 2 && tabEntry) trail.push({ text: tabEntry[1] });
+      shell.crumbs(trail);
+    }
     const redraw = function (next) { drawAccount(node, name, next || current); };
     const st = stateOf(a.state);
     const result = el('div');
@@ -262,14 +239,20 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       messageNode(),
       last ? el('div', { className: 'banner ' + (last.ok ? 'ok' : 'bad'), attrs: { role: last.ok ? 'status' : 'alert' } }, el('span', { text: 'Sign-in, ' + MA.time(last.at) + ': ' + last.text })) : null,
       hostNote(d.redirectUri),
-      shell.card('google-account', a.name, [
-        el('p', { className: 'summary-line' }, [accountDot(a), el('span', { className: 'status-word', text: st[0] + '.' })]),
+      el('section', { className: 'card', id: 'google-account' }, [
+        ui().itemHead({
+          iconKind: 'google',
+          iconId: 'google:' + a.name,
+          title: a.name,
+          dot: accountDotInfo(a),
+          statusWord: a.state === 'ready' ? st[0] : '',
+        }),
         a.state !== 'ready' || missing.length > 0 ? el('p', { className: a.state === 'ready' ? 'help' : 'error', text: a.stateText }) : null,
         el('ul', { className: 'facts' }, facts),
         blockedNote(a),
         result,
         el('div', { className: 'actions' }, signButton),
-      ], { kind: st[1], text: st[0] }),
+      ]),
       el('nav', { className: 'tabs', attrs: { 'aria-label': 'Parts of the account' } }, tabs.map(function (x) {
         return shell.link(pageOf(a.name) + '/' + x[0], x[1], 'tab' + (x[0] === current ? ' current' : ''));
       })),
@@ -374,19 +357,18 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       if (x && x.data) { say('ok', 'The folder ' + x.data.folder.key + ' (' + x.data.folder.name + ') is added. No mission has it yet: give it to a mission in Access.'); redraw('edit'); }
     } } });
     return shell.card('google-folders', 'Folders of Google Drive', [
-      el('p', { className: 'help', text: 'Google gives this account access to the whole Drive. This agent keeps the Drive tool to the folders listed here, and to what is inside them: it checks where each file is on every call. This limit is kept by the agent, not by Google. Each mission then gets some of these folders in its Access tab. With no folder, the tool reaches nothing.' }),
-      el('p', { className: 'help', text: 'A lower level or a removed folder applies at once to every mission. A removed folder also leaves the missions, with their subscriptions to changes in it.' }),
       rows.length === 0 ? el('p', { className: 'muted', text: 'No folder yet.' }) : ui().listTable([{ text: 'Key' }, { text: 'Folder in Drive' }, { text: 'Level' }, { menu: true }], rows),
       el('h3', { text: 'Add a folder' }),
       a.signedInAt ? null : el('p', { className: 'help', text: 'Sign in first: the agent reads the folder from Google to check that it is a folder and to get its name.' }),
-      el('div', { className: 'field' }, [el('label', { htmlFor: link.id, text: 'The link of the folder, or its id' }), link,
-        el('p', { className: 'help', text: 'Open the folder in Google Drive and copy the address. A folder of a shared drive works too.' })]),
-      el('div', { className: 'field' }, [el('label', { htmlFor: key.id, text: 'A key for the folder' }), key,
-        el('p', { className: 'help', text: 'Lowercase letters, digits and hyphens, starting with a letter. Missions name the folder by this key.' })]),
+      el('div', { className: 'field' }, [ui().labelInfo(link.id, 'The link of the folder, or its id', 'Open the folder in Google Drive and copy the address. A folder of a shared drive works too.'), link]),
+      el('div', { className: 'field' }, [ui().labelInfo(key.id, 'A key for the folder', 'Lowercase letters, digits and hyphens, starting with a letter. Missions name the folder by this key.'), key]),
       el('div', { className: 'field' }, [el('label', { htmlFor: level.id, text: 'Level' }), level]),
       result,
       el('div', { className: 'actions' }, add),
-    ]);
+    ], { info: [
+      el('p', { text: 'Google gives this account access to the whole Drive. This agent keeps the Drive tool to the folders listed here, and to what is inside them: it checks where each file is on every call. This limit is kept by the agent, not by Google. Each mission then gets some of these folders in its Access tab. With no folder, the tool reaches nothing.' }),
+      el('p', { text: 'A lower level or a removed folder applies at once to every mission. A removed folder also leaves the missions, with their subscriptions to changes in it.' }),
+    ] });
   }
 
   function drawOverview(body, a) {
@@ -399,13 +381,14 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
         return shell.card('google-overview-' + t.service, t.title, [el('p', { className: 'muted', text: t.title + ' is off for this account. Choose a level in Edit, then sign in again.' })]);
       }
       return shell.card('google-overview-' + t.service, t.title, [
-        el('p', { className: 'help', text: 'The operations of the tool ' + t.id + '. Each one is Off for every mission until you set its access in Access. ' + help.ops }),
         t.operations.length === 0 ? el('p', { className: 'muted', text: t.title + ' is off for this account.' }) : ui().listTable([{ text: 'Action' }, { text: 'Effect' }], rows),
-        el('p', null, ['Missions that subscribe to its triggers: ', t.subscribers.length > 0 ? t.subscribers.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })]),
-        el('p', { className: 'help', text: help.triggers.replace('NAME', a.name) }),
+        el('div', { className: 'row' }, [
+          el('p', null, ['Missions that subscribe to its triggers: ', t.subscribers.length > 0 ? t.subscribers.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })]),
+          MA.info(help.triggers.replace('NAME', a.name), { label: 'About ' + t.title + ' triggers' }),
+        ]),
         t.service === 'drive' ? el('h3', { text: 'Folders' }) : null,
         t.service === 'drive' ? folderFacts(a) : null,
-      ]);
+      ], { info: 'The operations of the tool ' + t.id + '. Each one is Off for every mission until you set its access in Access. ' + help.ops });
     }));
   }
 
@@ -424,7 +407,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
           say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
           redraw('access');
         },
-      }));
+      }), { info: ui().accessPartHelp(access[t.id]) });
     }));
   }
 
@@ -453,7 +436,6 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     };
     const button = el('button', { type: 'button', text: 'Save the change', on: { click: function () { button.disabled = true; save(false).then(function () { button.disabled = false; }); } } });
     MA.replace(body, [shell.card('google-edit', 'Edit', [
-      el('p', { className: 'help', text: 'A service that you turn on, or a level that needs a scope that Google has not granted yet, takes effect after you sign in again. A lower level removes at once the access of the missions to the operations that go.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
       el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret' + (a.hasClientSecret ? ' (one is in the Keychain)' : '') }), secret]),
       a.hasClientSecret ? el('p', { className: 'check-box' }, [el('label', { htmlFor: clear.id }, [clear, ' Delete the client secret from the Keychain'])]) : null,
@@ -462,7 +444,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       push.nodes,
       result,
       el('div', { className: 'actions' }, button),
-    ]), folderEditor(a, redraw)]);
+    ], { info: 'A service that you turn on, or a level that needs a scope that Google has not granted yet, takes effect after you sign in again. A lower level removes at once the access of the missions to the operations that go.' }), folderEditor(a, redraw)]);
   }
 
   function drawPush(body, a, redraw) {
@@ -487,10 +469,9 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       ]),
       p.error ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [el('strong', { text: 'The last error of push, ' + MA.time(p.error.at) + '. ' }), el('span', { text: p.error.text })]) : null,
       steps.length > 0 ? el('div', null, [el('p', { text: 'The steps of the last set-up:' }), el('ul', null, steps)]) : null,
-      el('p', { className: 'help', text: p.byHand ? 'With names that you made by hand, the button only asks Gmail to publish to your topic. Give gmail-api-push@system.gserviceaccount.com the role Pub/Sub Publisher on the topic first.' : 'The button creates the topic and the subscription in your project, lets Gmail publish to the topic, and asks Gmail to publish. A topic or a subscription that exists already is used.' }),
       result,
       el('div', { className: 'actions' }, button),
-    ]));
+    ], { info: p.byHand ? 'With names that you made by hand, the button only asks Gmail to publish to your topic. Give gmail-api-push@system.gserviceaccount.com the role Pub/Sub Publisher on the topic first.' : 'The button creates the topic and the subscription in your project, lets Gmail publish to the topic, and asks Gmail to publish. A topic or a subscription that exists already is used.' }));
   }
 
   function drawDisconnect(body, a) {
@@ -503,13 +484,15 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
   }
 
   window.MAS.google = {
-    /** The card of the Integrations page. */
-    card: function (node, _name, s) { shell = s; drawCard(node); },
+    /** Any message saved before navigating back to Integrations. */
+    messageNode: messageNode,
     /** rest is ["new"], or the name and the part of one account. */
     page: function (node, rest, s) {
       shell = s;
-      if (rest[0] === 'new') drawNew(node);
-      else drawAccount(node, rest[0], rest[1] || 'overview');
+      if (rest[0] === 'new') {
+        if (shell.crumbs) shell.crumbs([{ text: 'Google', path: LIST }, { text: 'New' }]);
+        drawNew(node);
+      } else drawAccount(node, rest[0], rest[1] || 'overview');
     },
   };
 })();

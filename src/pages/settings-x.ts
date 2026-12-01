@@ -298,8 +298,23 @@ export function xRoutes(h: Harness, options: XRoutesOptions = {}): PageRoute[] {
   };
 
   const getOne: RouteHandler = async (req, res) => {
-    const a = current(req, res);
-    if (a === undefined) return;
+    const name = req.params.name ?? '';
+    if (!isXAccountName(name)) return fail(res, 404, 'There is no X account with this name.');
+    const stored = readXAccount(paths, name);
+    if (!stored.ok) {
+      if (stored.problem.startsWith('There is no file')) return fail(res, 404, stored.problem);
+      return res.json({
+        broken: {
+          name,
+          state: 'broken',
+          stateText: stored.problem,
+          broken: true,
+          listedBy: missionsListing(h, X_POSTS_TOOL.toolId(name)),
+          subscribers: subscribers(h, name),
+        },
+      });
+    }
+    const a = stored.account;
     const id = X_POSTS_TOOL.toolId(a.name);
     res.json({ account: await summary(a), access: { [id]: accessListing(h, id, opsOfTool(h, a)) }, redirectUri: redirectUri() ?? null, usageKinds: USAGE_KINDS.map((k) => ({ id: k, title: USAGE_WORDS[k] })) });
   };

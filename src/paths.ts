@@ -67,6 +67,12 @@ export interface Paths {
   backupsDir: string;
   stateDir: string;
   dbFile: string;
+  /** The appearance folder: `appearance/`. Holds `appearance.json` and the logo file. No run can read it. */
+  appearanceDir: string;
+  /** The appearance settings file: `appearance/appearance.json`. */
+  appearanceFile: string;
+  /** The file of the agent's logo: `appearance/logo.<ext>`. */
+  appearanceLogoFile(ext: string): string;
   /** The SDK's configuration folder, which holds the sessions (§3.3). */
   sdkConfigDir: string;
   /** The port and the token of the local connection (§J.3). */
@@ -150,6 +156,7 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
   const toolsDir = join(libraryDir, 'tools');
   const mcpServersDir = join(libraryDir, 'mcp-servers');
   const archiveDir = join(r, 'archive');
+  const appearanceDir = join(r, 'appearance');
   return {
     root: r,
     agentYaml: join(r, 'agent.yaml'),
@@ -163,6 +170,9 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
     backupsDir: join(r, 'backups'),
     stateDir,
     dbFile: join(stateDir, 'agent.db'),
+    appearanceDir,
+    appearanceFile: join(appearanceDir, 'appearance.json'),
+    appearanceLogoFile: (ext) => join(appearanceDir, `logo.${ext}`),
     sdkConfigDir: join(stateDir, 'claude'),
     serverFile: join(stateDir, 'server'),
     libraryDir,

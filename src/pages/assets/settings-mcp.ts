@@ -103,18 +103,13 @@ export const SETTINGS_MCP_JS = `'use strict';
 
   // ------------------------------------------------------------ the dot and the menu of a server
 
-  /**
-   * The dot of a server: green when it is enabled and works, amber when it is enabled and its tools
-   * are not read yet, red when it is enabled with a problem or its file is broken, grey when it is
-   * disabled. x is a server of this page: { name, state, error or reason }.
-   */
+  function serverDotInfo(x) {
+    return ui.libraryDotInfo(Object.assign({ kind: 'mcp' }, x));
+  }
+
   function serverDot(x) {
-    const problem = x.error || x.reason || '';
-    if (x.state === 'ready') return ui.statusDot('ok', 'Enabled and working.');
-    if (x.state === 'not_read') return ui.statusDot('warn', 'Enabled. Its tools are not read yet.');
-    if (x.state === 'disabled') return ui.statusDot('off', 'Disabled. No mission can use it until you enable it.');
-    if (x.state === 'broken') return ui.statusDot('bad', 'Its file cannot be used.' + (problem ? ' ' + problem : ''));
-    return ui.statusDot('bad', 'Enabled, with a problem.' + (problem ? ' ' + problem : ''));
+    const d = serverDotInfo(x);
+    return ui.statusDot(d.kind, d.text);
   }
 
   async function setEnabled(x, enabled, after) {
@@ -171,33 +166,41 @@ export const SETTINGS_MCP_JS = `'use strict';
 
   // ------------------------------------------------------------ the list
 
-  /** Draws the list of the MCP servers in a card. */
+  /** Draws the grid of the MCP servers in a card. */
   async function drawList(node) {
     const plus = function () { return ui.newButton('MCP server', LIST + '/new'); };
-    MA.replace(node, shell.card('part-mcp', 'MCP servers', [el('p', { className: 'muted', text: 'Loading.' })], { action: plus() }));
+    const info = function () {
+      return ui.dotLegendInfo(null, 'Status dot colours');
+    };
+    MA.replace(node, shell.card('part-mcp', 'Servers', [el('p', { className: 'muted', text: 'Loading.' })], { info: info(), action: plus() }));
     const r = await MA.api('GET', '/api/settings/mcp');
     if (!r.ok) {
-      MA.replace(node, shell.card('part-mcp', 'MCP servers', [el('p', { className: 'error', text: MA.errorText(r) })], { action: plus() }));
+      MA.replace(node, shell.card('part-mcp', 'Servers', [el('p', { className: 'error', text: MA.errorText(r) })], { info: info(), action: plus() }));
       return;
     }
     const all = r.data.servers.concat(r.data.broken);
-    const redraw = function () { drawList(node); };
-    const rows = all.map(function (x) {
-      return el('tr', null, [
-        ui.nameCell(serverDot(x), shell.link(pageOf(x.name), x.name, 'strong-link')),
-        td(kindText(x.transport)),
-        td(x.toolCount === null || x.toolCount === undefined ? '-' : String(x.toolCount), 'num'),
-        td(missionsText(x.missions || [])),
-        ui.menuCell(serverMenu(x, redraw, redraw)),
-      ]);
+    const tiles = all.map(function (x) {
+      return {
+        href: pageOf(x.name),
+        name: x.name,
+        sub: x.transport === 'command' ? 'command' : x.transport === 'address' ? 'address' : 'broken',
+        iconKind: 'mcp',
+        iconId: x.name,
+        dot: serverDotInfo(x),
+      };
     });
     const bad = all.filter(function (x) { return x.state === 'error' || x.state === 'broken'; }).length;
-    MA.replace(node, [clashNode(r.data.clashes), shell.card('part-mcp', 'MCP servers', [
+    const countTitle = all.length + (all.length === 1 ? ' server' : ' servers');
+    MA.replace(node, [clashNode(r.data.clashes), shell.card('part-mcp', countTitle, [
       messageNode(),
-      el('p', { className: 'help', text: 'An MCP server gives missions more tools. You connect it by a command that this computer runs, or by an address. No mission can use a server until you set its access in the page of the server: Off, Ask or Allowed for each of its tools.' }),
       all.length === 0 ? el('p', { className: 'muted', text: 'No server is connected.' })
-        : ui.listTable([{ text: 'Server' }, { text: 'Kind' }, { text: 'Tools', num: true }, { text: 'Missions' }, { menu: true }], rows),
-    ], { kind: all.length === 0 ? '' : bad > 0 ? 'bad' : 'ok', text: all.length === 0 ? '' : bad > 0 ? bad + ' with a problem' : all.length + ' connected', action: plus() })]);
+        : ui.iconGrid(tiles),
+    ], {
+      kind: all.length === 0 ? '' : bad > 0 ? 'bad' : 'ok',
+      text: all.length === 0 ? '' : bad > 0 ? bad + ' with a problem' : all.length + ' connected',
+      info: info(),
+      action: plus(),
+    })]);
   }
 
   // ------------------------------------------------------------ the form
@@ -210,21 +213,16 @@ export const SETTINGS_MCP_JS = `'use strict';
       f.args = el('textarea', { id: prefix + 'args', rows: 3, spellcheck: false, value: s ? s.args.join('\\n') : '' });
       f.env = el('textarea', { id: prefix + 'env', rows: 3, spellcheck: false, placeholder: 'NOTES_API_KEY', value: s ? s.env.join('\\n') : '' });
       f.nodes = [
-        el('div', { className: 'field' }, [el('label', { htmlFor: f.command.id, text: 'The command: a program on this computer' }), f.command,
-          el('p', { className: 'help', text: 'The whole path, or a name that the PATH of the agent finds. The agent does not use a shell, so a pipe or a variable in the command does not work.' })]),
-        el('div', { className: 'field' }, [el('label', { htmlFor: f.args.id, text: 'Its arguments, one on each line' }), f.args,
-          el('p', { className: 'help', text: 'The arguments are written to a file and appear on a command line. Never put a key here: put it in a variable.' })]),
-        el('div', { className: 'field' }, [el('label', { htmlFor: f.env.id, text: 'The names of its variables, one on each line' }), f.env,
-          el('p', { className: 'help', text: 'Only the names go here. Each value is a credential in the Keychain, which you enter on the page of the server. The server gets these variables and PATH, HOME and USER, and nothing else of the agent.' })]),
+        el('div', { className: 'field' }, [ui.labelInfo(f.command.id, 'The command: a program on this computer', 'The whole path, or a name that the PATH of the agent finds. The agent does not use a shell, so a pipe or a variable in the command does not work.'), f.command]),
+        el('div', { className: 'field' }, [ui.labelInfo(f.args.id, 'Its arguments, one on each line', 'The arguments are written to a file and appear on a command line. Never put a key here: put it in a variable.'), f.args]),
+        el('div', { className: 'field' }, [ui.labelInfo(f.env.id, 'The names of its variables, one on each line', 'Only the names go here. Each value is a credential in the Keychain, which you enter on the page of the server. The server gets these variables and PATH, HOME and USER, and nothing else of the agent.'), f.env]),
       ];
     } else {
       f.url = el('input', { id: prefix + 'url', type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'https://notes.example.com/mcp', value: s ? s.url || '' : '' });
       f.headers = el('textarea', { id: prefix + 'headers', rows: 3, spellcheck: false, placeholder: 'Authorization', value: s ? s.headers.join('\\n') : '' });
       f.nodes = [
-        el('div', { className: 'field' }, [el('label', { htmlFor: f.url.id, text: 'The address' }), f.url,
-          el('p', { className: 'help', text: 'It must start with https. Plain http works only for 127.0.0.1 and localhost.' })]),
-        el('div', { className: 'field' }, [el('label', { htmlFor: f.headers.id, text: 'The names of its headers, one on each line' }), f.headers,
-          el('p', { className: 'help', text: 'Only the names go here, such as Authorization. Each value is a credential in the Keychain, which you enter on the page of the server. For Authorization, the value is the whole text, such as Bearer and the key.' })]),
+        el('div', { className: 'field' }, [ui.labelInfo(f.url.id, 'The address', 'It must start with https. Plain http works only for 127.0.0.1 and localhost.'), f.url]),
+        el('div', { className: 'field' }, [ui.labelInfo(f.headers.id, 'The names of its headers, one on each line', 'Only the names go here, such as Authorization. Each value is a credential in the Keychain, which you enter on the page of the server. For Authorization, the value is the whole text, such as Bearer and the key.'), f.headers]),
       ];
     }
     f.read = function () {
@@ -270,19 +268,17 @@ export const SETTINGS_MCP_JS = `'use strict';
       el('p', null, shell.link(LIST, 'Back to the MCP servers', 'quiet-link')),
       shell.card('mcp-connect', 'Connect an MCP server', [
         warnings(),
-        el('div', { className: 'field' }, [el('label', { htmlFor: 'mcp-name', text: 'A name for the connection' }), name,
-          el('p', { className: 'help', text: 'Lowercase letters, digits and underscores, starting with a letter. The tool of the server gets the id tool:mcp_ and this name.' })]),
+        el('div', { className: 'field' }, [ui.labelInfo('mcp-name', 'A name for the connection', 'Lowercase letters, digits and underscores, starting with a letter. The tool of the server gets the id tool:mcp_ and this name.'), name]),
         el('fieldset', { className: 'choices' }, [
           el('legend', { text: 'How the agent reaches the server' }),
           choice('command', 'By a command', 'The agent starts a program on this computer for each run that uses it.'),
           choice('address', 'By an address', 'The server runs somewhere else. The agent sends its requests over HTTP.'),
         ]),
         fields.nodes,
-        el('p', { className: 'help', text: NO_SIGN_IN }),
         kind === 'command' ? el('div', { className: 'field' }, [el('label', { htmlFor: 'mcp-confirm', text: 'Type the name of the connection again, to confirm that you trust this program' }), typed]) : null,
         result,
         el('div', { className: 'actions' }, button),
-      ]),
+      ], { info: NO_SIGN_IN }),
     ]);
   }
 
@@ -308,6 +304,12 @@ export const SETTINGS_MCP_JS = `'use strict';
     // The addresses of the tabs of earlier versions still open them: remove of 0.2.7, missions of 0.2.9.
     const asked = tab === 'remove' ? 'delete' : tab === 'missions' ? 'access' : tab;
     const current = tabs.some(function (x) { return x[0] === asked; }) ? asked : 'tools';
+    const tabEntry = tabs.find(function (x) { return x[0] === current; });
+    if (shell.crumbs) {
+      const trail = [{ text: s.name, path: pageOf(s.name) }];
+      if (shell.route().rest.length > 1 && tabEntry) trail.push({ text: tabEntry[1] });
+      shell.crumbs(trail);
+    }
     const redraw = function (next) { drawServer(node, name, next || current); };
     const st = stateOf(s.state);
     const result = el('div');
@@ -333,14 +335,20 @@ export const SETTINGS_MCP_JS = `'use strict';
     const head = [
       back,
       messageNode(),
-      shell.card('mcp-server', s.name, [
-        el('p', { className: 'summary-line' }, [serverDot(s), el('span', { className: 'status-word', text: stateOf(s.state)[0] + '.' })]),
+      el('section', { className: 'card', id: 'mcp-server' }, [
+        ui.itemHead({
+          iconKind: 'mcp',
+          iconId: s.name,
+          title: s.name,
+          dot: serverDotInfo(s),
+          statusWord: s.state === 'ready' ? st[0] : '',
+        }),
         el('ul', { className: 'facts' }, facts),
         s.error ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [el('strong', { text: 'The last error. ' }), el('span', { text: s.error })]) : null,
         s.blocked ? el('p', { className: 'help', text: s.blocked }) : null,
         result,
         el('div', { className: 'actions' }, [el('div', { className: 'actions-quiet' }, [toggle]), readButton]),
-      ], { kind: st[1], text: st[0] }),
+      ]),
       el('nav', { className: 'tabs', attrs: { 'aria-label': 'Parts of the server' } }, tabs.map(function (x) {
         return shell.link(pageOf(s.name) + '/' + x[0], x[1], 'tab' + (x[0] === current ? ' current' : ''));
       })),
@@ -355,7 +363,14 @@ export const SETTINGS_MCP_JS = `'use strict';
   }
 
   function drawBroken(node, back, b) {
-    MA.replace(node, [back, shell.card('mcp-server', b.name, [
+    if (shell.crumbs) shell.crumbs([{ text: b.name }]);
+    MA.replace(node, [back, el('section', { className: 'card', id: 'mcp-server' }, [
+      ui.itemHead({
+        iconKind: 'mcp',
+        iconId: b.name,
+        title: b.name,
+        dot: serverDotInfo({ name: b.name, state: 'broken', error: b.error }),
+      }),
       el('p', { text: 'The file library/mcp-servers/' + b.name + '.json cannot be used:' }),
       el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: b.error })),
       el('p', null, ['Missions that list it: ', missionsText(b.missions)]),
@@ -363,7 +378,7 @@ export const SETTINGS_MCP_JS = `'use strict';
       el('button', { type: 'button', className: 'danger', text: 'Delete the file', on: { click: function () {
         openDelete({ name: b.name, state: 'broken', missions: b.missions, listedBy: b.listedBy }, function () { shell.go(LIST); });
       } } }),
-    ], { kind: 'bad', text: 'broken' })]);
+    ])]);
   }
 
   function drawTools(body, s, redraw) {
@@ -413,12 +428,11 @@ export const SETTINGS_MCP_JS = `'use strict';
       redraw('tools');
     } } });
     MA.replace(body, shell.card('mcp-tools', 'Tools', [
-      el('p', { className: 'help', text: 'The tools from the last read. A mission can call only these, and only the ones that are not Off for it in Access. A mark says whether a tool only reads or changes something. It is a label: it does not let a call run without asking. The shortcuts in Access use it, such as All reads on. The hint of the server is shown, but the agent never applies it by itself.' }),
       el('p', { className: 'help', text: WARN_TEXT }),
       ui.listTable([{ text: 'Tool' }, { text: 'Action' }, { text: 'Hint of the server' }, { text: 'Mark' }], rows),
       result,
       selects.length > 0 ? el('div', { className: 'actions' }, save) : null,
-    ]));
+    ], { info: 'The tools from the last read. A mission can call only these, and only the ones that are not Off for it in Access. A mark says whether a tool only reads or changes something. It is a label: it does not let a call run without asking. The shortcuts in Access use it, such as All reads on. The hint of the server is shown, but the agent never applies it by itself.' }));
   }
 
   function drawCredentials(body, s, redraw) {
@@ -461,9 +475,8 @@ export const SETTINGS_MCP_JS = `'use strict';
       ]);
     });
     MA.replace(body, shell.card('mcp-credentials', 'Credentials', [
-      el('p', { className: 'help', text: 'The value of each ' + (s.transport === 'command' ? 'variable' : 'header') + ' is a credential in the macOS Keychain. The page never shows a value, and no file holds one. A run that uses the server gets these values when it starts. A missing value stops the run.' }),
       rows,
-    ]));
+    ], { info: 'The value of each ' + (s.transport === 'command' ? 'variable' : 'header') + ' is a credential in the macOS Keychain. The page never shows a value, and no file holds one. A run that uses the server gets these values when it starts. A missing value stops the run.' }));
   }
 
   function drawAccess(body, s, access, redraw) {
@@ -475,7 +488,7 @@ export const SETTINGS_MCP_JS = `'use strict';
         say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
         redraw('access');
       },
-    })));
+    }), { info: ui.accessPartHelp(access) }));
   }
 
   function drawEdit(body, s, redraw) {
@@ -500,12 +513,11 @@ export const SETTINGS_MCP_JS = `'use strict';
     } } });
     MA.replace(body, shell.card('mcp-edit', 'Edit', [
       warnings(),
-      el('p', { className: 'help', text: 'The name and the kind of a connection stay. To change them, connect a new server and remove this one. When the ' + (s.transport === 'command' ? 'command or its arguments change' : 'address changes') + ', every mark goes back to change, because it may be another server.' }),
       fields.nodes,
       s.transport === 'command' ? el('div', { className: 'field' }, [el('label', { htmlFor: 'mcp-edit-confirm', text: 'Type the name of the connection, ' + s.name + ', to confirm that you trust this program' }), typed]) : null,
       result,
       el('div', { className: 'actions' }, save),
-    ]));
+    ], { info: 'The name and the kind of a connection stay. To change them, connect a new server and remove this one. When the ' + (s.transport === 'command' ? 'command or its arguments change' : 'address changes') + ', every mark goes back to change, because it may be another server.' }));
   }
 
   function drawDelete(body, s) {
@@ -526,8 +538,10 @@ export const SETTINGS_MCP_JS = `'use strict';
     mount: function (node, rest, s) {
       shell = s;
       if (rest.length === 0 || rest[0] === '') drawList(node);
-      else if (rest[0] === 'new') drawConnect(node, 'command');
-      else drawServer(node, rest[0], rest[1] || 'tools');
+      else if (rest[0] === 'new') {
+        if (shell.crumbs) shell.crumbs([{ text: 'Connect' }]);
+        drawConnect(node, 'command');
+      } else drawServer(node, rest[0], rest[1] || 'tools');
     },
   };
 

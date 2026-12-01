@@ -231,6 +231,29 @@ export class FakeNode {
     child.parent = null;
     return child;
   }
+  insertBefore(child: FakeNode, ref: FakeNode | null): FakeNode {
+    if (!(child instanceof FakeNode)) throw new TypeError('insertBefore: the argument is not a node');
+    child.parent?.removeChild(child);
+    if (ref === null) {
+      this.children.push(child);
+    } else {
+      const i = this.children.indexOf(ref);
+      if (i === -1) this.children.push(child);
+      else this.children.splice(i, 0, child);
+    }
+    child.parent = this;
+    return child;
+  }
+  replaceChild(next: FakeNode, old: FakeNode): FakeNode {
+    if (!(next instanceof FakeNode)) throw new TypeError('replaceChild: the argument is not a node');
+    const i = this.children.indexOf(old);
+    if (i === -1) throw new Error('replaceChild: old child not found');
+    next.parent?.removeChild(next);
+    this.children[i] = next;
+    next.parent = this;
+    old.parent = null;
+    return old;
+  }
   get textContent(): string {
     return this.nodeType === 3 ? this.ownText : this.children.map((c) => c.textContent).join('');
   }
@@ -295,7 +318,11 @@ export interface Download {
 
 export interface PageRun {
   app: FakeNode;
-  document: { title: string; hidden: boolean; readonly activeElement: FakeNode | null };
+  crumbs: FakeNode;
+  html: FakeNode;
+  document: { title: string; hidden: boolean; readonly activeElement: FakeNode | null; readonly documentElement: FakeNode };
+  /** Fires a listener registered on `document`, such as keydown Escape or mousedown. */
+  fireDocument(type: string, init?: Record<string, unknown>): Promise<void>;
   /** The files the page gave to the browser, in order. */
   downloads: Download[];
   /** The path of the address of the page now. */
@@ -314,9 +341,14 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
   const { createContext, Script } = await import('node:vm');
   const tags = new Set<string>();
   const app = new FakeNode('MAIN');
+  const crumbs = new FakeNode('OL');
+  crumbs.id = 'crumbs';
+  const html = new FakeNode('HTML');
+  const docListeners = new Map<string, Listener[]>();
   const document = {
     title: '',
     hidden: false,
+    documentElement: html,
     createElement(tag: string) {
       tags.add(tag.toLowerCase());
       return new FakeNode(tag.toUpperCase());
@@ -326,8 +358,10 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
       return new FakeNode(tag.toLowerCase());
     },
     createTextNode: textNode,
-    getElementById: (id: string) => (id === 'app' ? app : null),
-    addEventListener() {},
+    getElementById: (id: string) => (id === 'app' ? app : id === 'crumbs' ? crumbs : null),
+    addEventListener(type: string, fn: Listener) {
+      docListeners.set(type, [...(docListeners.get(type) ?? []), fn]);
+    },
     get activeElement() {
       return focused;
     },
@@ -371,7 +405,14 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
   });
   const run: PageRun = {
     app,
+    crumbs,
+    html,
     document,
+    async fireDocument(type, init = {}) {
+      for (const fn of docListeners.get(type) ?? []) {
+        await fn({ preventDefault() {}, target: app, ...init });
+      }
+    },
     downloads,
     path: () => String((ctx.location as { pathname?: string }).pathname ?? ''),
     tags,
@@ -396,6 +437,22 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
     },
   };
   return run;
+}
+
+/** Opens an MA.info control whose aria-label matches (exact or substring), reads its panel text, and closes it. */
+export async function infoText(page: PageRun, labelMatch: string): Promise<string> {
+  const buttons = page.app.all().filter((n) => n.tagName === 'BUTTON' && typeof n.className === 'string' && n.className.split(' ').includes('info-button'));
+  const btn = buttons.find((b) => b.getAttribute('aria-label') === labelMatch)
+    ?? buttons.find((b) => (b.getAttribute('aria-label') ?? '').includes(labelMatch));
+  if (btn === undefined) {
+    throw new Error(`No info button matching "${labelMatch}". Available: ${buttons.map((b) => b.getAttribute('aria-label')).join(', ')}`);
+  }
+  await btn.fire('click');
+  const id = btn.getAttribute('aria-describedby');
+  if (!id) throw new Error(`Info button "${btn.getAttribute('aria-label')}" did not open a panel.`);
+  const text = page.byId(id).textContent;
+  await btn.fire('keydown', { key: 'Escape' });
+  return text;
 }
 
 /** The entries of a zip file by name, in their order. For tests that look into a shared file. */

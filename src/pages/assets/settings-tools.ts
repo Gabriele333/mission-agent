@@ -81,19 +81,28 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     ]);
   }
 
-  // The dot of a tool: green loaded, amber waits for a restart, red broken, grey archived.
-  const DOTS = {
-    loaded: ['ok', 'Loaded.'],
-    restart: ['warn', 'Waits for a restart of the agent.'],
-    broken: ['bad', 'Broken.'],
-    archived: ['off', 'Archived. The agent does not load it.'],
-    not_signed_in: ['warn', 'The account is not signed in yet.'],
-    blocked: ['bad', 'Runs cannot use it now.'],
-  };
+  function toolDotInfo(t) {
+    return ui.libraryDotInfo(t);
+  }
 
-  function toolDot(t) {
-    const d = DOTS[t.state] || ['off', t.state + '.'];
-    return ui.statusDot(d[0], d[1] + (t.reason ? ' ' + t.reason : ''));
+  function toolTile(t) {
+    let name = t.name;
+    let sub = t.kind === 'own' ? 'own tool' : t.kind === 'builtin' ? 'built in' : '';
+    if (t.kind === 'integration') {
+      if (t.name.indexOf('gmail_') === 0) { name = 'Gmail'; sub = t.name.slice('gmail_'.length); }
+      else if (t.name.indexOf('calendar_') === 0) { name = 'Google Calendar'; sub = t.name.slice('calendar_'.length); }
+      else if (t.name.indexOf('drive_') === 0) { name = 'Google Drive'; sub = t.name.slice('drive_'.length); }
+      else if (t.name.indexOf('x_posts_') === 0) { name = 'X posts'; sub = t.name.slice('x_posts_'.length); }
+    }
+    return {
+      href: t.link || pageOf(t.name),
+      name: name,
+      sub: sub,
+      iconKind: 'tool',
+      iconId: t.id,
+      dot: toolDotInfo(t),
+      muted: t.state === 'archived',
+    };
   }
 
   function loading(node) {
@@ -125,9 +134,10 @@ export const SETTINGS_TOOLS_JS = `'use strict';
   function restartCard(info, waiting) {
     const result = el('div');
     const items = [];
-    items.push(el('p', { text: waiting > 0
-      ? waiting + ' own tool(s) wait for a restart. The agent loads own tools only when it starts. Until then it uses what it loaded at its start' + (info.startedAt ? ', ' + MA.time(info.startedAt) : '') + '.'
-      : 'The agent loads own tools only when it starts. A change to the folder of an own tool waits for the next start.' }));
+    const aboutText = 'The agent loads own tools only when it starts. A change to the folder of an own tool waits for the next start.';
+    if (waiting > 0) {
+      items.push(el('p', { text: waiting + ' own tool(s) wait for a restart. Until then the agent uses what it loaded at its start' + (info.startedAt ? ', ' + MA.time(info.startedAt) : '') + '.' }));
+    }
     if (info.service) {
       if (info.running.length > 0) items.push(el('p', { className: 'help', text: 'A run is in progress for ' + info.running.join(', ') + '. The restart waits until no run is in progress.' }));
       items.push(el('p', { className: 'help', text: 'The restart stops the agent and starts it again as the service. It cancels the approvals that wait. The page then loses its access: open it again with the command mission-agent settings.' }));
@@ -154,26 +164,29 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       items.push(el('pre', { className: 'log', text: info.command }));
     }
     items.push(result);
-    return shell.card('tools-restart', 'Restart', items, waiting > 0 ? { kind: 'warn', text: 'a change waits' } : null);
+    return shell.card('tools-restart', 'Restart', items, waiting > 0 ? { kind: 'warn', text: 'a change waits', info: aboutText } : { info: aboutText });
+  }
+
+  /** Read-only table of triggers, their subscribing missions and required credentials. */
+  function triggersCard(triggers) {
+    const rows = triggers.map(function (tr) {
+      const mText = tr.missions && tr.missions.length > 0
+        ? tr.missions.map(function (m) { return m.name + (m.status && m.status !== 'active' ? ' (' + m.status + ')' : ''); }).join(', ')
+        : null;
+      return el('tr', null, [
+        td(el('code', { text: tr.id }), 'id-cell'),
+        td(mText ? el('span', { text: mText }) : el('span', { className: 'muted', text: 'none' })),
+        td(credentialsNode(tr.credentials || [])),
+      ]);
+    });
+    return shell.card('tools-triggers', 'Triggers', [
+      rows.length === 0
+        ? el('p', { className: 'muted', text: 'No trigger is registered.' })
+        : table([{ text: 'Trigger' }, { text: 'Missions' }, { text: 'Credentials' }], rows, 'triggers-table'),
+    ], { info: 'Triggers start a mission run on a schedule or when an outside event arrives. This table only reads.' });
   }
 
   // ------------------------------------------------------------ the list
-
-  /** The menu of an own tool: Open, Share, Transfer, Archive or Restore, Delete. A tool of the program offers Open only. */
-  function toolMenu(t, after) {
-    const items = [{ text: 'Open', run: function () { shell.go(t.link || pageOf(t.name)); } }];
-    if (t.kind === 'own') {
-      if (t.state !== 'archived') {
-        items.push({ text: 'Share', run: function () { openShare(t, false, after); } });
-        items.push({ text: 'Transfer', run: function () { openShare(t, true, after); } });
-        items.push({ text: 'Archive', run: function () { archive(t, after); } });
-      } else {
-        items.push({ text: 'Restore', run: function () { restore(t, after); } });
-      }
-      items.push({ text: 'Delete', danger: true, run: function () { openDelete(t, after); } });
-    }
-    return ui.rowMenu(t.id, items);
-  }
 
   async function drawList(node) {
     loading(node);
@@ -184,61 +197,40 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     }
     const d = r.data;
     const own = d.tools.filter(function (t) { return t.kind === 'own'; });
+    const ownActive = own.filter(function (t) { return t.state !== 'archived'; });
+    const ownArchived = own.filter(function (t) { return t.state === 'archived'; });
     const builtin = d.tools.filter(function (t) { return t.kind === 'builtin'; });
     const integration = d.tools.filter(function (t) { return t.kind === 'integration'; });
+    const active = ownActive.concat(builtin).concat(integration);
     const waiting = own.filter(function (t) { return t.state === 'restart'; }).length;
-    const redraw = function () { drawList(node); };
-    function rowsOf(list) {
-      return list.map(function (t) {
-        const builtIn = t.kind === 'builtin';
-        return el('tr', { className: t.state === 'archived' ? 'archived' : '' }, [
-          el('td', { className: 'name-cell' }, [
-            el('div', { className: 'name-line' }, [toolDot(t), shell.link(t.link || pageOf(t.name), t.id, 'strong-link'), builtIn ? ui.shieldMark('Comes with the program') : null]),
-            t.description ? el('div', { className: 'muted small', text: t.description }) : null,
-            t.state === 'broken' && t.reason ? el('div', { className: 'cell-text small error', text: t.reason }) : null,
-          ]),
-          td(operationsNode(t.operations)),
-          td(credentialsNode(t.credentials)),
-          td(missionsNode(t.missions)),
-          ui.menuCell(toolMenu(t, redraw)),
-        ]);
-      });
+
+    const cardItems = [];
+    if (active.length === 0) {
+      cardItems.push(el('p', { className: 'muted', text: 'No tool yet. docs/tools.md says how to write an own tool.' }));
+    } else {
+      cardItems.push(ui.iconGrid(active.map(toolTile)));
     }
-    const headers = [{ text: 'Tool' }, { text: 'Operations' }, { text: 'Credentials' }, { text: 'Missions' }, { menu: true }];
-    const out = [messageNode(), clashNode(d.clashes)];
-    out.push(el('section', { className: 'card', id: 'tools-own' }, [
-      el('div', { className: 'card-head' }, [
-        el('h2', { text: 'Own tools' }),
-        ui.newButton('tool', LIST + '/new'),
-      ]),
-      el('p', { className: 'help', text: 'Tools that you added. Each one is a folder in library/tools/ of the root folder. ' + CODE_WARNING }),
-      own.length === 0 ? el('p', { className: 'muted', text: 'No own tool yet. docs/tools.md says how to write one.' }) : table(headers, rowsOf(own)),
-    ]));
-    out.push(restartCard(d.restart, waiting));
-    out.push(el('section', { className: 'card', id: 'tools-builtin' }, [
-      el('h2', { text: 'Tools that come with the agent' }),
-      el('p', { className: 'help', text: 'Part of the program. You can give them to missions, but not delete, archive, share or transfer them. Each mission gets access to each operation in the page of the tool. MCP servers have their own page in the Library.' }),
-      table(headers, rowsOf(builtin)),
-    ]));
-    out.push(el('section', { className: 'card', id: 'tools-integration' }, [
-      el('h2', { text: 'Integrations' }),
-      el('p', { className: 'help', text: 'The tools of the Google accounts that you connected, one per account and service. Each row opens the page of its account, in Integrations, where you sign in and set the access of each mission.' }),
-      integration.length === 0 ? el('p', { className: 'muted', text: 'No Google account with a service on is connected.' }) : table(headers, rowsOf(integration)),
-    ]));
+    if (ownArchived.length > 0) {
+      cardItems.push(el('h3', { className: 'archived-heading', text: 'Archived' }));
+      cardItems.push(ui.iconGrid(ownArchived.map(toolTile)));
+    }
+
+    const countTitle = active.length + (active.length === 1 ? ' tool' : ' tools') + (ownArchived.length > 0 ? ', ' + ownArchived.length + ' archived' : '');
+    const out = [
+      messageNode(),
+      clashNode(d.clashes),
+      shell.card('tools-grid', countTitle, cardItems, {
+        info: ui.dotLegendInfo(null, 'Status dot colours'),
+        action: ui.newButton('tool', LIST + '/new'),
+      }),
+      restartCard(d.restart, waiting),
+      triggersCard(d.triggers || []),
+    ];
     MA.replace(node, out);
     message = null;
   }
 
   // ------------------------------------------------------------ the actions of an own tool
-
-  async function details(t) {
-    const r = await MA.api('GET', '/api/settings/tools/' + encodeURIComponent(t.name));
-    if (!r.ok) {
-      say('bad', MA.errorText(r), problemsOf(r));
-      return null;
-    }
-    return r.data.tool;
-  }
 
   async function archive(t, after) {
     const names = listedBy(t).map(function (m) { return m.name; });
@@ -339,43 +331,6 @@ export const SETTINGS_TOOLS_JS = `'use strict';
   const SHARE_HELP = 'One zip file with the folder of the tool, which another agent can add in Library, Tools. It never holds a credential value. ';
   const TRANSFER_HELP = 'Moves the tool to another agent in two steps. First download the shared file. Then confirm that it is saved, and the tool is deleted here.';
 
-  /** The dialog of Share or Transfer, opened from a menu. */
-  async function openShare(row, transfer, after) {
-    const t = await details(row);
-    if (!t) return after();
-    const result = el('div', { attrs: { 'aria-live': 'polite' } });
-    if (!transfer) {
-      ui.dialog({
-        title: 'Share ' + t.id,
-        body: [el('p', { className: 'help', text: SHARE_HELP + CODE_WARNING }), result],
-        buttons: [{ text: 'Download', run: async function (h) {
-          const r = await downloadShare(t, false);
-          if (!r.ok) return h.error(r.text);
-          resultLine(result, r);
-          h.cancel.textContent = 'Close';
-        } }],
-      });
-      return;
-    }
-    const step2 = el('div');
-    let shown = false;
-    let handle = null;
-    const step1 = el('button', { type: 'button', className: 'secondary', text: 'Step 1: download the file for the transfer', on: { click: async function () {
-      step1.disabled = true;
-      const r = await downloadShare(t, true);
-      step1.disabled = false;
-      resultLine(result, r);
-      if (r.ok && !shown) {
-        shown = true;
-        MA.replace(step2, transferStep2(t, 'dialog-tool-transfer-', function () {
-          if (handle) handle.close(true);
-          after();
-        }));
-      }
-    } } });
-    handle = ui.dialog({ title: 'Transfer ' + t.id, body: [el('p', { className: 'help', text: TRANSFER_HELP }), step1, result, step2], buttons: [] });
-  }
-
   // ------------------------------------------------------------ add
 
   function previewNode(p, confirmLabel, onAdd) {
@@ -430,13 +385,11 @@ export const SETTINGS_TOOLS_JS = `'use strict';
         return MA.api('POST', '/api/settings/tools/folder/add', { path: where, fingerprint: p.fingerprint, id: id });
       }));
     } } });
-    out.push(el('section', { className: 'card', id: 'add-folder' }, [
-      el('h2', { text: 'From a folder on this computer' }),
-      el('p', { className: 'help', text: 'The folder holds tool.json and the code. The page shows what it will copy before it copies anything. It copies regular files only: a folder with a link is refused. A tool has at most ' + '500 files and 16 MB. Nothing outside the root folder of the agent changes.' }),
+    out.push(shell.card('add-folder', 'From a folder on this computer', [
       el('div', { className: 'field' }, [el('label', { htmlFor: 'tool-folder', text: 'The whole path of the folder' }), path]),
       look,
       folderResult,
-    ]));
+    ], { info: 'The folder holds tool.json and the code. The page shows what it will copy before it copies anything. It copies regular files only: a folder with a link is refused. A tool has at most 500 files and 16 MB. Nothing outside the root folder of the agent changes.' }));
     const input = el('input', { id: 'tool-file', type: 'file' });
     const fileResult = el('div');
     input.addEventListener('change', async function () {
@@ -452,12 +405,10 @@ export const SETTINGS_TOOLS_JS = `'use strict';
         return MA.sendFile('/api/settings/tools/import?id=' + encodeURIComponent(id), f);
       }));
     });
-    out.push(el('section', { className: 'card', id: 'add-tool-file' }, [
-      el('h2', { text: 'From a shared file' }),
-      el('p', { className: 'help', text: 'A file that another agent wrote with Share or Transfer in Library, Tools. Its name ends in .tool.zip, or in .tool.json for a file of version 0.2.7 or earlier. No mission gets the tool: you set the access of each mission after it loads.' }),
+    out.push(shell.card('add-tool-file', 'From a shared file', [
       el('div', { className: 'field' }, [el('label', { htmlFor: 'tool-file', text: 'Shared file' }), input]),
       fileResult,
-    ]));
+    ], { info: 'A file that another agent wrote with Share or Transfer in Library, Tools. Its name ends in .tool.zip, or in .tool.json for a file of version 0.2.7 or earlier. No mission gets the tool: you set the access of each mission after it loads.' }));
     MA.replace(node, out);
   }
 
@@ -479,17 +430,34 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       if (x[0] === 'access') return t.state !== 'archived';
       if (x[0] === 'credentials') return t.credentials.length > 0;
       return own;
+    }).map(function (x) {
+      const archived = t.state === 'archived' || (t.reason && t.reason.indexOf('archived') !== -1);
+      return x[0] === 'archive' && archived ? ['archive', 'Restore'] : x;
     });
     // The addresses of the tabs of earlier versions still open them: remove of 0.2.7, missions of 0.2.9.
-    const asked = tab === 'remove' ? 'delete' : tab === 'missions' ? 'access' : tab;
+    const asked = tab === 'remove' ? 'delete' : tab === 'missions' ? 'access' : tab === 'restore' ? 'archive' : tab;
     const current = tabs.some(function (x) { return x[0] === asked; }) ? asked : (tabs[0] ? tabs[0][0] : null);
+    const tabEntry = tabs.find(function (x) { return x[0] === current; });
+    if (shell.crumbs) {
+      const trail = [{ text: t.name, path: pageOf(t.name) }];
+      if (shell.route().rest.length > 1 && tabEntry) trail.push({ text: tabEntry[1] });
+      shell.crumbs(trail);
+    }
     const body = el('div');
     const redraw = function () { drawTool(node, name, current); };
+    const statePair = STATES[t.state] || [t.state, ''];
     const out = [
       el('p', null, shell.link(LIST, 'Back to the tools', 'quiet-link')),
       messageNode(),
-      shell.card('tool-facts', t.id, [
-        el('p', { className: 'summary-line' }, [toolDot(t), el('span', { className: 'status-word', text: (STATES[t.state] ? STATES[t.state][0] : t.state) + '.' })]),
+      el('section', { className: 'card', id: 'tool-facts' }, [
+        ui.itemHead({
+          iconKind: 'tool',
+          iconId: t.id,
+          title: t.id,
+          shield: !own ? ui.shieldMark('Comes with the program') : null,
+          dot: toolDotInfo(t),
+          statusWord: statePair[0],
+        }),
         t.description ? el('p', { text: t.description }) : null,
         el('p', null, [own ? 'An own tool, in ' : 'A tool that comes with the agent.', own ? el('code', { text: (t.state === 'archived' ? 'archive/tools/' : 'library/tools/') + t.name }) : null]),
         t.reason ? el('p', { className: t.state === 'broken' ? 'error' : 'help', text: t.reason }) : null,
@@ -498,7 +466,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
         el('h3', { text: 'Missions with access' }),
         missionsNode(t.missions),
         d.declarationText !== null ? el('details', null, [el('summary', { text: 'The declaration, tool.json' }), el('pre', { className: 'log', text: d.declarationText })]) : null,
-      ], { kind: STATES[t.state] ? STATES[t.state][1] : '', text: STATES[t.state] ? STATES[t.state][0] : t.state }),
+      ]),
     ];
     if (own && t.state === 'restart') out.push(restartCard(d.restart, 1));
     if (tabs.length > 0) {
@@ -526,7 +494,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
         say(kind, text, list);
         redraw();
       },
-    })));
+    }), { info: ui.accessPartHelp(d.access) }));
   }
 
   function drawCredentials(body, d, redraw) {
@@ -564,9 +532,8 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       ]);
     });
     MA.replace(body, shell.card('tool-credentials', 'Credentials', [
-      el('p', { className: 'help', text: 'The values go to the macOS Keychain. The page never shows a value. A run of a mission that uses the tool gets only these values.' }),
       rows,
-    ]));
+    ], { info: 'The values go to the macOS Keychain. The page never shows a value. A run of a mission that uses the tool gets only these values.' }));
   }
 
   function drawShare(body, d) {
@@ -577,13 +544,13 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     let shown = false;
     MA.replace(body, [
       shell.card('tool-share', 'Share', [
-        el('p', { className: 'help', text: SHARE_HELP + CODE_WARNING }),
+        el('p', { className: 'help', text: CODE_WARNING }),
         el('button', { type: 'button', text: 'Download the shared file', on: { click: async function () {
           resultLine(result, { ok: true, text: 'Writing the shared file.' });
           resultLine(result, await downloadShare(t, false));
         } } }),
         result,
-      ]),
+      ], { info: SHARE_HELP.trim() }),
       shell.card('tool-transfer', 'Transfer', [
         el('p', { className: 'help', text: TRANSFER_HELP }),
         el('button', { type: 'button', className: 'secondary', text: 'Step 1: download the file for the transfer', on: { click: async function () {
@@ -604,18 +571,16 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     const t = d.tool;
     if (t.state === 'archived' || (t.reason && t.reason.indexOf('archived') !== -1)) {
       MA.replace(body, shell.card('tool-archive', 'Restore', [
-        el('p', { className: 'help', text: 'Restore moves the folder back to library/tools/. The tool loads at the next start of the agent. No mission has it then: set the access of each mission again.' }),
         el('div', { className: 'actions' }, el('button', { type: 'button', text: 'Restore the tool', on: { click: function () { restore(t, redraw); } } })),
-      ]));
+      ], { info: 'Restore moves the folder back to library/tools/. The tool loads at the next start of the agent. No mission has it then: set the access of each mission again.' }));
       return;
     }
     MA.replace(body, shell.card('tool-archive', 'Archive', [
-      el('p', { className: 'help', text: 'Archive moves the folder to archive/tools/, which the agent does not load. It keeps the files, so you can restore the tool later.' }),
       listedBy(t).length > 0
         ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, 'These missions lose their access to the tool, and its gates go from their manifests: ' + listedBy(t).map(function (m) { return m.name; }).join(', ') + '.')
         : el('p', { className: 'muted', text: 'No mission has the tool.' }),
       el('div', { className: 'actions' }, el('button', { type: 'button', className: 'secondary', text: 'Archive the tool', on: { click: function () { archive(t, redraw); } } })),
-    ]));
+    ], { info: 'Archive moves the folder to archive/tools/, which the agent does not load. It keeps the files, so you can restore the tool later.' }));
   }
 
   function drawDelete(body, d) {
@@ -623,11 +588,10 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     MA.replace(body, shell.card('tool-delete', 'Delete', [
       el('p', { text: 'Deleting the tool deletes its folder. The values of its credentials stay in the Keychain until you delete them.' }),
       listedBy(t).length > 0 ? el('p', { text: 'These missions list the tool: ' + listedBy(t).map(function (m) { return m.name; }).join(', ') + '.' }) : null,
-      el('p', { className: 'help', text: 'To keep the files without loading the tool, archive it instead.' }),
       el('button', { type: 'button', className: 'danger', text: 'Delete the tool', on: { click: function () {
         openDelete(t, function () { shell.go(LIST); });
       } } }),
-    ]));
+    ], { info: 'To keep the files without loading the tool, archive it instead.' }));
   }
 
   // ------------------------------------------------------------ the section
@@ -635,12 +599,14 @@ export const SETTINGS_TOOLS_JS = `'use strict';
   // A page of the Library group: /settings/library/tools. /settings/tools of earlier versions opens it too.
   window.MAS.sections['library/tools'] = {
     title: 'Tools',
-    description: 'The tools of the agent and the tools that you add yourself. The page of each tool sets which missions may use each of its operations. You act in person here: no model takes part. A change to the files of an own tool waits for the next start of the agent. A change of access applies at once.',
+    description: 'The tools of the agent, integration tools, and own tools in library/tools/ of the root folder. MCP servers have their own page in the Library. The page of each tool sets which missions may use each of its operations. You act in person here: no model takes part. A change to the files of an own tool waits for the next start of the agent. A change of access applies at once.',
     mount: function (node, rest, s) {
       shell = s;
       if (rest.length === 0) drawList(node);
-      else if (rest[0] === 'new') drawAdd(node);
-      else drawTool(node, rest[0], rest[1] || 'access');
+      else if (rest[0] === 'new') {
+        if (shell.crumbs) shell.crumbs([{ text: 'New' }]);
+        drawAdd(node);
+      } else drawTool(node, rest[0], rest[1] || 'access');
     },
   };
 })();

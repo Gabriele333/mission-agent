@@ -4,6 +4,7 @@ import { displayName } from '../manifest/index.js';
 import type { RouteHandler, RouteRequest } from '../server/index.js';
 import { serviceLogPaths } from '../service/index.js';
 import type { MissionId, RunQuery, RunRow, RunStatus } from '../types.js';
+import { formatApprovalInput } from './dashboard-data.js';
 import { errorText, fail } from './http.js';
 import type { PageRoute } from './setup-routes.js';
 import { xUsageSummary } from './settings-x.js';
@@ -253,6 +254,9 @@ export function recordRoutes(h: Harness, options: RecordRoutesOptions = {}): Pag
         missionId: a.missionId,
         missionName: nameOf(a.missionId),
         action: a.action,
+        toolName: a.toolName,
+        note: a.note ?? null,
+        input: formatApprovalInput(h, a.input),
         createdAt: a.createdAt,
         expiresAt: a.expiresAt,
         leftMs: Math.max(0, new Date(a.expiresAt).getTime() - t),

@@ -1,10 +1,10 @@
 /**
  * The browser code of the dashboard (chapter 6). It only reads: it calls GET routes only, except
- * the two buttons of the Version part, which check for a release and start an update.
- * Every text from the harness, such as a mission name, a run input or an error, is set with
- * `textContent` through `MA.el`. When the harness stops, the page says so, tries again, and goes on
- * when the harness is back. One Dashboard page stays open in a browser: a newer one makes this one
- * stop and try to close itself (§J.3).
+ * the two buttons of the version row, which check for a release and start an update.
+ * Every text from the harness, such as a mission name or an error, is set with `textContent`
+ * through `MA.el`. When the harness stops, the page says so, tries again, and goes on when the
+ * harness is back. One Dashboard page stays open in a browser: a newer one makes this one stop
+ * and try to close itself (§J.3).
  * The text below is JavaScript, not TypeScript, and has no backtick.
  */
 export const DASHBOARD_JS = `'use strict';
@@ -14,60 +14,124 @@ export const DASHBOARD_JS = `'use strict';
   const app = document.getElementById('app');
   let stopped = false;
   let busy = false;
-  let runFilter = { mission: '', limit: 50 };
-  let missionsCache = [];
 
-  const parts = {};
-  // The section of the Settings page where each part is changed or seen in more detail.
-  const SETTINGS = {
-    harness: ['admin/agent', 'Agent'],
-    version: ['admin/version', 'Version'],
-    approvals: ['audit', 'Audit'],
-    missions: ['missions', 'Missions'],
-    runs: ['audit', 'Audit'],
-    cost: ['cost', 'Cost center'],
-    memory: ['memory', 'Memory'],
-    code: ['library/tools', 'Library'],
+  // The cards of the dashboard, in order, with their column and row spans on the 3-column grid.
+  // The main card is fixed. A later release can let the user arrange the other cards.
+  const CARDS = [
+    { id: 'main', cols: 3, rows: 1, fixed: true },
+    { id: 'attention', cols: 3, rows: 1, optional: true },
+    { id: 'approvals', cols: 1, rows: 1, title: 'Approvals', href: '/settings/audit' },
+    { id: 'missions', cols: 1, rows: 1, title: 'Missions', href: '/settings/missions' },
+    { id: 'cost', cols: 1, rows: 1, title: 'Cost', href: '/settings/cost' },
+    { id: 'runs', cols: 2, rows: 2, title: 'Runs', href: '/settings/audit' },
+    { id: 'memory', cols: 1, rows: 1, title: 'Memory', href: '/settings/memory' },
+    { id: 'library', cols: 1, rows: 1, title: 'Library', href: '/settings/library/tools' },
+  ];
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    approvals: 'M9 12l2 2l4-4 M12 3l7 3v5.5c0 4.5-3 8-7 9.5c-4-1.5-7-5-7-9.5V6Z',
+    missions: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18Z M12 7.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9Z M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2Z',
+    cost: 'M12 3v18 M16.5 6.5H10a3 3 0 0 0 0 6h4a3 3 0 0 1 0 6H7',
+    runs: 'M9 3.5h6v3H9Z M8 5H6.5A1.5 1.5 0 0 0 5 6.5v13A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 17.5 5H16 M8.5 11h7 M8.5 15h7',
+    memory: 'M6 3.5h11.5A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5H6Z M9 3.5v17 M12 8h4 M12 11.5h4',
+    library: 'M4.5 4h4v16h-4Z M10 4h4v16h-4Z M15.6 5l3.7-1l3.2 15l-3.7 1Z',
   };
 
-  function heading(key, title) {
-    const to = SETTINGS[key];
-    return el('div', { className: 'card-head' }, [
-      el('h2', { text: title }),
-      to ? el('a', { className: 'card-link', href: '/settings/' + to[0], text: 'Settings: ' + to[1] }) : null,
-    ]);
+  function icon(name) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('class', 'icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', ICONS[name] || ICONS.missions);
+    svg.appendChild(path);
+    return svg;
   }
 
-  function section(key, title) {
-    const body = el('div', { className: 'section-body' }, el('p', { className: 'muted', text: 'Loading.' }));
-    const node = el('section', { className: 'card', id: 'part-' + key }, [heading(key, title), body]);
-    parts[key] = body;
-    return node;
+  function spanClass(spec) {
+    return 'span-c' + spec.cols + ' span-r' + spec.rows;
   }
 
-  const statusLine = el('p', { className: 'muted small status-line', attrs: { 'aria-live': 'polite' } });
-  const runControls = el('div', { className: 'row small' });
-  MA.replace(app, [
-    MA.connectionLine(),
-    statusLine,
-    section('harness', 'The harness'),
-    section('version', 'Version'),
-    section('approvals', 'Approvals that wait'),
-    section('missions', 'Missions'),
-    el('section', { className: 'card', id: 'part-runs' }, [heading('runs', 'Runs'), runControls, (parts.runs = el('div', { className: 'section-body' }))]),
-    section('cost', 'Cost'),
-    section('memory', 'Memory'),
-    section('code', 'Tools and triggers'),
+  function badge(text, kind) {
+    return el('span', { className: 'badge ' + (kind || ''), text: text });
+  }
+
+  function outcomeBadge(status) {
+    if (status === 'success') return badge('success', 'ok');
+    if (status === 'failed') return badge('failed', 'bad');
+    return badge(status, 'warn');
+  }
+
+  // State kept between refreshes.
+  let summaryData = null;
+  let summaryError = null;
+  let versionData = null;
+  let versionWork = null;
+  let versionError = null;
+  let partialError = null;
+
+  // Live nodes inside the main card's info control, updated without disturbing an open panel.
+  const metaUpdatedNode = el('p', { text: 'The page updates every 5 seconds.' });
+  const metaCommandNode = el('p', { className: 'small muted' });
+  const mainInfoButton = MA.info([metaUpdatedNode, metaCommandNode], { label: 'Dashboard update details' });
+
+  const sessionBanner = el('div', { attrs: { 'aria-live': 'polite' } });
+  const grid = el('div', { className: 'dash-grid' });
+
+  // Build initial card shells so the grid has stable heights from the first paint.
+  const mainSpec = CARDS.find(function (c) { return c.id === 'main'; });
+  const attentionSpec = CARDS.find(function (c) { return c.id === 'attention'; });
+  const mainCard = el('section', { className: 'card dash-main ' + spanClass(mainSpec), id: 'card-main' }, [
+    el('h1', { className: 'agent-name', text: 'Dashboard' }),
+    el('p', { className: 'muted', text: 'Loading.' }),
   ]);
+  let attentionCard = null;
+  const summaryBodies = {};
+  const summaryCards = {};
+
+  function buildInitialGrid() {
+    const nodes = [mainCard];
+    for (const c of CARDS) {
+      if (c.id === 'main' || c.id === 'attention') continue;
+      const body = el('div', { className: 'dash-card-body' }, el('p', { className: 'muted small', text: 'Loading.' }));
+      const card = el('a', {
+        className: 'dash-card ' + spanClass(c),
+        id: 'card-' + c.id,
+        href: c.href,
+      }, [
+        el('div', { className: 'dash-card-head' }, [
+          el('span', { className: 'dash-card-title', text: c.title }),
+          icon(c.id),
+        ]),
+        body,
+      ]);
+      summaryBodies[c.id] = body;
+      summaryCards[c.id] = card;
+      nodes.push(card);
+    }
+    MA.replace(grid, nodes);
+  }
+
+  buildInitialGrid();
+  MA.replace(app, [MA.connectionLine(), sessionBanner, grid]);
 
   MA.setUnauthorized(function () {
     stopped = true;
-    MA.replace(statusLine, el('span', { className: 'error', text: 'This page can no longer reach the agent, because its page session has ended. Open the dashboard again with "mission-agent dashboard".' }));
+    MA.replace(sessionBanner, el('div', {
+      className: 'banner bad',
+      attrs: { role: 'alert' },
+      text: 'This page can no longer reach the agent, because its page session has ended. Open the dashboard again with "mission-agent dashboard".',
+    }));
   });
 
   // ------------------------------------------------------------ one dashboard page in a browser (§J.3)
 
-  // Each page says when it opened. A page that hears of a page that opened later gives way to it.
   const me = { type: 'opened', id: Math.random().toString(36).slice(2) + '-' + Date.now().toString(36), at: Date.now() };
   let gaveWay = false;
 
@@ -83,7 +147,6 @@ export const DASHBOARD_JS = `'use strict';
     MA.stopWatching();
     document.title = 'Dashboard (stopped)';
     MA.replace(app, el('div', { className: 'banner warn', attrs: { role: 'status' }, text: 'A newer dashboard page is open in this browser, so this page stopped reading data. You can close it.' }));
-    // A browser may refuse to close a tab that a script did not open. The line then stays.
     try {
       if (typeof window.close === 'function') window.close();
     } catch (err) {
@@ -107,7 +170,6 @@ export const DASHBOARD_JS = `'use strict';
       }
       return;
     }
-    // Without BroadcastChannel: a storage event reaches the other pages of the same address.
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('storage', function (ev) {
         if (!ev || ev.key !== 'mission-agent-dashboard' || typeof ev.newValue !== 'string') return;
@@ -127,97 +189,25 @@ export const DASHBOARD_JS = `'use strict';
     }
   })();
 
-  function table(headers, rows) {
-    const head = el('tr', null, headers.map(function (h) {
-      return el('th', { className: h.num ? 'num' : '', text: h.text, attrs: { role: 'columnheader' } });
-    }));
-    return el('div', { className: 'table-wrap' }, el('table', null, [el('thead', null, head), el('tbody', null, rows)]));
-  }
-
-  function td(content, className) {
-    return el('td', { className: className || '' }, typeof content === 'string' || typeof content === 'number' ? String(content) : content);
-  }
-
-  function badge(text, kind) {
-    return el('span', { className: 'badge ' + (kind || ''), text: text });
-  }
-
-  function outcomeBadge(status) {
-    if (status === 'success') return badge('success', 'ok');
-    if (status === 'failed') return badge('failed', 'bad');
-    return badge(status, 'warn');
-  }
-
-  function none(text) {
-    return el('p', { className: 'muted', text: text });
-  }
-
-  function failedPart(key, r) {
-    MA.replace(parts[key], el('p', { className: 'error', text: MA.errorText(r) }));
-  }
-
-  // ------------------------------------------------------------ the harness
-
-  function renderHarness(d) {
-    const items = [];
-    items.push(el('p', null, [el('strong', { text: d.agentName || 'The agent has no name yet.' })]));
-    if (d.paused) {
-      items.push(el('div', { className: 'banner warn' }, [
-        el('strong', { text: 'Paused. ' }),
-        d.pauseReason || 'No reason was given.',
-        d.pausedSince ? el('span', { className: 'muted small', text: ' Since ' + MA.time(d.pausedSince) + '.' }) : null,
-      ]));
-    } else if (d.running) {
-      items.push(el('div', { className: 'banner ok', text: 'Running. Runs start when a message, a timer or an event arrives.' }));
-    }
-    items.push(el('p', null, [
-      'Started at ' + (d.startedAt ? MA.time(d.startedAt) : 'an unknown time') + '. ',
-      'Default surface: ' + d.defaultSurface + '. ',
-      'Telegram: ' + (d.telegramRunning ? 'connected.' : 'not connected.'),
-    ]));
-    if (d.configError) items.push(el('div', { className: 'banner bad' }, [el('strong', { text: 'agent.yaml is invalid. ' }), el('pre', { text: d.configError })]));
-    if (d.missedTimerRuns.length > 0) {
-      items.push(el('h3', { text: 'Timer runs missed while the harness was stopped' }));
-      items.push(el('ul', null, d.missedTimerRuns.map(function (m) {
-        const count = m.count === 1 ? 'once' : (m.countIsMinimum ? 'more than ' : '') + m.count + ' times';
-        return el('li', null, m.missionName + ': timer "' + m.expression + '" missed ' + count + ', last due at ' + MA.time(m.dueAt) + '. It ran once at the start.');
-      })));
-    } else {
-      items.push(el('p', { className: 'muted small', text: 'No timer run was missed at the last start.' }));
-    }
-    if (d.manifestErrors.length > 0) {
-      items.push(el('h3', { text: 'Manifests that are not loaded' }));
-      items.push(el('ul', null, d.manifestErrors.map(function (e) {
-        return el('li', null, [el('code', { text: e.source }), ': ', e.message]);
-      })));
-    }
-    MA.replace(parts.harness, items);
-  }
-
-  // ------------------------------------------------------------ version
-
-  // While a button works, its part shows what it does, and the refresh leaves the part alone.
-  let versionWork = null;
-  let versionError = null;
-  let versionData = null;
+  // ------------------------------------------------------------ version actions
 
   async function checkRelease() {
     versionWork = 'Checking for a newer release.';
     versionError = null;
-    renderVersion(versionData);
+    renderMainCard();
     const r = await MA.api('POST', '/api/update/check', {});
     versionWork = null;
     if (!r.ok) versionError = MA.errorText(r);
     const again = await MA.api('GET', '/api/dashboard/version');
-    if (again.ok && again.data) renderVersion(again.data);
-    else renderVersion(versionData);
+    if (again.ok && again.data) versionData = again.data;
+    renderMainCard();
   }
 
   async function installRelease(version) {
     if (typeof window.confirm === 'function' && !window.confirm('Install version ' + version + '? The harness stops during the update, and starts again with the new version.')) return;
     versionWork = 'Starting the update. The progress page opens in a moment.';
     versionError = null;
-    renderVersion(versionData);
+    renderMainCard();
     const r = await MA.api('POST', '/api/update/start', { version: version });
     if (r.ok && r.data && typeof r.data.url === 'string') {
       stopped = true;
@@ -226,221 +216,355 @@ export const DASHBOARD_JS = `'use strict';
     }
     versionWork = null;
     versionError = MA.errorText(r);
-    renderVersion(versionData);
+    renderMainCard();
   }
 
-  function renderVersion(d) {
-    if (!d) return;
-    versionData = d;
-    const items = [];
-    items.push(el('p', null, [
-      'Installed: ', el('strong', { text: d.installed || 'unknown' }), '. ',
-      d.latest ? 'Newest release: ' + d.latest + ', checked at ' + MA.time(d.checkedAt) + '.' : 'No check for a newer release got an answer yet.',
-    ]));
-    if (d.newer) {
-      items.push(el('div', { className: 'banner warn' }, [
-        el('strong', { text: 'Version ' + d.latest + ' is available. ' }),
-        d.notes ? el('pre', { text: d.notes }) : el('span', { text: 'Press Check for updates to read its notes.' }),
+  // ------------------------------------------------------------ main card
+
+  function statusPill(h) {
+    if (h.paused) return el('span', { className: 'pill warn' }, [el('span', { className: 'dot', attrs: { 'aria-hidden': 'true' } }), 'Paused']);
+    if (h.running) return el('span', { className: 'pill ok' }, [el('span', { className: 'dot', attrs: { 'aria-hidden': 'true' } }), 'Running']);
+    return el('span', { className: 'pill off' }, [el('span', { className: 'dot', attrs: { 'aria-hidden': 'true' } }), 'Stopped']);
+  }
+
+  function renderMainCard() {
+    const h = summaryData ? summaryData.harness : null;
+    const ap = summaryData ? summaryData.appearance : { theme: 'system', logoShape: 'circle', logo: null, logoUrl: null };
+    const v = versionData;
+
+    if (v && v.command) {
+      MA.replace(metaCommandNode, ['The same in a terminal: ', el('code', { text: v.command })]);
+    } else {
+      MA.clear(metaCommandNode);
+    }
+
+    const nameText = h ? (h.agentName || 'The agent has no name yet.') : 'Dashboard';
+    const logoLink = el('a', {
+      className: 'agent-logo-link',
+      href: '/settings/admin/agent',
+      attrs: { 'aria-label': 'Customise the agent' },
+    }, MA.avatar({ name: h && h.agentName ? h.agentName : 'Agent', logoUrl: ap.logoUrl, shape: ap.logoShape, size: 'lg' }));
+
+    const titleRow = el('div', { className: 'dash-main-title-row' }, [
+      el('h1', { className: 'agent-name', text: nameText }),
+      h ? statusPill(h) : null,
+      mainInfoButton,
+    ]);
+
+    const bodyItems = [titleRow];
+    if (h && h.startedAt) {
+      bodyItems.push(el('p', { className: 'dash-main-since', text: 'Running since ' + MA.time(h.startedAt) + '.' }));
+    }
+    if (h && h.paused) {
+      const pauseParts = [h.pauseReason || 'No reason was given.'];
+      if (h.pausedSince) pauseParts.push('Since ' + MA.time(h.pausedSince) + '.');
+      bodyItems.push(el('p', { className: 'dash-main-pause', text: pauseParts.join(' ') }));
+    }
+
+    const out = [
+      el('div', { className: 'dash-main-top' }, [
+        logoLink,
+        el('div', { className: 'dash-main-body' }, bodyItems),
+      ]),
+    ];
+
+    if (v) {
+      const versionItems = [
+        el('span', { className: 'small', text: 'Version ' + (v.installed || 'unknown') }),
+        el('button', {
+          type: 'button',
+          className: 'secondary',
+          text: 'Check for updates',
+          disabled: versionWork !== null,
+          on: { click: checkRelease },
+        }),
+      ];
+      let longNotes = null;
+      if (v.newer) {
+        versionItems.push(el('span', { className: 'small', text: 'Version ' + v.latest + ' is available.' }));
+        versionItems.push(el('button', {
+          type: 'button',
+          id: 'install-release',
+          text: 'Install version ' + v.latest,
+          disabled: versionWork !== null || !!v.refusal,
+          on: { click: function () { installRelease(v.latest); } },
+        }));
+        if (v.notes) {
+          if (v.notes.length <= 240 && v.notes.indexOf('\\n') === -1) {
+            versionItems.push(MA.info(v.notes, { label: 'Release notes for version ' + v.latest }));
+          } else {
+            longNotes = el('details', { className: 'more dash-version-notes' }, [
+              el('summary', { text: 'Release notes' }),
+              el('pre', { text: v.notes }),
+            ]);
+          }
+        }
+      }
+      out.push(el('div', { className: 'dash-version-row' }, versionItems));
+      if (longNotes) out.push(longNotes);
+      if (versionWork) {
+        out.push(el('div', { className: 'wait' }, el('div', { className: 'wait-title' }, [
+          el('span', { className: 'spinner', attrs: { 'aria-hidden': 'true' } }),
+          versionWork,
+        ])));
+      }
+      if (versionError) out.push(el('p', { className: 'error', text: versionError }));
+      if (v.newer && v.refusal) out.push(el('p', { className: 'error', text: 'The dashboard cannot install it: ' + v.refusal }));
+    } else if (versionError) {
+      out.push(el('p', { className: 'error', text: versionError }));
+    }
+
+    if (summaryError) out.push(el('p', { className: 'error', text: summaryError }));
+    if (partialError) out.push(el('p', { className: 'error', attrs: { role: 'status' }, text: partialError }));
+
+    MA.replace(mainCard, out);
+  }
+
+  // ------------------------------------------------------------ needs attention card
+
+  function credentialFixLink(c) {
+    if (c.kind === 'tool' && c.id.indexOf('tool:mcp_') === 0) {
+      return '/settings/library/mcp/' + encodeURIComponent(c.id.slice('tool:mcp_'.length)) + '/credentials';
+    }
+    if (c.kind === 'tool' && c.id.indexOf('tool:') === 0) {
+      return '/settings/library/tools/' + encodeURIComponent(c.id.slice('tool:'.length)) + '/credentials';
+    }
+    return '/settings/library/integrations/credentials';
+  }
+
+  function renderAttention(att) {
+    const rows = [];
+    if (att.configError) {
+      rows.push(el('li', null, [
+        el('span', { className: 'attention-text' }, [el('strong', { text: 'agent.yaml is invalid. ' }), att.configError]),
+        el('a', { className: 'attention-link', href: '/settings/admin/agent', text: 'Fix in Admin, Agent' }),
       ]));
-    } else if (d.latest) {
-      items.push(el('p', { className: 'muted', text: 'This is the newest release.' }));
     }
-    const check = el('button', { type: 'button', className: 'secondary', text: 'Check for updates', disabled: versionWork !== null, on: { click: checkRelease } });
-    const buttons = [check];
-    if (d.newer) {
-      buttons.push(el('button', { type: 'button', id: 'install-release', text: 'Install version ' + d.latest, disabled: versionWork !== null || !!d.refusal, on: { click: function () { installRelease(d.latest); } } }));
+    for (const e of att.manifestErrors) {
+      rows.push(el('li', null, [
+        el('span', { className: 'attention-text' }, ['Manifest not loaded (', el('code', { text: e.source }), '): ', e.message]),
+        el('a', { className: 'attention-link', href: '/settings/missions', text: 'Fix in Missions' }),
+      ]));
     }
-    items.push(el('div', { className: 'row' }, buttons));
-    if (versionWork) items.push(el('div', { className: 'wait' }, el('div', { className: 'wait-title' }, [el('span', { className: 'spinner', attrs: { 'aria-hidden': 'true' } }), versionWork])));
-    if (versionError) items.push(el('p', { className: 'error', text: versionError }));
-    if (d.newer && d.refusal) items.push(el('p', { className: 'error', text: 'The dashboard cannot install it: ' + d.refusal }));
-    items.push(el('p', { className: 'muted small' }, ['The same in a terminal: ', el('code', { text: d.command })]));
-    MA.replace(parts.version, items);
-  }
-
-  function renderVersionFromRefresh(d) {
-    if (versionWork === null) renderVersion(d);
-    else versionData = d;
-  }
-
-  // ------------------------------------------------------------ missions
-
-  function renderMissions(d) {
-    missionsCache = d.missions;
-    const rows = d.missions.map(function (m) {
-      const last = m.lastRun
-        ? el('div', null, [MA.time(m.lastRun.startedAt) + ' ', outcomeBadge(m.lastRun.status), m.lastRun.error ? el('div', { className: 'cell-text error', text: m.lastRun.error }) : null])
-        : el('span', { className: 'muted', text: 'none yet' });
-      const state = el('div', null, [badge(m.status, m.status === 'active' ? 'ok' : 'warn'), m.running ? ' ' : null, m.running ? badge('run in progress', '') : null]);
-      return el('tr', null, [
-        td(el('div', null, [el('strong', { text: m.name }), m.system ? ' ' : null, m.system ? badge('system', '') : null])),
-        td(el('div', { className: 'cell-text', text: m.description })),
-        td(state),
-        td(String(m.version), 'num'),
-        td(last),
-        td(m.nextTimerRun ? MA.time(m.nextTimerRun) : (m.timers.length > 0 ? 'none while ' + m.status : 'no timer')),
-      ]);
-    });
-    const out = [table([{ text: 'Name' }, { text: 'Description' }, { text: 'Status' }, { text: 'Version', num: true }, { text: 'Last run' }, { text: 'Next timer run' }], rows)];
-    if (d.invalid.length > 0) out.push(el('p', { className: 'error', text: d.invalid.length + ' manifest(s) are invalid. The harness part above lists them.' }));
-    MA.replace(parts.missions, out);
-    renderRunControls();
-  }
-
-  // ------------------------------------------------------------ runs
-
-  function renderRunControls() {
-    const select = el('select', { id: 'run-mission', on: { change: function () { runFilter.mission = select.value; refresh(); } } });
-    select.appendChild(el('option', { value: '', text: 'All missions' }));
-    for (const m of missionsCache) {
-      const opt = el('option', { value: m.id, text: m.name });
-      if (m.id === runFilter.mission) opt.selected = true;
-      select.appendChild(opt);
+    for (const m of att.missedTimerRuns) {
+      const count = m.count === 1 ? 'once' : (m.countIsMinimum ? 'more than ' : '') + m.count + ' times';
+      rows.push(el('li', null, [
+        el('span', { className: 'attention-text', text: m.missionName + ': timer "' + m.expression + '" missed ' + count + ', last due at ' + MA.time(m.dueAt) + '.' }),
+        el('a', { className: 'attention-link', href: '/settings/audit/observability', text: 'See Observability' }),
+      ]));
     }
-    const limit = el('select', { id: 'run-limit', on: { change: function () { runFilter.limit = Number(limit.value); refresh(); } } });
-    for (const n of [20, 50, 100, 500]) {
-      const opt = el('option', { value: String(n), text: 'Last ' + n });
-      if (n === runFilter.limit) opt.selected = true;
-      limit.appendChild(opt);
+    for (const c of att.missingCredentials) {
+      rows.push(el('li', null, [
+        el('span', { className: 'attention-text' }, [
+          (c.kind === 'tool' ? 'Tool ' : 'Trigger '),
+          el('code', { text: c.id }),
+          ' is missing credential ',
+          el('code', { text: c.credential }),
+          '.',
+        ]),
+        el('a', { className: 'attention-link', href: credentialFixLink(c), text: 'Set credential' }),
+      ]));
     }
-    MA.replace(runControls, [el('label', { htmlFor: 'run-mission', text: 'Mission' }), select, el('label', { htmlFor: 'run-limit', text: 'Show' }), limit]);
-  }
+    if (att.waitingApprovals > 0) {
+      const n = att.waitingApprovals;
+      rows.push(el('li', null, [
+        el('span', { className: 'attention-text', text: n + (n === 1 ? ' approval waits.' : ' approvals wait.') + ' Answer in the chat.' }),
+        el('a', { className: 'attention-link', href: '/settings/audit', text: 'See Audit' }),
+      ]));
+    }
 
-  function renderRuns(d) {
-    if (d.runs.length === 0) return MA.replace(parts.runs, none('No run yet.'));
-    const rows = d.runs.map(function (r) {
-      const outcome = el('div', null, [outcomeBadge(r.status), r.error ? el('div', { className: 'cell-text error', text: r.error }) : null]);
-      return el('tr', { className: r.failed ? 'failed' : '' }, [
-        td(MA.time(r.startedAt)),
-        td(el('div', null, [r.missionName, el('div', { className: 'muted small', text: 'version ' + r.manifestVersion })])),
-        td(el('div', { className: 'cell-text', text: r.input })),
-        td(el('div', { className: 'cell-text', text: r.toolsCalled.length > 0 ? r.toolsCalled.join(', ') : 'none' })),
-        td(MA.number(r.inputTokens) + ' in, ' + MA.number(r.outputTokens) + ' out', 'num'),
-        td(MA.usd(r.costUsd), 'num'),
-        td(outcome),
-      ]);
-    });
-    MA.replace(parts.runs, table([{ text: 'Time' }, { text: 'Mission' }, { text: 'Input' }, { text: 'Tools called' }, { text: 'Tokens', num: true }, { text: 'Cost', num: true }, { text: 'Outcome' }], rows));
-  }
+    if (rows.length === 0) {
+      if (attentionCard && (attentionCard.parentNode || attentionCard.parent)) {
+        (attentionCard.parentNode || attentionCard.parent).removeChild(attentionCard);
+      }
+      attentionCard = null;
+      return;
+    }
 
-  // ------------------------------------------------------------ cost
-
-  function renderCost(d) {
-    const headers = [{ text: 'Mission' }].concat(d.periods.map(function (p) { return { text: p.label, num: true }; }));
-    const total = el('tr', null, [td(el('strong', { text: 'All missions' }))].concat(d.periods.map(function (p) { return td(el('strong', { text: MA.usd(d.total[p.key]) }), 'num'); })));
-    const rows = [total].concat(d.missions.map(function (m) {
-      const name = m.deleted ? el('span', null, [m.name + ' ', badge('deleted', '')]) : m.name;
-      return el('tr', null, [td(name)].concat(d.periods.map(function (p) { return td(MA.usd(m.cost[p.key]), 'num'); })));
-    }));
-    MA.replace(parts.cost, [table(headers, rows), el('p', { className: 'muted small', text: 'From the logbook. Days are local days. The cost of a run is the estimate that the run reported.' })]);
-  }
-
-  // ------------------------------------------------------------ approvals
-
-  function renderApprovals(d) {
-    if (d.approvals.length === 0) return MA.replace(parts.approvals, none('No action waits for your approval. You answer approvals in the chat, not here.'));
-    const rows = d.approvals.map(function (a) {
-      return el('tr', null, [
-        td(a.missionName),
-        td(el('div', null, [el('code', { text: a.action }), el('div', { className: 'muted small', text: a.toolName })])),
-        td(el('div', { className: 'cell-text', text: a.note || '' })),
-        td(el('div', { className: 'cell-text small', text: a.input })),
-        td(MA.time(a.createdAt)),
-        td(MA.duration(a.msLeft), 'num'),
-      ]);
-    });
-    MA.replace(parts.approvals, [
-      table([{ text: 'Mission' }, { text: 'Action' }, { text: 'Note' }, { text: 'Input' }, { text: 'Waiting since' }, { text: 'Time left', num: true }], rows),
-      el('p', { className: 'muted small', text: 'Answer each request in the chat. An action with no answer is cancelled when its time runs out.' }),
+    const card = el('section', { className: 'card dash-attention ' + spanClass(attentionSpec), id: 'card-attention' }, [
+      el('h2', { text: 'Needs attention' }),
+      el('ul', { className: 'attention-list' }, rows),
     ]);
+    if (attentionCard === null) {
+      const next = summaryCards.approvals;
+      if (typeof grid.insertBefore === 'function' && next) grid.insertBefore(card, next);
+      else rebuildGridWith(card);
+    } else {
+      if (typeof grid.replaceChild === 'function') grid.replaceChild(card, attentionCard);
+      else rebuildGridWith(card);
+    }
+    attentionCard = card;
   }
 
-  // ------------------------------------------------------------ memory
-
-  function level(value, max) {
-    if (value > max) return 'bad';
-    if (value > max * 0.8) return 'warn';
-    return 'ok';
+  function rebuildGridWith(attNode) {
+    const nodes = [mainCard];
+    if (attNode) nodes.push(attNode);
+    for (const c of CARDS) {
+      if (c.id === 'main' || c.id === 'attention') continue;
+      nodes.push(summaryCards[c.id]);
+    }
+    MA.replace(grid, nodes);
   }
 
-  function renderMemory(d) {
-    const c = d.core;
-    const core = el('p', null, [
-      'Core memory: ', badge(c.lines + ' of ' + c.maxLines + ' lines', level(c.lines, c.maxLines)),
-      c.longLines > 0 ? el('span', { className: 'error', text: ' ' + c.longLines + ' line(s) are longer than ' + c.maxLineChars + ' characters.' }) : null,
+  // ------------------------------------------------------------ summary cards
+
+  function renderSummaryCards(d) {
+    // Approvals
+    const a = d.approvals;
+    MA.replace(summaryBodies.approvals, [
+      el('div', { className: 'dash-figure-row' }, [
+        el('span', { className: 'dash-figure', text: String(a.waiting) }),
+        el('span', { className: 'dash-figure-unit', text: a.waiting === 1 ? 'waiting' : 'waiting' }),
+      ]),
+      el('p', {
+        className: 'dash-meta',
+        text: a.oldest ? a.oldest.missionName + ', waiting ' + MA.duration(a.oldest.waitingMs) : 'None waits',
+      }),
     ]);
-    const rows = d.missions.map(function (m) {
-      return el('tr', null, [
-        td(el('div', null, [m.name, m.status !== 'active' ? ' ' : null, m.status !== 'active' ? badge(m.status, 'warn') : null])),
-        td(String(m.notes), 'num'),
-        td(badge(m.indexLines + ' of ' + d.index.maxLines, level(m.indexLines, d.index.maxLines)), 'num'),
-        td(badge(MA.bytes(m.indexBytes) + ' of ' + MA.bytes(d.index.maxBytes), level(m.indexBytes, d.index.maxBytes)), 'num'),
+
+    // Missions
+    const m = d.missions;
+    MA.replace(summaryBodies.missions, [
+      el('div', { className: 'dash-figure-row' }, [
+        el('span', { className: 'dash-figure', text: String(m.active) }),
+        el('span', { className: 'dash-figure-unit', text: 'active' }),
+      ]),
+      el('p', { className: 'dash-meta', text: m.paused + ' paused, ' + m.runningNow + ' running now' }),
+      el('p', {
+        className: 'dash-meta',
+        text: m.nextTimerRun ? 'Next timer: ' + m.nextTimerRun.missionName + ' at ' + MA.time(m.nextTimerRun.at) : 'No timer scheduled',
+      }),
+    ]);
+
+    // Cost
+    const c = d.cost;
+    MA.replace(summaryBodies.cost, [
+      el('div', { className: 'dash-figure-row' }, [
+        el('span', { className: 'dash-figure', text: MA.usd(c.today) }),
+        el('span', { className: 'dash-figure-unit', text: 'today' }),
+      ]),
+      el('p', { className: 'dash-meta', text: 'Last 7 days: ' + MA.usd(c.week) }),
+      el('p', { className: 'dash-meta', text: 'Last 30 days: ' + MA.usd(c.month) }),
+    ]);
+
+    // Runs
+    const r = d.runs;
+    const runItems = r.recent.length === 0
+      ? el('p', { className: 'dash-meta', text: 'No run yet.' })
+      : el('ul', { className: 'dash-runs' }, r.recent.map(function (x) {
+        return el('li', null, [
+          el('span', { className: 'dash-run-time', text: MA.time(x.startedAt) }),
+          el('span', { className: 'dash-run-mission', text: x.missionName }),
+          outcomeBadge(x.status),
+          el('span', { className: 'dash-run-cost', text: MA.usd(x.costUsd) }),
+        ]);
+      }));
+    MA.replace(summaryBodies.runs, [
+      el('div', { className: 'dash-figure-row' }, [
+        el('span', { className: 'dash-figure', text: String(r.today) }),
+        el('span', { className: 'dash-figure-unit', text: 'today' }),
+        el('span', {
+          className: r.failedToday > 0 ? 'dash-figure-bad' : 'dash-figure-unit',
+          text: r.failedToday + ' failed today',
+        }),
+      ]),
+      runItems,
+    ]);
+
+    // Memory
+    const mem = d.memory;
+    const fullestLine = mem.fullest
+      ? el('p', { className: 'dash-meta' }, [
+        'Fullest index: ' + mem.fullest.missionName + ' ',
+        badge(Math.round(mem.fullest.share * 100) + '%', mem.fullest.level),
+      ])
+      : el('p', { className: 'dash-meta', text: 'No mission index' });
+    MA.replace(summaryBodies.memory, [
+      el('div', { className: 'dash-figure-row' }, [
+        el('span', { className: 'dash-figure', text: mem.core.lines + ' of ' + mem.core.maxLines }),
+        el('span', { className: 'dash-figure-unit', text: 'core lines' }),
+      ]),
+      fullestLine,
+    ]);
+
+    // Library
+    const lib = d.library;
+    function libChip(iconKey, text) {
+      return el('span', { className: 'dash-lib-chip' }, [
+        MA.itemIcon(iconKey, 16),
+        el('span', { text: text }),
       ]);
-    });
-    MA.replace(parts.memory, [core, table([{ text: 'Mission' }, { text: 'Notes', num: true }, { text: 'Index lines', num: true }, { text: 'Index size', num: true }], rows)]);
-  }
-
-  // ------------------------------------------------------------ tools and triggers
-
-  function codeTable(items) {
-    const rows = items.map(function (t) {
-      const users = t.missions.length === 0 ? el('span', { className: 'muted', text: 'no mission' }) : el('div', null, t.missions.map(function (m, i) {
-        return el('span', null, [i > 0 ? ', ' : '', m.name, m.status !== 'active' ? ' (' + m.status + ')' : '']);
-      }));
-      const creds = t.credentials.length === 0 ? el('span', { className: 'muted', text: 'none needed' }) : el('div', null, t.credentials.map(function (c) {
-        return el('div', null, [el('code', { text: c.id }), ' ', badge(c.present ? 'present' : 'missing', c.present ? 'ok' : 'bad')]);
-      }));
-      return el('tr', null, [td(el('code', { text: t.id })), td(users), td(creds)]);
-    });
-    return table([{ text: 'Id' }, { text: 'Used by' }, { text: 'Credentials' }], rows);
-  }
-
-  function renderCode(d) {
-    MA.replace(parts.code, [el('h3', { text: 'Tools' }), codeTable(d.tools), el('h3', { text: 'Triggers' }), codeTable(d.triggers)]);
+    }
+    const accountIcons = [];
+    if ((lib.googleAccounts || 0) > 0) accountIcons.push(MA.itemIcon('google', 16));
+    if ((lib.xAccounts || 0) > 0) accountIcons.push(MA.itemIcon('x', 16));
+    if (accountIcons.length === 0) accountIcons.push(MA.itemIcon('credentials', 16));
+    MA.replace(summaryBodies.library, [
+      el('div', { className: 'dash-figure-row' }, [
+        MA.itemIcon('tool', 20),
+        el('span', { className: 'dash-figure', text: String(lib.tools) }),
+        el('span', { className: 'dash-figure-unit', text: lib.tools === 1 ? 'tool' : 'tools' }),
+      ]),
+      el('div', { className: 'dash-lib-row dash-meta' }, [
+        libChip('skill', lib.skills + (lib.skills === 1 ? ' skill' : ' skills')),
+        libChip('mcp', lib.mcpServers + ' MCP'),
+        el('span', { className: 'dash-lib-chip' }, accountIcons.concat([
+          el('span', { text: lib.accounts + (lib.accounts === 1 ? ' account' : ' accounts') }),
+        ])),
+      ]),
+      el('div', { className: 'dash-lib-row dash-meta' }, [
+        el('span', { text: 'Surface: ' + lib.defaultSurface }),
+        libChip('telegram', 'Telegram: ' + (lib.telegramRunning ? 'connected' : 'not connected')),
+      ]),
+    ]);
   }
 
   // ------------------------------------------------------------ refresh
 
-  const sources = [
-    ['harness', '/api/dashboard/harness', renderHarness],
-    ['version', '/api/dashboard/version', renderVersionFromRefresh],
-    ['missions', '/api/dashboard/missions', renderMissions],
-    ['runs', null, renderRuns],
-    ['cost', '/api/dashboard/cost', renderCost],
-    ['approvals', '/api/dashboard/approvals', renderApprovals],
-    ['memory', '/api/dashboard/memory', renderMemory],
-    ['code', '/api/dashboard/code', renderCode],
-  ];
-
-  function runsPath() {
-    let path = '/api/dashboard/runs?limit=' + encodeURIComponent(String(runFilter.limit));
-    if (runFilter.mission !== '') path += '&mission=' + encodeURIComponent(runFilter.mission);
-    return path;
-  }
-
   async function refresh() {
-    // While the agent does not answer, the line at the top says so, and the watch of the connection refreshes when it is back.
     if (stopped || busy || MA.offline()) return;
     busy = true;
     try {
-      const results = await Promise.all(sources.map(function (s) { return MA.api('GET', s[1] || runsPath()); }));
+      const results = await Promise.all([
+        MA.api('GET', '/api/dashboard/summary'),
+        MA.api('GET', '/api/dashboard/version'),
+      ]);
       if (stopped) return;
-      // Nothing answered: keep what the page shows, under the line that says the agent is not answering.
       if (results.every(function (r) { return r.status === 0; })) return;
+      const sumRes = results[0];
+      const verRes = results[1];
       let failures = 0;
-      results.forEach(function (r, i) {
-        const s = sources[i];
-        if (r.ok && r.data && typeof r.data === 'object') {
-          s[2](r.data);
-        } else {
-          failures++;
-          failedPart(s[0], r);
+
+      if (sumRes.ok && sumRes.data && typeof sumRes.data === 'object') {
+        summaryData = sumRes.data;
+        summaryError = null;
+        if (summaryData.appearance) MA.applyTheme(summaryData.appearance.theme);
+        if (summaryData.harness && summaryData.harness.agentName) {
+          document.title = 'Dashboard · ' + summaryData.harness.agentName;
         }
-      });
-      if (results[0].data && results[0].data.agentName) document.title = 'Dashboard · ' + results[0].data.agentName;
-      MA.replace(statusLine, failures === 0
-        ? 'Updated at ' + MA.time(new Date().toISOString()).slice(11) + '. The page updates every 5 seconds.'
-        : el('span', { className: 'error', text: 'Some parts could not be read at ' + MA.time(new Date().toISOString()).slice(11) + '. The page tries again in 5 seconds.' }));
+        renderAttention(summaryData.attention);
+        renderSummaryCards(summaryData);
+      } else {
+        failures += 1;
+        summaryError = MA.errorText(sumRes);
+      }
+
+      if (verRes.ok && verRes.data && typeof verRes.data === 'object') {
+        versionData = verRes.data;
+        if (versionWork === null) versionError = null;
+      } else {
+        failures += 1;
+        if (versionWork === null) versionError = MA.errorText(verRes);
+      }
+
+      const nowHm = MA.time(new Date().toISOString()).slice(11);
+      if (failures === 0) {
+        partialError = null;
+        metaUpdatedNode.textContent = 'Updated at ' + nowHm + '. The page updates every 5 seconds.';
+      } else {
+        partialError = 'Some parts could not be read at ' + nowHm + '. The page tries again in 5 seconds.';
+      }
+      renderMainCard();
     } finally {
       busy = false;
     }

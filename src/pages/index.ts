@@ -1,9 +1,10 @@
+import { readAppearance } from '../appearance.js';
 import { openStoreReadOnly } from '../db/index.js';
 import type { Harness } from '../harness/index.js';
 import type { RouteHandler } from '../server/index.js';
 import { COMMON_JS } from './assets/common.js';
 import { DASHBOARD_JS } from './assets/dashboard.js';
-import { DASHBOARD_HTML, SETTINGS_HTML } from './assets/html.js';
+import { dashboardHtml, settingsHtml } from './assets/html.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_JS, SETTINGS_START_JS } from './assets/settings.js';
@@ -16,9 +17,11 @@ import {
   memoryView,
   missionsView,
   runsView,
+  summaryView,
   type DashboardSource,
 } from './dashboard-data.js';
 import { fail, sendPageFile } from './http.js';
+import { appearanceRoutes } from './settings-appearance.js';
 import { missionRoutes } from './settings-missions.js';
 import { recordRoutes } from './settings-records.js';
 import { toolRoutes } from './settings-tools.js';
@@ -80,7 +83,7 @@ export interface AttachedPages {
   routes: { method: 'GET' | 'POST'; path: string; page: 'settings' | 'dashboard' | 'update' | 'file'; maxBodyBytes?: number; rawBody?: { types: readonly string[]; maxBytes: number } }[];
 }
 
-function fileRoutes(): PageRoute[] {
+function fileRoutes(root: string): PageRoute[] {
   const file = (path: string, type: string, body: string): PageRoute => ({
     method: 'GET',
     path,
@@ -88,16 +91,26 @@ function fileRoutes(): PageRoute[] {
   });
   const html = 'text/html; charset=utf-8';
   const js = 'text/javascript; charset=utf-8';
+  const settingsPage = (path: string): PageRoute => ({
+    method: 'GET',
+    path,
+    handler: (_req, res) => sendPageFile(res, html, settingsHtml(readAppearance(root).theme)),
+  });
+  const dashboardPage = (path: string): PageRoute => ({
+    method: 'GET',
+    path,
+    handler: (_req, res) => sendPageFile(res, html, dashboardHtml(readAppearance(root).theme)),
+  });
   return [
     // One page for every section. Its script reads the section from the address.
-    file(SETTINGS_PATH, html, SETTINGS_HTML),
-    file(`${SETTINGS_PATH}/:section`, html, SETTINGS_HTML),
-    file(`${SETTINGS_PATH}/:section/:part`, html, SETTINGS_HTML),
-    file(`${SETTINGS_PATH}/:section/:part/:item`, html, SETTINGS_HTML),
+    settingsPage(SETTINGS_PATH),
+    settingsPage(`${SETTINGS_PATH}/:section`),
+    settingsPage(`${SETTINGS_PATH}/:section/:part`),
+    settingsPage(`${SETTINGS_PATH}/:section/:part/:item`),
     // A part of the page of one MCP server, such as /settings/library/mcp/notes/tools (5.5).
-    file(`${SETTINGS_PATH}/:section/:part/:item/:sub`, html, SETTINGS_HTML),
+    settingsPage(`${SETTINGS_PATH}/:section/:part/:item/:sub`),
     // A part of the page of one Google or X account, such as /settings/library/integrations/google/work/access (§A.6, §A.7).
-    file(`${SETTINGS_PATH}/:section/:part/:item/:sub/:tab`, html, SETTINGS_HTML),
+    settingsPage(`${SETTINGS_PATH}/:section/:part/:item/:sub/:tab`),
     // The install script and the setup command of earlier versions open /setup.
     {
       method: 'GET',
@@ -109,7 +122,7 @@ function fileRoutes(): PageRoute[] {
         res.raw.end('See other');
       },
     },
-    file(DASHBOARD_PATH, html, DASHBOARD_HTML),
+    dashboardPage(DASHBOARD_PATH),
     file('/pages/style.css', 'text/css; charset=utf-8', STYLE_CSS),
     file('/pages/common.js', js, COMMON_JS),
     file('/pages/settings.js', js, SETTINGS_JS),
@@ -156,6 +169,7 @@ function dashboardRoutes(src: DashboardSource): PageRoute[] {
     get('/api/dashboard/approvals', safely(() => approvalsView(src))),
     get('/api/dashboard/memory', safely(() => memoryView(src))),
     get('/api/dashboard/code', safely(() => codeView(src))),
+    get('/api/dashboard/summary', safely(() => summaryView(src))),
   ];
 }
 
@@ -172,8 +186,9 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
   const dir = programDir();
   const update = updateRoutes(harness, options.update ?? { programDir: dir, home: homeOfProgram(dir) ?? null }, options.service ?? {});
   const groups: [AttachedPages['routes'][number]['page'], PageRoute[]][] = [
-    ['file', fileRoutes()],
+    ['file', fileRoutes(harness.paths.root)],
     ['settings', setupRoutes(harness, setupOptions)],
+    ['settings', appearanceRoutes(harness)],
     ['settings', missionRoutes(harness, { libraryDir: options.libraryDir ?? libraryDir(dir), now })],
     ['settings', recordRoutes(harness, { now })],
     ['settings', memoryRoutes(harness, { now })],

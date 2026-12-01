@@ -11,7 +11,7 @@ import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
-import { pagesRig, runPageScript, until, zipContents, type FakeNode, type PagesRig, type RigOptions } from './test-helpers.js';
+import { infoText, pagesRig, runPageScript, until, zipContents, type FakeNode, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * The parts that every list of the Settings page shares (chapter 5): the dot of the state, the
@@ -316,7 +316,7 @@ describe('the import preview with layers', () => {
     const file = new Blob([Buffer.from(await res.arrayBuffer())], { type: 'application/zip' });
     const page = await settingsPage(r, '/settings/missions/new');
     await page.waitForText('From a shared file');
-    expect(page.text()).toContain('.mission.zip');
+    expect(await infoText(page, 'About From a shared file')).toContain('.mission.zip');
     const input = page.byId('import-file');
     input.files = [file];
     await input.fire('change');
@@ -340,30 +340,42 @@ describe('the import preview with layers', () => {
 });
 
 describe('the other lists', () => {
-  it('gives own tools a dot and a full menu, and tools of the program a shield and Open only', async () => {
+  it('shows tools as an icon grid with dots, Triggers table, and own-tool actions on the item page', async () => {
     const r = await rig({ before: (root) => void copyExampleTool(pathsFor(root).toolsDir) });
     const page = await settingsPage(r, '/settings/library/tools');
-    await page.waitForText('Own tools');
+    await page.waitForText('word_count');
     expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New tool')).toBeDefined();
     // The MCP servers have their own page in the Library.
     expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New MCP server')).toBeUndefined();
-    expect(items(await openMenu(page, 'tool:word_count')).map((n) => n.textContent)).toEqual(['Open', 'Share', 'Transfer', 'Archive', 'Delete']);
-    const row = page.find((n) => n.tagName === 'TD' && n.className === 'name-cell' && n.textContent.startsWith('tool:word_count'));
-    expect(row?.all().find((n) => n.getAttribute('data-state') !== null)?.getAttribute('aria-label')).toBe('Loaded.');
-    expect(items(await openMenu(page, 'tool:web_search')).map((n) => n.textContent)).toEqual(['Open']);
-    const builtIn = page.find((n) => n.tagName === 'TD' && n.className === 'name-cell' && n.textContent.startsWith('tool:web_search'));
-    expect(builtIn?.all().find((n) => n.className === 'shield-mark')?.getAttribute('aria-label')).toBe('Comes with the program');
-    expect(page.app.all().filter((n) => n.tagName === 'TH').map((n) => n.textContent).slice(0, 5)).toEqual(['Tool', 'Operations', 'Credentials', 'Missions', 'Actions']);
+    const ownTile = page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/tools/word_count');
+    expect(ownTile).toBeDefined();
+    expect(ownTile?.all().find((n) => n.getAttribute('data-state') !== null)?.getAttribute('data-state')).toBe('ready');
+    expect(ownTile?.all().find((n) => n.getAttribute('data-state') !== null)?.getAttribute('aria-label')).toBe('Ready, no mission uses it.');
+    const builtInTile = page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/tools/web_search');
+    expect(builtInTile).toBeDefined();
+    expect(builtInTile?.textContent).toContain('built in');
+    // Triggers card table sits on the Tools page.
+    expect(page.app.all().filter((n) => n.tagName === 'TH').map((n) => n.textContent)).toEqual(['Trigger', 'Missions', 'Credentials']);
 
-    // Share from the menu gives the zip file of the tool.
-    await choose(page, 'tool:word_count', 'Share');
-    await until(() => dialogs(page).length === 1, 'the dialog');
-    await inDialog(page, 'Download').fire('click');
+    // Built-in tool page shows the shield and only Access (no Share/Archive/Delete).
+    await builtInTile!.fire('click');
+    await page.waitForText('tool:web_search');
+    expect(page.find((n) => n.className === 'shield-mark')?.getAttribute('aria-label')).toBe('Comes with the program');
+    expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Delete')).toBeUndefined();
+
+    // Open own tool from grid: Share downloads zip, Delete asks for typed id.
+    await page.find((n) => n.tagName === 'A' && n.textContent === 'Back to the tools')!.fire('click');
+    await page.waitForText('word_count');
+    await page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/tools/word_count')!.fire('click');
+    await page.waitForText('Share and transfer');
+    await page.find((n) => n.tagName === 'A' && n.textContent === 'Share and transfer')!.fire('click');
+    await page.waitForText('Download the shared file');
+    await page.button('Download the shared file').fire('click');
     await page.waitForText('The browser saves word_count.tool.zip');
-    await inDialog(page, 'Close').fire('click');
 
-    // Delete from the menu asks for the typed id.
-    await choose(page, 'tool:word_count', 'Delete');
+    await page.find((n) => n.tagName === 'A' && n.textContent === 'Delete')!.fire('click');
+    await page.waitForText('Delete the tool');
+    await page.button('Delete the tool').fire('click');
     await until(() => dialogs(page).length === 1, 'the dialog');
     expect(inDialog(page, 'Delete the tool').disabled).toBe(true);
     await type(page.byId('dialog-typed-name'), 'tool:word_count');
@@ -382,7 +394,7 @@ describe('the other lists', () => {
     expect(page.text()).toContain('tools/word_count stays where it is, because library/tools/word_count exists already.');
   });
 
-  it('gives an MCP server a dot for its state, and a menu of Open, Enable or Disable, and Delete', async () => {
+  it('shows an MCP server tile with a dot for its state, and opens the broken server to delete it', async () => {
     const r = await rig();
     const paths = pathsFor(r.root);
     mkdirSync(paths.mcpServersDir, { recursive: true });
@@ -392,14 +404,15 @@ describe('the other lists', () => {
     await page.waitForText('MCP servers');
     await until(() => page.text().includes('broken'), 'the broken server');
     expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New MCP server')).toBeDefined();
-    const row = page.find((n) => n.tagName === 'TD' && n.className === 'name-cell' && n.textContent === 'broken');
-    const dot = row?.all().find((n) => n.getAttribute('data-state') !== null);
+    const tile = page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/mcp/broken');
+    const dot = tile?.all().find((n) => n.getAttribute('data-state') !== null);
     expect(dot?.getAttribute('data-state')).toBe('bad');
-    expect(dot?.getAttribute('aria-label')).toMatch(/^Its file cannot be used\./);
-    // A broken file cannot be enabled or disabled.
-    expect(items(await openMenu(page, 'broken')).map((n) => n.textContent)).toEqual(['Open', 'Delete']);
-    await menus(page)[0]!.fire('keydown', { key: 'Escape', target: items(menus(page)[0]!)[0] });
-    await choose(page, 'broken', 'Delete');
+    expect(dot?.getAttribute('aria-label')).toMatch(/^Broken:/);
+    // Open the broken server page: no Enable/Disable, Delete removes the file after typing the name.
+    await tile!.fire('click');
+    await page.waitForText('Delete the file');
+    expect(page.find((n) => n.tagName === 'BUTTON' && (n.textContent === 'Enable' || n.textContent === 'Disable'))).toBeUndefined();
+    await page.button('Delete the file').fire('click');
     await until(() => dialogs(page).length === 1, 'the dialog');
     await type(page.byId('dialog-typed-name'), 'broken');
     await inDialog(page, 'Delete the server').fire('click');

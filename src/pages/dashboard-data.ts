@@ -1,8 +1,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { Cron } from 'croner';
+import { appearanceView } from '../appearance.js';
 import type { ReadOnlyStore } from '../db/index.js';
 import type { Harness } from '../harness/index.js';
+import { accountFileNames } from '../integrations/google/accounts.js';
+import { xAccountFileNames } from '../integrations/x/accounts.js';
 import { isSystemMissionId } from '../manifest/index.js';
+import { listLibrarySkills } from '../skills/library.js';
+import { connectionFileNames } from '../tools/mcp/store.js';
 import { CRON_TRIGGER_ID } from '../triggers/index.js';
 import type { Manifest, MissionId, RunRow } from '../types.js';
 
@@ -16,8 +21,14 @@ import type { Manifest, MissionId, RunRow } from '../types.js';
 export const INDEX_MAX_LINES = 200;
 export const INDEX_MAX_BYTES = 25 * 1024;
 
-/** The longest input of an approval that the dashboard shows. */
-const APPROVAL_INPUT_CHARS = 600;
+/** The longest input of an approval that the dashboard and audit show. */
+export const APPROVAL_INPUT_CHARS = 600;
+
+/** Formats and redacts the input of a waiting approval, cut to `APPROVAL_INPUT_CHARS`. */
+export function formatApprovalInput(h: Harness, input: unknown): string {
+  const text = h.redact(JSON.stringify(input) ?? '');
+  return text.length > APPROVAL_INPUT_CHARS ? `${text.slice(0, APPROVAL_INPUT_CHARS)}…` : text;
+}
 
 export interface DashboardSource {
   harness: Harness;
@@ -175,22 +186,18 @@ export function approvalsView(src: DashboardSource) {
   const h = src.harness;
   const now = src.now().getTime();
   return {
-    approvals: h.approvals.pending().map((a) => {
-      let input = h.redact(JSON.stringify(a.input) ?? '');
-      if (input.length > APPROVAL_INPUT_CHARS) input = `${input.slice(0, APPROVAL_INPUT_CHARS)}…`;
-      return {
-        id: a.id,
-        missionId: a.missionId,
-        missionName: nameOf(h, a.missionId),
-        action: a.action,
-        toolName: a.toolName,
-        note: a.note ?? null,
-        input,
-        createdAt: a.createdAt,
-        expiresAt: a.expiresAt,
-        msLeft: Math.max(0, Date.parse(a.expiresAt) - now),
-      };
-    }),
+    approvals: h.approvals.pending().map((a) => ({
+      id: a.id,
+      missionId: a.missionId,
+      missionName: nameOf(h, a.missionId),
+      action: a.action,
+      toolName: a.toolName,
+      note: a.note ?? null,
+      input: formatApprovalInput(h, a.input),
+      createdAt: a.createdAt,
+      expiresAt: a.expiresAt,
+      msLeft: Math.max(0, Date.parse(a.expiresAt) - now),
+    })),
   };
 }
 
@@ -255,6 +262,30 @@ export function memoryView(src: DashboardSource) {
 
 // ---------------------------------------------------------------- tools and triggers
 
+/** The registered triggers with the missions that subscribe to each and the credentials each needs. */
+export async function triggersView(h: Harness) {
+  const missions = h.registry.list();
+  const present = new Map<string, boolean>();
+  async function credentials(ids: readonly string[]) {
+    const out: { id: string; present: boolean }[] = [];
+    for (const id of ids) {
+      if (!present.has(id)) present.set(id, await h.secrets.has(id));
+      out.push({ id, present: present.get(id) === true });
+    }
+    return out;
+  }
+  const triggers = [];
+  for (const id of h.catalogs.triggers.ids()) {
+    const def = h.catalogs.triggers.get(id);
+    triggers.push({
+      id,
+      missions: missions.filter((m) => m.triggers.some((t) => t.use === id)).map((m) => ({ id: m.id, name: m.name, status: m.status })),
+      credentials: await credentials(def?.credentials ?? []),
+    });
+  }
+  return triggers;
+}
+
 export async function codeView(src: DashboardSource) {
   const h = src.harness;
   const missions = h.registry.list();
@@ -280,14 +311,164 @@ export async function codeView(src: DashboardSource) {
       credentials: await credentials(def?.credentials ?? []),
     });
   }
-  const triggers = [];
-  for (const id of h.catalogs.triggers.ids()) {
-    const def = h.catalogs.triggers.get(id);
-    triggers.push({
-      id,
-      missions: users((m) => m.triggers.some((t) => t.use === id)),
-      credentials: await credentials(def?.credentials ?? []),
-    });
-  }
+  const triggers = await triggersView(h);
   return { tools, triggers };
+}
+
+// ---------------------------------------------------------------- summary (chapter 6)
+
+function memoryLevel(share: number): 'ok' | 'warn' | 'bad' {
+  if (share > 1) return 'bad';
+  if (share > 0.8) return 'warn';
+  return 'ok';
+}
+
+/**
+ * The summary data for the Dashboard cards (chapter 6).
+ * Read-only: combines the harness state, appearance, missions, approvals, runs, cost, memory and library counts.
+ */
+export async function summaryView(src: DashboardSource) {
+  const h = src.harness;
+  const now = src.now();
+  const nowMs = now.getTime();
+  const harness = harnessView(src);
+  const appearance = appearanceView(h.paths.root);
+  const code = await codeView(src);
+  const mem = memoryView(src);
+
+  const missingCredentials: { id: string; kind: 'tool' | 'trigger'; credential: string }[] = [];
+  for (const t of code.tools) {
+    for (const c of t.credentials) {
+      if (!c.present) missingCredentials.push({ id: t.id, kind: 'tool', credential: c.id });
+    }
+  }
+  for (const t of code.triggers) {
+    for (const c of t.credentials) {
+      if (!c.present) missingCredentials.push({ id: t.id, kind: 'trigger', credential: c.id });
+    }
+  }
+
+  const pending = h.approvals.pending();
+  let oldestApproval: { missionName: string; createdAt: string; waitingMs: number } | null = null;
+  for (const a of pending) {
+    const t = Date.parse(a.createdAt);
+    if (oldestApproval === null || t < Date.parse(oldestApproval.createdAt)) {
+      oldestApproval = {
+        missionName: nameOf(h, a.missionId),
+        createdAt: a.createdAt,
+        waitingMs: Math.max(0, nowMs - t),
+      };
+    }
+  }
+
+  const busy = new Set(h.status().missions.filter((m) => m.running).map((m) => m.id));
+  const listed = h.registry.list();
+  let active = 0;
+  let paused = 0;
+  let runningNow = 0;
+  let nextTimer: { missionId: string; missionName: string; at: string } | null = null;
+  for (const m of listed) {
+    if (m.status === 'active') active += 1;
+    else if (m.status === 'frozen') paused += 1;
+    if (busy.has(m.id)) runningNow += 1;
+    const at = nextTimerRun(m, now);
+    if (at !== null && (nextTimer === null || at < nextTimer.at)) {
+      nextTimer = { missionId: m.id, missionName: m.name, at };
+    }
+  }
+
+  let fullest: {
+    missionId: string;
+    missionName: string;
+    indexLines: number;
+    indexBytes: number;
+    maxLines: number;
+    maxBytes: number;
+    share: number;
+    level: 'ok' | 'warn' | 'bad';
+  } | null = null;
+  for (const m of mem.missions) {
+    const share = Math.max(m.indexLines / mem.index.maxLines, m.indexBytes / mem.index.maxBytes);
+    if (fullest === null || share > fullest.share) {
+      fullest = {
+        missionId: m.id,
+        missionName: m.name,
+        indexLines: m.indexLines,
+        indexBytes: m.indexBytes,
+        maxLines: mem.index.maxLines,
+        maxBytes: mem.index.maxBytes,
+        share,
+        level: memoryLevel(share),
+      };
+    }
+  }
+
+  const todaySince = startOfLocalDay(now, 0).toISOString();
+  const weekSince = startOfLocalDay(now, 6).toISOString();
+  const monthSince = startOfLocalDay(now, 29).toISOString();
+
+  const dbData = withStore(src, (store) => {
+    const todayRuns = store.queryRuns({ since: todaySince, limit: 50_000 });
+    const failedToday = todayRuns.filter((r) => r.status === 'failed').length;
+    const recent = store.listRuns({ limit: 6 }).map((r) => ({
+      id: r.id ?? null,
+      missionId: r.missionId,
+      missionName: nameOf(h, r.missionId),
+      startedAt: r.startedAt,
+      status: r.status,
+      failed: r.status === 'failed',
+      costUsd: r.costUsd,
+    }));
+    const cost = {
+      today: store.costSince(todaySince),
+      week: store.costSince(weekSince),
+      month: store.costSince(monthSince),
+    };
+    return { runs: { today: todayRuns.length, failedToday, recent }, cost };
+  });
+
+  const skills = listLibrarySkills(h.paths).length;
+  const mcpServers = connectionFileNames(h.paths).length;
+  const googleAccounts = accountFileNames(h.paths).length;
+  const xAccounts = xAccountFileNames(h.paths).length;
+  const accounts = googleAccounts + xAccounts;
+
+  return {
+    appearance,
+    harness,
+    attention: {
+      configError: harness.configError,
+      manifestErrors: harness.manifestErrors,
+      missedTimerRuns: harness.missedTimerRuns,
+      missingCredentials,
+      waitingApprovals: pending.length,
+    },
+    approvals: {
+      waiting: pending.length,
+      oldest: oldestApproval,
+    },
+    missions: {
+      active,
+      paused,
+      runningNow,
+      nextTimerRun: nextTimer,
+    },
+    cost: dbData.cost,
+    runs: dbData.runs,
+    memory: {
+      core: mem.core,
+      fullest,
+    },
+    library: {
+      tools: code.tools.length,
+      skills,
+      mcpServers,
+      accounts,
+      googleAccounts,
+      xAccounts,
+      defaultSurface: harness.defaultSurface,
+      telegramRunning: harness.telegramRunning,
+    },
+    now: now.toISOString(),
+  };
 }

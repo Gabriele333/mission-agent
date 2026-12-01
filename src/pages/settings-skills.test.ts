@@ -361,9 +361,12 @@ describe('the Skills page in the browser (chapter 5.4)', () => {
     const r = await rig({ before: (root) => librarySkill(root, 'tidy') });
     const m = create(r, 'news');
     const list = await page(r, '/settings/library/skills');
-    await list.waitForText('Missions with access');
-    expect(list.text()).toContain('Does tidy.');
+    await list.waitForText('tidy');
     expect(list.text()).toContain('+ New');
+    const tile = list.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/skills/tidy');
+    expect(tile).toBeDefined();
+    await tile!.fire('click');
+    await list.waitForText('Does tidy.');
     const access = await page(r, `/settings/missions/${m.id}/access`);
     await access.waitForText('Its own skills');
     const select = access.byId('access-skill-0');

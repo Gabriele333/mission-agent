@@ -31,8 +31,8 @@ export const SETTINGS_RECORDS_JS = `'use strict';
     return el('td', { className: className || '' }, typeof content === 'string' || typeof content === 'number' ? String(content) : content);
   }
 
-  function card(id, title, items) {
-    return el('section', { className: 'card', id: id }, [el('h2', { text: title })].concat(items));
+  function card(id, title, items, state) {
+    return shell.card(id, title, items, state);
   }
 
   function ms(n) {
@@ -114,8 +114,8 @@ export const SETTINGS_RECORDS_JS = `'use strict';
         el('div', { className: 'stat' }, [el('p', { className: 'stat-label', text: 'Last 7 days' }), el('p', { className: 'stat-value', text: MA.usd(d.totals.week) })]),
         el('div', { className: 'stat' }, [el('p', { className: 'stat-label', text: 'This month' }), el('p', { className: 'stat-value', text: MA.usd(d.totals.month) })]),
       ]),
-      limit ? el('div', { className: 'meter-box' }, [meter, el('p', { className: 'muted small', text: 'Today is ' + Math.round(share * 100) + '% of the cost per day limit of ' + MA.usd(limit) + '. At the limit, timers and events start no run until tomorrow.' })]) : null,
-    ]));
+      limit ? el('div', { className: 'meter-box' }, [meter, el('p', { className: 'muted small', text: 'Today is ' + Math.round(share * 100) + '% of the cost per day limit of ' + MA.usd(limit) + '.' })]) : null,
+    ], limit ? { info: 'At the limit, timers and events start no run until tomorrow.' } : null));
 
     const from = el('input', { id: 'cost-from', type: 'date', value: d.period.from });
     const to = el('input', { id: 'cost-to', type: 'date', value: d.period.to });
@@ -167,7 +167,6 @@ export const SETTINGS_RECORDS_JS = `'use strict';
     // The X accounts (§A.7): an estimate of what X bills the developer app of each account, apart from the model cost.
     if (d.x && d.x.length > 0) {
       out.push(card('cost-x', 'X accounts, this month (UTC)', [
-        el('p', { className: 'help', text: 'What X bills the developer app of each account is not part of the figures above. The agent counts the posts and users it reads and the posts it creates, and multiplies by the prices on the page of the account: this is an estimate. The developer console of X shows the real amount.' }),
         table([{ text: 'Account' }, { text: 'By mission' }, { text: 'Limit', num: true }, { text: 'Estimate', num: true }], d.x.map(function (a) {
           return el('tr', null, [
             td(shell.link('/settings/library/integrations/x/' + a.account, a.account + (a.username ? ' (@' + a.username + ')' : ''))),
@@ -176,7 +175,7 @@ export const SETTINGS_RECORDS_JS = `'use strict';
             td(MA.usd(a.estimateUsd) + (a.reached ? ' (limit reached)' : ''), 'num'),
           ]);
         })),
-      ]));
+      ], { info: 'What X bills the developer app of each account is not part of the figures above. The agent counts the posts and users it reads and the posts it creates, and multiplies by the prices on the page of the account: this is an estimate. The developer console of X shows the real amount.' }));
     }
     out.push(card('cost-not-counted', 'What these figures leave out', [
       el('ul', { className: 'facts' }, [
@@ -274,8 +273,8 @@ export const SETTINGS_RECORDS_JS = `'use strict';
       tabsOf('log'),
       card('audit-runs', 'Runs', [runFilters(runsBox, missions), runsBox]),
       card('audit-approvals', 'Approvals', [approvalsBox]),
-      card('audit-changes', 'Record of changes', [el('p', { className: 'help', text: 'Each change made in this page, and each change of a mission by the mission admin. No value of a credential is ever written here.' }), changesBox]),
-      card('audit-logfile', 'Log of the harness', [el('p', { className: 'help', text: 'The last lines of the log files of the service. A stored secret value is replaced by its id.' }), logBox]),
+      card('audit-changes', 'Record of changes', [changesBox], { info: 'Each change made in this page, and each change of a mission by the mission admin. No value of a credential is ever written here.' }),
+      card('audit-logfile', 'Log of the harness', [logBox], { info: 'The last lines of the log files of the service. A stored secret value is replaced by its id.' }),
     ]);
     drawRuns(runsBox, missions);
 
@@ -285,7 +284,17 @@ export const SETTINGS_RECORDS_JS = `'use strict';
       MA.replace(approvalsBox, [
         el('h3', { text: 'Waiting' }),
         a.data.waiting.length === 0 ? el('p', { className: 'muted', text: 'No action waits for your answer.' }) : table([{ text: 'Mission' }, { text: 'Action' }, { text: 'Asked' }, { text: 'Cancelled in' }], a.data.waiting.map(function (x) {
-          return el('tr', null, [td(x.missionName), td(el('code', { text: x.action })), td(MA.time(x.createdAt)), td(MA.duration(x.leftMs))]);
+          const hasDetails = !!(x.note || x.input);
+          const actionCell = el('div', null, [
+            el('code', { text: x.action }),
+            x.toolName ? el('div', { className: 'muted small' }, el('code', { text: x.toolName })) : null,
+            hasDetails ? el('details', { className: 'more approval-details' }, [
+              el('summary', { text: 'Details' }),
+              x.note ? el('p', { className: 'small', text: x.note }) : null,
+              x.input ? el('pre', { text: x.input }) : null,
+            ]) : null,
+          ]);
+          return el('tr', null, [td(x.missionName), td(actionCell), td(MA.time(x.createdAt)), td(MA.duration(x.leftMs))]);
         })),
         el('p', { className: 'help', text: 'You answer an approval in the chat, with its buttons.' }),
         el('h3', { text: 'Answered' }),
@@ -324,6 +333,7 @@ export const SETTINGS_RECORDS_JS = `'use strict';
       return;
     }
     const x = r.data.run;
+    if (shell.crumbs) shell.crumbs([{ text: 'Run ' + x.id + ' (' + x.missionName + ')' }]);
     const t = x.timing;
     MA.replace(node, [back, card('audit-run', 'Run ' + x.id + ' of ' + x.missionName, [
       el('p', null, [outcomeBadge(x.status), ' ' + MA.time(x.startedAt) + ', ' + ms(x.durationMs) + ', manifest version ' + x.manifestVersion + '.']),
@@ -363,11 +373,10 @@ export const SETTINGS_RECORDS_JS = `'use strict';
         ]),
       ]),
       card('health-missions', 'Answer times and failures, last 30 days', [
-        el('p', { className: 'help', text: 'An answer time runs from the arrival of a chat message to the answer sent. Runs before version 0.2.4 have no stored timing.' }),
         d.missions.length === 0 ? el('p', { className: 'muted', text: 'No run in the last 30 days.' }) : table([{ text: 'Mission' }, { text: 'Runs', num: true }, { text: 'Failed', num: true }, { text: 'Chat answers', num: true }, { text: 'Median answer', num: true }, { text: 'Slowest answer', num: true }, { text: 'Median result', num: true }], d.missions.map(function (x) {
           return el('tr', null, [td(x.name), td(String(x.runs), 'num'), td(x.failed + ' (' + Math.round(x.failureRate * 100) + '%)', 'num'), td(String(x.answers), 'num'), td(ms(x.medianAnswerMs), 'num'), td(ms(x.slowestAnswerMs), 'num'), td(ms(x.medianResultMs), 'num')]);
         })),
-      ]),
+      ], { info: 'An answer time runs from the arrival of a chat message to the answer sent. Runs before version 0.2.4 have no stored timing.' }),
       card('health-missed', 'Missed timer runs', [
         d.missedTimerRuns.length === 0 ? el('p', { className: 'muted', text: 'No timer run was missed at the last start.' }) : el('ul', { className: 'facts' }, d.missedTimerRuns.map(function (m) {
           return el('li', { text: m.missionName + ': ' + (m.countIsMinimum ? 'at least ' : '') + m.count + ' run(s) of the timer ' + m.expression + ', the last one due at ' + MA.time(m.dueAt) + '.' });
@@ -399,8 +408,13 @@ export const SETTINGS_RECORDS_JS = `'use strict';
     mount: function (node, rest, s) {
       shell = s;
       if (rest[0] === 'run' && rest[1]) drawRun(node, rest[1]);
-      else if (rest[0] === 'observability') drawHealth(node);
-      else drawLog(node);
+      else if (rest[0] === 'observability') {
+        if (shell.crumbs) shell.crumbs([{ text: 'Observability' }]);
+        drawHealth(node);
+      } else {
+        if (shell.crumbs) shell.crumbs(rest[0] === 'log' ? [{ text: 'Log' }] : []);
+        drawLog(node);
+      }
     },
   };
 })();

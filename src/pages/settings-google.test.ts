@@ -13,7 +13,7 @@ import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
-import { pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
+import { infoText, pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * The Google accounts in the Settings page (§A.6), against a real harness and the fake Google:
@@ -396,24 +396,24 @@ const SETTINGS = [COMMON_JS, SETTINGS_JS, SETTINGS_MISSIONS_JS, SETTINGS_MEMORY_
 const settingsPage = (r: PagesRig, path: string) => runPageScript(r, SETTINGS, { location: { assign: () => undefined, href: '', pathname: path } });
 
 describe('the Settings page script for Google (§A.6)', () => {
-  it('draws the card of the Integrations page with a dot and a menu for each account', async () => {
+  it('draws the Integrations icon grid with dots for each account and Connect an account', async () => {
     const r = await rig();
     await connect(r);
     await post(r, '/api/settings/google/new', { ...NEW, name: 'home', services: { gmail: 'read' } });
     const page = await settingsPage(r, '/settings/library/integrations');
-    await page.waitForText('Google accounts');
-    await until(() => page.text().includes('owner@example.com'), 'the row of the account');
-    expect(page.find((n) => n.textContent === '+ New' && n.getAttribute('aria-label') === 'New Google account')).toBeDefined();
-    const dotOf = (name: string) => page.find((n) => n.tagName === 'TD' && n.className === 'name-cell' && n.textContent === name)?.all().find((n) => n.getAttribute('data-state') !== null);
-    expect(dotOf('work')?.getAttribute('data-state')).toBe('ok');
+    await until(() => page.text().includes('owner@example.com'), 'the tile of the account');
+    const connectBtn = page.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Connect an account');
+    expect(connectBtn).toBeDefined();
+    await connectBtn!.fire('click');
+    const menuItems = page.app.all().filter((n) => n.getAttribute('role') === 'menuitem').map((n) => n.textContent);
+    expect(menuItems).toEqual(['Google account', 'X account']);
+    const tileOf = (name: string) => page.find((n) => n.tagName === 'A' && n.getAttribute('href') === `/settings/library/integrations/google/${name}`);
+    const dotOf = (name: string) => tileOf(name)?.all().find((n) => n.getAttribute('data-state') !== null);
+    expect(dotOf('work')?.getAttribute('data-state')).toBe('ready');
     expect(dotOf('home')?.getAttribute('data-state')).toBe('warn');
-    const menu = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'Actions for work');
-    await menu?.fire('click');
-    const items = page.app.all().filter((n) => n.getAttribute('role') === 'menuitem').map((n) => n.textContent);
-    expect(items).toEqual(['Open', 'Sign in again', 'Disconnect']);
-    // Only an account that is ready counts as connected.
-    expect(page.text()).toContain('1 connected, 1 not signed in');
-    expect(page.text()).not.toContain('2 connected');
+    await tileOf('work')!.fire('click');
+    await page.waitForText('Sign in again');
+    expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Disconnect')).toBeDefined();
   });
 
   it('draws the Calendar level in the form, and one block per service on the account page', async () => {
@@ -421,7 +421,7 @@ describe('the Settings page script for Google (§A.6)', () => {
     const form = await settingsPage(r, '/settings/library/integrations/google/new');
     await form.waitForText('Connect a Google account');
     expect(form.byId('google-level-calendar')).toBeDefined();
-    expect(form.text()).toContain('Turn on the Google Calendar API in your Google Cloud project first.');
+    expect(await infoText(form, 'About Google Calendar')).toContain('Turn on the Google Calendar API in your Google Cloud project first.');
     await connect(r, { ...NEW, services: { gmail: 'read', calendar: 'write' } });
     mission(r, 'diary', ['tool:calendar_work'], [{ use: 'gate:allow', for: 'action:calendar_work.get_event' }], [{ use: 'trigger:calendar.changed', account: 'work' }]);
     const page = await settingsPage(r, '/settings/library/integrations/google/work');
@@ -429,7 +429,7 @@ describe('the Settings page script for Google (§A.6)', () => {
     await until(() => page.text().includes('action:calendar_work.create_event'), 'the block of Google Calendar');
     expect(page.text()).toContain('tool:gmail_work');
     expect(page.text()).toContain('action:gmail_work.read_message');
-    expect(page.text()).toContain('all-day events are not given');
+    expect(await infoText(page, 'About Google Calendar triggers')).toContain('all-day events are not given');
     expect(page.text()).toContain('Missions that subscribe to its triggers: diary');
     const access = await settingsPage(r, '/settings/library/integrations/google/work/access');
     await access.waitForText('Google Calendar: tool:calendar_work');
@@ -442,10 +442,10 @@ describe('the Settings page script for Google (§A.6)', () => {
     expect(edit.text()).toContain('needs a new sign-in');
   });
 
-  it('lists the Google items in the Credentials card, with no field to type a value', async () => {
+  it('lists the Google items in the Credentials page, with no field to type a value', async () => {
     const r = await rig();
     await connect(r);
-    const page = await settingsPage(r, '/settings/library/integrations');
+    const page = await settingsPage(r, '/settings/library/integrations/credentials');
     await page.waitForText('Credentials');
     await until(() => page.text().includes(refreshTokenId('work')), 'the Google items');
     expect(page.text()).toContain('value present');
@@ -475,23 +475,23 @@ describe('the Settings page script for Google (§A.6)', () => {
     const m = mission(r, 'mail', ['tool:gmail_work'], [{ use: 'gate:allow', for: 'action:gmail_work.read_message' }]);
     const page = await settingsPage(r, '/settings/library/integrations/google/work/access');
     await page.waitForText('owner@example.com');
-    expect(page.text()).toContain('ready.');
+    expect(page.text()).toContain('Ready.');
     expect(page.button('Sign in again')).toBeDefined();
     for (const tab of ['Overview', 'Access', 'Edit', 'Disconnect']) expect(page.find((n) => n.tagName === 'A' && n.textContent === tab)).toBeDefined();
     await until(() => page.text().includes(m.name), 'the access of the mission');
     expect(page.text()).toContain('read_message');
   });
 
-  it('lists the Gmail tool under Integrations in the Tools list and in the Access tab of a mission', async () => {
+  it('lists the Gmail tool as a tile in the Tools grid and under Integrations in the Access tab of a mission', async () => {
     const r = await rig();
     await connect(r);
     const m = mission(r, 'mail', [], []);
     const tools = await settingsPage(r, '/settings/library/tools');
-    await tools.waitForText('Integrations');
-    await until(() => tools.text().includes('tool:gmail_work'), 'the row of the Gmail tool');
-    expect(tools.text()).not.toContain('tool:calendar_work');
-    const link = tools.find((n) => n.tagName === 'A' && n.textContent === 'tool:gmail_work');
-    expect(link?.getAttribute('href')).toBe('/settings/library/integrations/google/work');
+    await until(() => tools.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/google/work') !== undefined, 'the tile of the Gmail tool');
+    const link = tools.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/google/work');
+    expect(link?.textContent).toContain('Gmail');
+    expect(link?.textContent).toContain('work');
+    expect(tools.text()).not.toContain('Google Calendar');
     const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await access.waitForText('tool:gmail_work');
     const groups = access.app.all().filter((n) => n.className === 'access-group').map((n) => n.all().find((x) => x.tagName === 'H3')?.textContent);
@@ -509,15 +509,16 @@ describe('the Settings page script for Google (§A.6)', () => {
 });
 
 describe('the Calendar tool in the lists of the Settings page (§A.6)', () => {
-  it('lists the Calendar tool under Integrations in the Tools list and in the Access tab of a mission', async () => {
+  it('lists the Calendar tool as a tile in the Tools grid and under Integrations in the Access tab of a mission', async () => {
     const r = await rig();
     await connect(r, { ...NEW, services: { gmail: 'off', calendar: 'read' } });
     const m = mission(r, 'diary', [], []);
     const tools = await settingsPage(r, '/settings/library/tools');
-    await tools.waitForText('Integrations');
-    await until(() => tools.text().includes('tool:calendar_work'), 'the row of the Calendar tool');
-    expect(tools.find((n) => n.tagName === 'A' && n.textContent === 'tool:calendar_work')?.getAttribute('href')).toBe('/settings/library/integrations/google/work');
-    expect(tools.text()).not.toContain('tool:gmail_work');
+    await until(() => tools.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/google/work') !== undefined, 'the tile of the Calendar tool');
+    const tile = tools.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/integrations/google/work');
+    expect(tile?.textContent).toContain('Google Calendar');
+    expect(tile?.textContent).toContain('work');
+    expect(tools.text()).not.toContain('Gmail');
     const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await access.waitForText('tool:calendar_work');
     const set = await post(r, '/api/settings/tools/calendar_work/access', { missionId: m.id, changes: [{ action: 'action:calendar_work.list_events', state: 'allowed' }] });

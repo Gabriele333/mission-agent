@@ -12,20 +12,21 @@ The harness must be running. Then:
 mission-agent settings --root ~/agents/ada
 ```
 
-`mission-agent setup` does the same. The page opens in the browser. It has a side bar with four sections and two groups, Library and Admin:
+`mission-agent setup` does the same. The page opens in the browser. Its top bar holds a breadcrumb trail starting at Dashboard. Its side bar has two groups, Operate and Library, and an Admin item at the bottom:
 
-- Missions: add, edit, freeze, archive, share, transfer and remove missions, and set the access of each mission to the tools and to the skills of the library.
-- Memory: a map of what every mission knows, what the model of a mission sees at the start of a run, a search over all of it, and the editor. In the editor you change core memory, and add, edit, archive, restore, move, download and delete a note, and clear the memory of a mission.
-- Library, Tools: your own tools and the tools that come with the harness, with their operations, credentials, missions and state. Add your own tool from a folder or a shared file, set which missions may use which operations, set its credentials, and share, transfer, archive or remove an own tool. See [Own tools](tools.md).
-- Library, Skills: the skill library. Write a new skill, add one from a shared file, edit its text, set which missions may use it, and share or delete it. See [Skills](#skills).
-- Library, MCP servers: the MCP servers that you connected. See [MCP servers](#mcp-servers).
-- Library, Integrations: the model login, Telegram, the Google accounts and the credentials. See [Connect a Google account](#connect-a-google-account).
-- Cost center: the cost by mission, by model and by day, and a download of the runs.
-- Audit: the runs, the approvals, the record of changes, the log, and how fast and how reliable each mission is.
-- Admin, Agent: the agent name, the default surface, the core text, the paragraph about notes, how to reach the agent, pause and resume, whether the dashboard opens at a start, and a button that ends every page session.
-- Admin, Models and limits: the models, the efforts, every limit, and `keep_chat_process_ready`.
-- Admin, Computer: the service and the checks of the computer.
-- Admin, Version: the installed version, and the buttons to check for an update and install it.
+- Operate, Missions: add, edit, freeze, archive, share, transfer and remove missions, and set access to tools and library skills.
+- Operate, Memory: view a map of what every mission knows, inspect what the model sees, search notes, and edit core memory and mission notes.
+- Operate, Cost center: view cost by mission, by model and by day, and download runs as CSV.
+- Operate, Audit: inspect runs, approvals, the record of changes, harness logs, and mission answer times and failure rates.
+- Library, Tools: view built-in, own, and integration tools as an icon grid, plus a Triggers table. Add, set access, share, transfer, archive, restore, or delete own tools. See [Own tools](tools.md).
+- Library, Skills: view library skills as an icon grid. Write or import skills, edit their text, set mission access, and share or delete them. See [Skills](#skills).
+- Library, MCP servers: connect and manage MCP servers from an icon grid. See [MCP servers](#mcp-servers).
+- Library, Integrations: view and open Model login, Telegram, Google accounts, X accounts, and Credentials from an icon grid. See [Connect a Google account](#connect-a-google-account).
+- Admin (tabs at the top of the page):
+  - Agent: set the agent's logo, logo shape and light or dark theme (stored in `appearance/`), the agent name, default surface, core system prompt, notes paragraph, reach instructions, pause and resume, dashboard auto-open, and "End every page session".
+  - Models and limits: set models, efforts, `keep_chat_process_ready`, and every agent limit.
+  - Computer: install and inspect the service, and run macOS checks.
+  - Version: see the installed version, check for updates, and install a new release.
 
 Every change you make there is written to the record of changes, which the Audit section shows. No model takes part in a change.
 
@@ -101,7 +102,7 @@ mission-agent secret list --root ~/agents/ada
 
 Telegram is optional. Without it you chat in the terminal: `mission-agent chat --root ~/agents/ada`.
 
-The Telegram step of the first setup, and the Telegram card in Integrations, have three stages:
+The Telegram step of the first setup, and the Telegram page under Library, Integrations, have three stages:
 
 1. Create a bot. In Telegram, search for `@BotFather` and open the chat with the blue check mark. The page also links to it. Send `/newbot`, a name, then a user name that ends in `bot`. BotFather answers with a token.
 2. Paste the token. The page stores it in the macOS Keychain and checks the bot with Telegram at once. To store it from a terminal instead: `mission-agent secret set credential:telegram.bot_token --root ~/agents/ada`.
@@ -155,7 +156,7 @@ When no credential is missing, the agent starts the server once and reads its to
 - Edit: change the command, its arguments and its variables, or the address and its headers. A change of the command, its arguments or the address sets every mark back to `change`.
 - Delete: type the name of the server. The page refuses while a mission lists it, unless you choose to remove it from those missions too.
 
-You can also disable a server and enable it again, on its page or from the menu of its row. A mission that lists a disabled server does not start a run.
+You can also disable a server and enable it again on its page. A mission that lists a disabled server does not start a run.
 
 A change applies at once, with no restart. The next run uses it, and a run in progress uses the new list from its next call. A server that cannot start in a run leaves the run without its tools, and the page of the server shows the error.
 
@@ -186,7 +187,7 @@ A Desktop app client accepts the return address of the agent on any port of `127
 ### Add the account
 
 1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`. The sign-in needs the same address that Google sends the browser back to.
-2. On the page Library, Integrations, press "+ New" on the card Google accounts.
+2. On the page Library, Integrations, press "Connect an account" and choose "Google account", or open the Google placeholder tile when no Google account is connected yet.
 3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. Its tools will be `tool:gmail_work`, `tool:calendar_work` and `tool:drive_work`.
 4. Paste the client id and the client secret. The secret goes to the macOS Keychain. Google's page says that a "Desktop app" client may work without it. Paste it anyway: when the sign-in fails at its last step, a missing secret is the first thing to check.
 5. Choose the level of each service. At least one must be on.
@@ -213,7 +214,7 @@ A folder covers everything below it, sub-folders included. A file with two paren
 
 ### Give a mission access
 
-The Gmail tool, the Google Calendar tool and the Google Drive tool appear in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+The Gmail tool, the Google Calendar tool and the Google Drive tool appear as tiles in the Tools grid and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
 
 The tool reads mail with these operations: `search`, `read_message`, `read_thread`, `list_labels` and `save_attachment`, which saves an attachment in the mission's `data/` folder. With Read and write, it also has `create_draft`, `send`, `modify_labels`, `trash` and `untrash`. A mail that the tool sends can attach files of the mission's `data/` folder, at most 3 MB in all.
 
@@ -311,7 +312,7 @@ The agent renews the request to Gmail once a day. When push works, it still chec
 
 Each account is a file in `library/integrations/google/` in the root folder. A mission that you share names the accounts it uses, but never holds one. When you add such a mission, the page asks which account here takes the place of each one, or none. The choice covers every service. A tool of a service that the chosen account has off is left out, with its subscriptions. A shared mission never holds the folders of a Drive tool, nor a subscription to `trigger:drive.changed`. Such a mission arrives with no folder: give it folders in its Access tab, then add the subscription.
 
-`mission-agent secret list` and the Credentials card on the page Integrations list the Keychain items of each account, its refresh token and its client secret, with whether a value is present. They never show a value. Only the sign-in writes the refresh token.
+`mission-agent secret list` and the Credentials page under Library, Integrations list the Keychain items of each account, its refresh token and its client secret, with whether a value is present. They never show a value. Only the sign-in writes the refresh token.
 
 ## Connect an X account
 
@@ -335,7 +336,7 @@ The agent keeps its port across restarts. When another program holds that port a
 ### Add the account
 
 1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`.
-2. On the page Library, Integrations, press "+ New" on the card X accounts.
+2. On the page Library, Integrations, press "Connect an account" and choose "X account", or open the X placeholder tile when no X account is connected yet.
 3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `news`. Its tool will be `tool:x_posts_news`.
 4. Paste the client id, and the client secret when the app has one. The secret goes to the macOS Keychain.
 5. Choose the level:
@@ -370,7 +371,7 @@ When a call would pass the limit, the agent makes no call and tells you once in 
 
 ### Give a mission access
 
-The tool appears in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+The tool appears as a tile in the Tools grid and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
 
 The tool reads with `search`, `get_post`, `get_user`, `user_posts`, `mentions`, `home_timeline` and `bookmarks`. With Read and write, it also has `post`, `reply`, `delete_post`, `like`, `unlike`, `repost`, `undo_repost`, `bookmark` and `remove_bookmark`. `delete_post` deletes only a post of this account.
 
@@ -400,7 +401,7 @@ The mission must have the tool of the account with `get_post` on. The run receiv
 
 Each account is a file in `library/integrations/x/` in the root folder. A mission that you share names the X accounts it uses, but never holds one. When you add such a mission, the page asks which X account here takes the place of each one, or none.
 
-`mission-agent secret list` and the Credentials card list the Keychain items of each account, with whether a value is present, never a value.
+`mission-agent secret list` and the Credentials page under Library, Integrations list the Keychain items of each account, with whether a value is present, never a value.
 
 ## Missions
 

@@ -1,6 +1,6 @@
 {
   "name": "mission-agent",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "description": "A mission-driven open source agent harness",
   "license": "MIT",
   "type": "module",
