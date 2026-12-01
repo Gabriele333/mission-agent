@@ -12,6 +12,7 @@ import {
 import { CODE_ONLY_SYSTEM_IDS, displayName } from '../manifest/ids.js';
 import { alwaysAsks } from '../safety/index.js';
 import type { Manifest, MissionId, ToolOperation } from '../types.js';
+import { driveAccountOf, folderAccess, folderChanges, folderSourceOf, isFolderKey, settingsFolders, settingsOf, type FolderLevel } from '../integrations/google/index.js';
 
 /**
  * The access of the missions to the tools of the library, for the Settings page (§D.3, chapter
@@ -156,4 +157,95 @@ export async function applyAccess(h: Harness, missionId: MissionId, toolId: stri
     await h.missions.changed().catch(() => undefined);
   }
   return { manifest: edited, changes: lines, added, removed };
+}
+
+// ------------------------------------------------------------ the folders of a Drive tool
+
+/** One folder in the Folders block of a Drive tool (§A.6): the mission's level, and the level that applies now. */
+export interface FolderRow {
+  key: string;
+  /** The name of the folder in Drive, as Google gave it when the user added it. Empty for a folder the account no longer has. */
+  name: string;
+  /** The highest level that the account allows on this folder now: off when the account no longer has it. */
+  allowed: FolderLevel | 'off';
+  /** The level that the manifest gives. */
+  mission: FolderLevel | 'off';
+  /** The level that applies now: the lower of the two. */
+  applies: FolderLevel | 'off';
+  why: string | null;
+}
+
+/**
+ * The Folders block of a Drive tool for one mission: one row for each folder of the account, and one
+ * for each folder that the manifest names and the account no longer has. Null for a tool that takes
+ * no folders.
+ */
+export function foldersFor(h: Harness, m: Manifest, toolId: string): FolderRow[] | null {
+  const account = driveAccountOf(toolId);
+  if (account === undefined) return null;
+  const a = h.google.integration.manager.get(account);
+  const source = folderSourceOf(a);
+  const settings = m.toolSettings?.[toolId];
+  const access = new Map(folderAccess(source, settings).map((x) => [x.key, x]));
+  const rows: FolderRow[] = (source?.folders ?? []).map((f) => {
+    const x = access.get(f.key);
+    const allowed: FolderLevel | 'off' = source?.serviceLevel === 'off' ? 'off' : source?.serviceLevel === 'write' ? f.level : 'read';
+    return { key: f.key, name: f.name, allowed, mission: x?.missionLevel ?? 'off', applies: x?.level ?? 'off', why: x?.why ?? null };
+  });
+  for (const [key, x] of access) {
+    if (rows.some((r) => r.key === key)) continue;
+    rows.push({ key, name: '', allowed: 'off', mission: x.missionLevel, applies: 'off', why: x.why });
+  }
+  return rows;
+}
+
+/** Checks the folders of a request: a mapping of folder keys to off, read or write. */
+export function parseFolders(raw: unknown): Record<string, FolderLevel | 'off'> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new AccessError('The body must give "folders": a mapping of folder keys to off, read or write.');
+  const out: Record<string, FolderLevel | 'off'> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isFolderKey(k)) throw new AccessError(`"${k}" is not a folder key.`);
+    if (v !== 'off' && v !== 'read' && v !== 'write') throw new AccessError(`The folder ${k} must be off, read or write.`);
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Sets the folders of one mission for one Drive tool (§A.6). Only the keys given change. A folder
+ * set to off leaves the manifest. The registry checks that each new or raised folder is one of the
+ * account, at a level that the account allows. The change applies at the next call of the tool,
+ * also in a run in progress. Throws an AccessError, or the error of the registry, and changes
+ * nothing then.
+ */
+export async function applyFolders(h: Harness, missionId: MissionId, toolId: string, wanted: Readonly<Record<string, FolderLevel | 'off'>>, section: string): Promise<{ manifest: Manifest; changes: string[] }> {
+  const m = h.registry.get(missionId);
+  if (m === undefined) throw new AccessError(`There is no loaded mission with the id ${missionId}.`);
+  if (driveAccountOf(toolId) === undefined) throw new AccessError(`${toolId} takes no folders.`);
+  const locked = accessLocked(h, m, toolId);
+  if (locked !== null) throw new AccessError(`${displayName(m)}: ${locked}`);
+  if (!m.tools.includes(toolId)) throw new AccessError(`${displayName(m)} does not have ${toolId}. Switch on one of its operations first, then give it folders.`);
+  const before = m.toolSettings?.[toolId];
+  const folders = settingsFolders(before);
+  for (const [k, v] of Object.entries(wanted)) {
+    if (v === 'off') folders.delete(k);
+    else folders.set(k, v);
+  }
+  const after = settingsOf(folders);
+  const toolSettings = { ...(m.toolSettings ?? {}) };
+  if (after === undefined) delete toolSettings[toolId];
+  else toolSettings[toolId] = after;
+  const edited = h.registry.edit(m.id, { toolSettings }, { systemFile: true });
+  const changes = folderChanges(before, edited.toolSettings?.[toolId]);
+  if (edited.version !== m.version) {
+    h.recordChange({
+      source: 'settings',
+      section,
+      action: 'access',
+      target: m.id,
+      summary: `Changed the folders of ${displayName(edited)} for ${toolId}: ${changes.join(', ')}. Now version ${edited.version}.`,
+    });
+    await h.missions.changed().catch(() => undefined);
+  }
+  return { manifest: edited, changes };
 }

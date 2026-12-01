@@ -529,7 +529,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     return {
       node: el('div', null, [
         el('h3', { text: 'Google accounts' }),
-        el('p', { className: 'help', text: 'The mission uses Google accounts by their name on the agent it came from. Pick an account of this agent for each one, or none. The choice applies to the Gmail and the Google Calendar tools of the account alike. A tool of a service that the chosen account does not have is left out. The access to its operations then follows the ticks below: each tool keeps the name of the file in that list.' }),
+        el('p', { className: 'help', text: 'The mission uses Google accounts by their name on the agent it came from. Pick an account of this agent for each one, or none. The choice applies to the Gmail, Google Calendar and Google Drive tools of the account alike. A tool of a service that the chosen account does not have is left out. The access to its operations then follows the ticks below: each tool keeps the name of the file in that list.' }),
+        p.driveNote ? el('div', { className: 'banner warn', id: 'import-drive-note', attrs: { role: 'note' } }, el('span', { text: p.driveNote })) : null,
         g.here.length === 0 ? el('p', { className: 'muted', text: 'This agent has no signed-in Google account with a service on. Connect one in Library, Integrations, then add the mission again, or add it without.' }) : null,
       ].concat(selects.map(function (x) { return x.node; }))),
       chosen: function () { return selects.map(function (x) { return x.name + ':' + x.select.value; }).join(','); },
@@ -1005,6 +1006,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
 
   const KIND_TITLES = { builtin: 'Built-in tools', own: 'Own tools', mcp: 'MCP servers', integration: 'Integrations' };
   const ACCESS_HELP = 'Each operation of a tool is Off, Ask or Allowed for this mission. Off: the mission cannot use it. Ask: it waits for your approval each time. Allowed: it runs with no approval. A command and an action of the mission registry always ask, so Allowed is not offered for them.';
+  const FOLDER_WORDS = { off: 'Off', read: 'Read', write: 'Read and write' };
+  const FOLDER_HELP = 'The tool reaches only the folders given here, and what is inside them. Google gives the account access to the whole Drive: this limit is kept by this agent, on every call, not by Google. A file outside these folders looks to the mission like a file that does not exist.';
   const SHORTCUT_BUTTONS = [['reads', 'All reads on'], ['changes-ask', 'All on, changes ask'], ['off', 'All off']];
 
   /** A part of an id that an element id may hold. */
@@ -1140,6 +1143,46 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       ]);
     }
 
+    /**
+     * The Folders block of a Drive tool (§A.6): each folder of the account with Off, Read or Read and
+     * write for this mission. Read and write is offered only where the account allows it. Each change
+     * is saved at once and applies to the next call of the tool, also in a run in progress.
+     */
+    function foldersBlock(t, locked) {
+      if (!t.folders) return null;
+      const rows = t.folders.map(function (f) {
+        const key = idPart(t.id) + '-' + idPart(f.key);
+        const levels = f.allowed === 'write' ? ['off', 'read', 'write'] : f.allowed === 'read' ? ['off', 'read'] : ['off'];
+        if (levels.indexOf(f.mission) < 0) levels.push(f.mission);
+        const select = el('select', { id: 'folder-' + key, disabled: locked || !t.listed, attrs: { 'aria-label': 'Level of ' + m.displayName + ' on the folder ' + f.key } },
+          levels.map(function (l) { return el('option', { value: l, text: FOLDER_WORDS[l], selected: f.mission === l }); }));
+        select.addEventListener('change', async function () {
+          const folders = {};
+          folders[f.key] = select.value;
+          const res = await MA.api('POST', '/api/settings/missions/' + m.id + '/folders', { toolId: t.id, folders: folders });
+          if (!res.ok) {
+            const fail = failText(res);
+            return showAccess(body, d, access, { kind: 'bad', text: fail.text, list: fail.list }, skills);
+          }
+          const text = res.data.unchanged ? 'Nothing changed for the folders of ' + t.id + '.' : 'Saved the folders of ' + t.id + ': ' + res.data.changes.join(', ') + '. It applies to the next call of the tool, also in a run in progress.';
+          showAccess(body, d, res.data.access, { kind: 'ok', text: text }, res.data.skills || skills);
+        });
+        const note = f.allowed === 'off' ? 'The account no longer has this folder: the mission reaches nothing in it.' : f.why ? 'Now ' + FOLDER_WORDS[f.applies] + ': ' + f.why + '.' : '';
+        return el('tr', null, [
+          td([el('label', { htmlFor: 'folder-' + key }, el('strong', { text: f.key })), f.name ? el('div', { className: 'muted small cell-text', text: f.name }) : null]),
+          td(el('span', { className: 'cell-text', text: 'The account allows ' + FOLDER_WORDS[f.allowed] + '.' + (note ? ' ' + note : '') })),
+          td(select),
+        ]);
+      });
+      return el('div', { className: 'access-folders', id: 'access-folders-' + idPart(t.id) }, [
+        el('h5', { text: 'Folders' }),
+        el('p', { className: 'help', text: FOLDER_HELP }),
+        !t.listed ? el('p', { className: 'help', text: 'Switch on an operation of the tool first, then give the mission folders.' }) : null,
+        rows.length === 0 ? el('p', { className: 'muted', text: 'The account lists no folder. Add folders on the page of the account, in Edit.' })
+          : ui.listTable([{ text: 'Folder' }, { text: 'The account' }, { text: 'This mission' }], rows),
+      ]);
+    }
+
     function toolCard(t) {
       const locked = access.locked !== null || t.locked !== null;
       const name = t.link ? shell.link(t.link, t.id, 'strong-link') : el('strong', { text: t.id });
@@ -1154,6 +1197,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         shortcuts,
         t.operations.length === 0 ? el('p', { className: 'muted', text: 'The tool declares no operation.' })
           : ui.listTable([{ text: 'Operation' }, { text: 'What it does' }, { text: 'Access' }], t.operations.map(function (o) { return operationRow(t, o); })),
+        foldersBlock(t, locked),
       ]);
     }
 

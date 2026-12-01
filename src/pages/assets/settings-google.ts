@@ -147,7 +147,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     MA.replace(node, shell.card('part-google', 'Google accounts', [
       unknown,
       messageNode(),
-      el('p', { className: 'help', text: 'A Google account gives missions a Gmail tool and a Google Calendar tool, and the triggers for new mail and for calendar events. You sign in with your own sign-in app (OAuth client) of Google Cloud, so the access goes from Google to this computer only. Nothing is on until you set the access of a mission on the page of the account.' }),
+      el('p', { className: 'help', text: 'A Google account gives missions a Gmail tool, a Google Calendar tool and a Google Drive tool, and the triggers for new mail, for calendar events and for changed files. You sign in with your own sign-in app (OAuth client) of Google Cloud, so the access goes from Google to this computer only. Nothing is on until you set the access of a mission on the page of the account.' }),
       list.length === 0 ? el('p', { className: 'muted', text: 'No Google account is connected.' })
         : u.listTable([{ text: 'Account' }, { text: 'Address' }, { text: 'Services' }, { text: 'Missions' }, { menu: true }], rows),
     ], { kind: list.length === 0 ? '' : bad > 0 ? 'bad' : waiting > 0 ? 'warn' : 'ok', text: list.length === 0 ? '' : label, action: plus() }));
@@ -165,7 +165,8 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       selects[s.id] = select;
       return el('div', { className: 'field' }, [el('label', { htmlFor: select.id, text: s.title }), select,
         s.id === 'gmail' ? el('p', { className: 'help', text: 'Read only lets missions search and read mail. Read and write also lets them save drafts, send, change labels and move mail to the trash. Nothing deletes mail for good.' }) : null,
-        s.id === 'calendar' ? el('p', { className: 'help', text: 'Read only lets missions list calendars and events, read an event and see free and busy times. Read and write also lets them create, change and delete events and answer invitations. An event with attendees can make Google send mail from this account. Turn on the Google Calendar API in your Google Cloud project first.' }) : null]);
+        s.id === 'calendar' ? el('p', { className: 'help', text: 'Read only lets missions list calendars and events, read an event and see free and busy times. Read and write also lets them create, change and delete events and answer invitations. An event with attendees can make Google send mail from this account. Turn on the Google Calendar API in your Google Cloud project first.' }) : null,
+        s.id === 'drive' ? el('p', { className: 'help', text: 'Read only lets missions list, search, read and download files. Read and write also lets them create and update files, create folders, rename, move, share with one person, and move to the trash. Nothing deletes a file for good. Google gives access to the whole Drive: missions reach only the folders that you list on the page of the account, and this agent keeps that limit, not Google. Turn on the Google Drive API in your Google Cloud project first.' }) : null]);
     });
     if (a && a.signedInAt) nodes.push(el('p', { className: 'help', text: 'This account is signed in. A service that you turn on here, or a higher level, needs a new sign-in before it works: save, then press Sign in again.' }));
     return { nodes: nodes, read: function () { const o = {}; Object.keys(selects).forEach(function (k) { o[k] = selects[k].value; }); return o; } };
@@ -216,7 +217,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       el('p', { className: 'help', text: 'You need a sign-in app (OAuth client) in your own Google Cloud project. The steps are in docs/configure.md, "Connect a Google account". Choose the type "Desktop app". Google then accepts the return address of this agent on any port.' }),
       el('p', { className: 'help' }, ['The return address of this agent: ', el('code', { text: r.data.redirectUri || '(not known yet)' }), '. A client of the type "Web application" needs exactly this address in its list of return addresses, and its client secret.']),
       el('div', { className: 'field' }, [el('label', { htmlFor: name.id, text: 'A name for the account' }), name,
-        el('p', { className: 'help', text: 'Lowercase letters, digits and underscores, starting with a letter, at most ' + r.data.maxNameChars + ' characters. Its tools get the ids tool:gmail_ and tool:calendar_ followed by this name.' })]),
+        el('p', { className: 'help', text: 'Lowercase letters, digits and underscores, starting with a letter, at most ' + r.data.maxNameChars + ' characters. Its tools get the ids tool:gmail_, tool:calendar_ and tool:drive_ followed by this name.' })]),
       el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
       el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret (optional)' }), secret,
         el('p', { className: 'help', text: 'It goes to the macOS Keychain. No file holds it, and the page never shows it.' })]),
@@ -252,7 +253,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
     })).concat([
       el('li', { text: 'Services: ' + servicesText(a) + '.' }),
       el('li', { text: a.signedInAt ? 'Signed in ' + MA.time(a.signedInAt) + '.' : 'Never signed in.' }),
-      el('li', { text: 'Checks for new mail and calendar changes every ' + a.checkSeconds + ' seconds' + (a.push.enabled && a.push.setUpAt && !a.push.error ? ', and for new mail every 10 minutes while real-time push works.' : '.') }),
+      el('li', { text: 'Checks for new mail, calendar changes and Drive changes every ' + a.checkSeconds + ' seconds' + (a.push.enabled && a.push.setUpAt && !a.push.error ? ', and for new mail every 10 minutes while real-time push works.' : '.') }),
       el('li', null, ['The return address of the sign-in: ', el('code', { text: d.redirectUri || '(not known yet)' })]),
     ]);
     const missing = (a.services || []).filter(function (s) { return s.level !== 'off' && s.missing.length > 0 && a.scopes; });
@@ -301,7 +302,92 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       ops: 'An invitation is written by other people: the tool marks the title, the description and the location of an event as data from a calendar. Creating or changing an event with attendees can make Google send mail from this account, so these operations should stay on Ask.',
       triggers: 'A mission subscribes with trigger:calendar.changed (an event is created, changed or cancelled) or trigger:calendar.starting (an event is about to start; all-day events are not given), and the parameter account: NAME. It also needs the operation get_event set to Ask or Allowed.',
     },
+    drive: {
+      ops: 'The tool reaches only the folders that a mission is given, and what is inside them. Google gives the account access to the whole Drive: this agent keeps the limit, on every call. Files are written by other people: the tool marks names and text as data from a file. share gives a person access through Google, outside this agent, so it should stay on Ask.',
+      triggers: 'A mission subscribes with trigger:drive.changed and the parameters account: NAME and folder: the key of a folder. It also needs the operation get_file set to Ask or Allowed, and that folder among its folders.',
+    },
   };
+
+  const FOLDER_WORDS = { off: 'Off', read: 'Read', write: 'Read and write' };
+
+  /** The folders of Google Drive of an account on the Overview tab. */
+  function folderFacts(a) {
+    const list = a.driveFolders || [];
+    if (list.length === 0) return el('p', { className: 'muted', text: 'The account lists no folder of Google Drive, so the tool reaches no file. Add folders in Edit.' });
+    return ui().listTable([{ text: 'Key' }, { text: 'Folder in Drive' }, { text: 'Level' }, { text: 'Missions' }], list.map(function (f) {
+      return el('tr', null, [
+        ui().td(el('code', { text: f.key })),
+        ui().td(el('span', { className: 'cell-text', text: f.name + (f.driveId ? ' (shared drive)' : '') })),
+        ui().td(FOLDER_WORDS[f.applies] + (f.applies !== f.level ? ' (Drive is read only)' : '')),
+        ui().td(f.missions.length === 0 ? el('span', { className: 'muted', text: 'none' }) : f.missions.map(function (m) { return m.name + (m.level ? ' ' + FOLDER_WORDS[m.level] : '') + (m.subscribes ? ', watches changes' : ''); }).join('; ')),
+      ]);
+    }));
+  }
+
+  /**
+   * The list of folders of Google Drive in Edit (§A.6): add a folder by its link or id, with a key
+   * and a level, change the level of one, or remove one. The agent reads the folder from Google when
+   * it is added, so the account must be signed in.
+   */
+  function folderEditor(a, redraw) {
+    const drive = (a.services.find(function (s) { return s.id === 'drive'; }) || {}).level || 'off';
+    if (drive === 'off') return null;
+    const result = el('div');
+    const fail = function (x) { MA.replace(result, errorNode(x)); };
+    const send = async function (path, body, again) {
+      const x = await MA.api('POST', '/api/settings/google/' + a.name + '/drive-folders/' + path, body);
+      if (!x.ok && x.status === 409 && x.data && x.data.needsConfirm) {
+        const yes = await ui().confirmDialog('Save the change?', MA.errorText(x), 'Save', true);
+        if (yes) return again();
+        return null;
+      }
+      if (!x.ok) { fail(x); return null; }
+      return x;
+    };
+    const rows = (a.driveFolders || []).map(function (f, i) {
+      const levels = drive === 'write' ? ['read', 'write'] : ['read'];
+      if (levels.indexOf(f.level) < 0) levels.push(f.level);
+      const select = el('select', { id: 'google-folder-level-' + i, attrs: { 'aria-label': 'Level of the folder ' + f.key } }, levels.map(function (l) { return el('option', { value: l, text: FOLDER_WORDS[l], selected: l === f.level }); }));
+      const setLevel = async function (confirm) {
+        const x = await send('set', { key: f.key, level: select.value, confirm: confirm }, function () { return setLevel(true); });
+        if (x && x.data) { say('ok', 'The folder ' + f.key + ' is now ' + FOLDER_WORDS[select.value] + '.' + (x.data.changed && x.data.changed.length > 0 ? ' Changed first: ' + x.data.changed.join(', ') + '.' : '')); redraw('edit'); }
+      };
+      select.addEventListener('change', function () { setLevel(false); });
+      const remove = async function (confirm) {
+        const x = await send('set', { key: f.key, level: 'off', confirm: confirm }, function () { return remove(true); });
+        if (x && x.data) { say('ok', 'The folder ' + f.key + ' is removed.' + (x.data.changed && x.data.changed.length > 0 ? ' Removed from ' + x.data.changed.join(', ') + ' first.' : '')); redraw('edit'); }
+      };
+      return el('tr', null, [
+        ui().td(el('label', { htmlFor: select.id }, el('code', { text: f.key }))),
+        ui().td(el('span', { className: 'cell-text', text: f.name + (f.driveId ? ' (shared drive)' : '') })),
+        ui().td(select),
+        ui().td(el('button', { type: 'button', className: 'secondary', text: 'Remove', attrs: { 'aria-label': 'Remove the folder ' + f.key }, on: { click: function () { remove(false); } } })),
+      ]);
+    });
+    const link = el('input', { id: 'google-folder-link', type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'https://drive.google.com/drive/folders/...' });
+    const key = el('input', { id: 'google-folder-key', type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'invoices' });
+    const level = el('select', { id: 'google-folder-new-level' }, (drive === 'write' ? ['read', 'write'] : ['read']).map(function (l) { return el('option', { value: l, text: FOLDER_WORDS[l] }); }));
+    const add = el('button', { type: 'button', text: 'Add the folder', on: { click: async function () {
+      add.disabled = true;
+      const x = await send('add', { folder: link.value.trim(), key: key.value.trim(), level: level.value }, function () { return null; });
+      add.disabled = false;
+      if (x && x.data) { say('ok', 'The folder ' + x.data.folder.key + ' (' + x.data.folder.name + ') is added. No mission has it yet: give it to a mission in Access.'); redraw('edit'); }
+    } } });
+    return shell.card('google-folders', 'Folders of Google Drive', [
+      el('p', { className: 'help', text: 'Google gives this account access to the whole Drive. This agent keeps the Drive tool to the folders listed here, and to what is inside them: it checks where each file is on every call. This limit is kept by the agent, not by Google. Each mission then gets some of these folders in its Access tab. With no folder, the tool reaches nothing.' }),
+      el('p', { className: 'help', text: 'A lower level or a removed folder applies at once to every mission. A removed folder also leaves the missions, with their subscriptions to changes in it.' }),
+      rows.length === 0 ? el('p', { className: 'muted', text: 'No folder yet.' }) : ui().listTable([{ text: 'Key' }, { text: 'Folder in Drive' }, { text: 'Level' }, { menu: true }], rows),
+      el('h3', { text: 'Add a folder' }),
+      a.signedInAt ? null : el('p', { className: 'help', text: 'Sign in first: the agent reads the folder from Google to check that it is a folder and to get its name.' }),
+      el('div', { className: 'field' }, [el('label', { htmlFor: link.id, text: 'The link of the folder, or its id' }), link,
+        el('p', { className: 'help', text: 'Open the folder in Google Drive and copy the address. A folder of a shared drive works too.' })]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: key.id, text: 'A key for the folder' }), key,
+        el('p', { className: 'help', text: 'Lowercase letters, digits and hyphens, starting with a letter. Missions name the folder by this key.' })]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: level.id, text: 'Level' }), level]),
+      result,
+      el('div', { className: 'actions' }, add),
+    ]);
+  }
 
   function drawOverview(body, a) {
     MA.replace(body, a.tools.map(function (t) {
@@ -317,6 +403,8 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
         t.operations.length === 0 ? el('p', { className: 'muted', text: t.title + ' is off for this account.' }) : ui().listTable([{ text: 'Action' }, { text: 'Effect' }], rows),
         el('p', null, ['Missions that subscribe to its triggers: ', t.subscribers.length > 0 ? t.subscribers.map(function (m) { return m.name; }).join(', ') : el('span', { className: 'muted', text: 'none' })]),
         el('p', { className: 'help', text: help.triggers.replace('NAME', a.name) }),
+        t.service === 'drive' ? el('h3', { text: 'Folders' }) : null,
+        t.service === 'drive' ? folderFacts(a) : null,
       ]);
     }));
   }
@@ -364,17 +452,17 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       redraw('edit');
     };
     const button = el('button', { type: 'button', text: 'Save the change', on: { click: function () { button.disabled = true; save(false).then(function () { button.disabled = false; }); } } });
-    MA.replace(body, shell.card('google-edit', 'Edit', [
+    MA.replace(body, [shell.card('google-edit', 'Edit', [
       el('p', { className: 'help', text: 'A service that you turn on, or a level that needs a scope that Google has not granted yet, takes effect after you sign in again. A lower level removes at once the access of the missions to the operations that go.' }),
       el('div', { className: 'field' }, [el('label', { htmlFor: clientId.id, text: 'Client id' }), clientId]),
       el('div', { className: 'field' }, [el('label', { htmlFor: secret.id, text: 'Client secret' + (a.hasClientSecret ? ' (one is in the Keychain)' : '') }), secret]),
       a.hasClientSecret ? el('p', { className: 'check-box' }, [el('label', { htmlFor: clear.id }, [clear, ' Delete the client secret from the Keychain'])]) : null,
       levels.nodes,
-      el('div', { className: 'field' }, [el('label', { htmlFor: seconds.id, text: 'Seconds between two checks for new mail and calendar changes' }), seconds]),
+      el('div', { className: 'field' }, [el('label', { htmlFor: seconds.id, text: 'Seconds between two checks for new mail, calendar changes and Drive changes' }), seconds]),
       push.nodes,
       result,
       el('div', { className: 'actions' }, button),
-    ]));
+    ]), folderEditor(a, redraw)]);
   }
 
   function drawPush(body, a, redraw) {

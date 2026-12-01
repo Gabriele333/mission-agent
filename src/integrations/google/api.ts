@@ -1,8 +1,7 @@
 /**
  * The one function that sends a request to Google (§A.6). Every other part of the Google
- * integration calls Google through it: the sign-in, the token renewal, Gmail, Pub/Sub and Google
- * Calendar. It uses
- * `fetch` and no other package.
+ * integration calls Google through it: the sign-in, the token renewal, Gmail, Pub/Sub, Google
+ * Calendar and Google Drive. It uses `fetch` and no other package.
  *
  * The test variable MISSION_AGENT_GOOGLE_API sends every Google host to a fake server on this
  * computer. It accepts only `http://127.0.0.1:<port>`. The fake server gets the host as the first
@@ -14,7 +13,7 @@
 export const GOOGLE_API_VARIABLE = 'MISSION_AGENT_GOOGLE_API';
 
 /** The hosts of Google that the harness calls. */
-/** `www.googleapis.com` serves the Calendar API, at `/calendar/v3`. */
+/** `www.googleapis.com` serves the Calendar API, at `/calendar/v3`, and the Drive API, at `/drive/v3` and `/upload/drive/v3`. */
 export const GOOGLE_HOSTS = ['accounts.google.com', 'oauth2.googleapis.com', 'gmail.googleapis.com', 'pubsub.googleapis.com', 'www.googleapis.com'] as const;
 
 export const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -23,8 +22,11 @@ export const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 export const GMAIL_BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 export const PUBSUB_BASE = 'https://pubsub.googleapis.com/v1';
 export const CALENDAR_BASE = 'https://www.googleapis.com/calendar/v3';
+export const DRIVE_BASE = 'https://www.googleapis.com/drive/v3';
+/** Files with content are created and changed here (multipart upload). */
+export const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
 /** The only paths that the harness calls on a host that serves many APIs. */
-const PATH_PREFIXES: Record<string, readonly string[]> = { 'www.googleapis.com': ['/calendar/v3/'] };
+const PATH_PREFIXES: Record<string, readonly string[]> = { 'www.googleapis.com': ['/calendar/v3/', '/drive/v3/', '/upload/drive/v3/'] };
 
 /** How long one request may take, unless the caller says otherwise. */
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -57,7 +59,7 @@ export function googleUrl(url: string, base: string | undefined = googleTestBase
   if (u.protocol !== 'https:' || !(GOOGLE_HOSTS as readonly string[]).includes(u.hostname)) {
     throw new GoogleError(0, `The address ${u.protocol}//${u.hostname} is not a Google address that the harness calls.`);
   }
-  // www.googleapis.com serves many APIs. The harness calls only the Calendar API there.
+  // www.googleapis.com serves many APIs. The harness calls only the Calendar API and the Drive API there.
   const prefix = PATH_PREFIXES[u.hostname];
   if (prefix !== undefined && !prefix.some((p) => u.pathname.startsWith(p))) {
     throw new GoogleError(0, `The address https://${u.hostname}${u.pathname.split('/').slice(0, 3).join('/')} is not a Google address that the harness calls.`);
@@ -95,6 +97,15 @@ export interface GoogleRequest {
   json?: unknown;
   /** A form body, `application/x-www-form-urlencoded`. */
   form?: Record<string, string>;
+  /** A body of another type, such as the multipart body of an upload to Drive. */
+  raw?: { contentType: string; data: Buffer };
+  /**
+   * `bytes` returns the answer as it is, `{bytes, contentType}`, such as the content of a file of
+   * Drive. Default `json`. An error answer is read as JSON either way.
+   */
+  answer?: 'json' | 'bytes';
+  /** The largest answer to read, in bytes. Default MAX_ANSWER_BYTES. A larger answer is refused. */
+  maxBytes?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -145,7 +156,7 @@ export function createGoogleCall(options: GoogleCallOptions = {}): GoogleCall {
   return async (req) => {
     const target = googleUrl(withQuery(req.url, req.query));
     const headers: Record<string, string> = { accept: 'application/json' };
-    let body: string | undefined;
+    let body: string | Uint8Array<ArrayBuffer> | undefined;
     if (req.token !== undefined) headers.authorization = `Bearer ${req.token}`;
     if (req.json !== undefined) {
       headers['content-type'] = 'application/json; charset=utf-8';
@@ -153,7 +164,11 @@ export function createGoogleCall(options: GoogleCallOptions = {}): GoogleCall {
     } else if (req.form !== undefined) {
       headers['content-type'] = 'application/x-www-form-urlencoded';
       body = new URLSearchParams(req.form).toString();
+    } else if (req.raw !== undefined) {
+      headers['content-type'] = req.raw.contentType;
+      body = new Uint8Array(req.raw.data);
     }
+    if (req.answer === 'bytes') headers.accept = '*/*';
     const timeout = AbortSignal.timeout(req.timeoutMs ?? REQUEST_TIMEOUT_MS);
     const signal = req.signal === undefined ? timeout : AbortSignal.any([timeout, req.signal]);
     let res: Response;
@@ -165,10 +180,19 @@ export function createGoogleCall(options: GoogleCallOptions = {}): GoogleCall {
       // The text of a network error never holds a token: the token is in a header.
       throw new GoogleError(0, `Google could not be reached: ${err instanceof Error ? err.message : String(err)}`);
     }
+    const max = Math.min(req.maxBytes ?? MAX_ANSWER_BYTES, MAX_ANSWER_BYTES);
     const length = Number(res.headers.get('content-length') ?? '0');
-    if (length > MAX_ANSWER_BYTES) throw new GoogleError(res.status, 'The answer of Google is too large.');
+    if (length > max) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new GoogleError(res.status, 'The answer of Google is too large.', 'tooLarge');
+    }
+    if (req.answer === 'bytes' && res.ok) {
+      const bytes = await readCapped(res, max);
+      if (bytes === undefined) throw new GoogleError(res.status, 'The answer of Google is too large.', 'tooLarge');
+      return { bytes, contentType: res.headers.get('content-type') ?? 'application/octet-stream' };
+    }
     const text = await res.text();
-    if (text.length > MAX_ANSWER_BYTES) throw new GoogleError(res.status, 'The answer of Google is too large.');
+    if (text.length > max) throw new GoogleError(res.status, 'The answer of Google is too large.', 'tooLarge');
     let parsed: unknown = {};
     if (text.trim() !== '') {
       try {
@@ -181,6 +205,25 @@ export function createGoogleCall(options: GoogleCallOptions = {}): GoogleCall {
     if (!res.ok) throw errorFrom(res.status, parsed, redact);
     return parsed;
   };
+}
+
+/** The body of an answer, or undefined when it has more than `max` bytes. It stops reading there. */
+async function readCapped(res: Response, max: number): Promise<Buffer | undefined> {
+  if (res.body === null) return Buffer.alloc(0);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
 }
 
 /** True for an error that a later try may not have, such as a rate limit or a server error. */

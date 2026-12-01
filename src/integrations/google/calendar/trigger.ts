@@ -1,6 +1,6 @@
 import type { OwnWrites } from '../own-writes.js';
 import { operationState } from '../../../manifest/access.js';
-import type { Manifest, MissionId, Subscription, TriggerContext, TriggerDefinition, TriggerEvent, TriggerInstance, TriggerPosition } from '../../../types.js';
+import type { ManifestAccess, MissionId, Subscription, TriggerContext, TriggerDefinition, TriggerEvent, TriggerInstance, TriggerPosition } from '../../../types.js';
 import { isAccountName } from '../accounts.js';
 import { CALENDAR_BASE, GoogleError } from '../api.js';
 import { oneLine } from '../gmail/text.js';
@@ -90,7 +90,7 @@ export function validateStartingParams(params: Record<string, unknown>, accountE
 }
 
 /** A subscription needs the account's Calendar tool, with get_event not off (§A.6). */
-export function checkCalendarManifest(params: Record<string, unknown>, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null {
+export function checkCalendarManifest(params: Record<string, unknown>, manifest: ManifestAccess): string | null {
   const account = String(params.account ?? '');
   const toolId = calendarToolId(account);
   if (!manifest.tools.includes(toolId)) return `needs the tool ${toolId} in "tools": the mission reads the event with it.`;

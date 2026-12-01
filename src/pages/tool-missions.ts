@@ -7,7 +7,7 @@ import { CODE_ONLY_SYSTEM_IDS, displayName } from '../manifest/ids.js';
 import type { Paths } from '../paths.js';
 import type { ToolOperation } from '../types.js';
 import { errorText } from './http.js';
-import { accessLocked, offeredTo, operationsFor, operationsOf, type AccessOperation } from './tool-access.js';
+import { accessLocked, foldersFor, offeredTo, operationsFor, operationsOf, type AccessOperation, type FolderRow } from './tool-access.js';
 
 /**
  * The missions that have a tool, for the pages of the Library (chapter 5.4, 5.5): the page of a tool
@@ -28,7 +28,7 @@ export function manifestsOnDisk(paths: Paths): { id: string; name: string; tools
     try {
       if (!lstatSync(file).isFile()) continue;
       const data = YAML.parse(readFileSync(file, 'utf8'), { maxAliasCount: 100 }) as Record<string, unknown> | null;
-      const tools = Array.isArray(data?.tools) ? (data.tools as unknown[]).filter((t): t is string => typeof t === 'string') : [];
+      const tools = Array.isArray(data?.tools) ? (data.tools as unknown[]).flatMap((t) => toolEntryId(t) ?? []) : [];
       const id = typeof data?.id === 'string' ? data.id : dir;
       out.push({ id, name: typeof data?.name === 'string' ? data.name : dir, tools, file });
     } catch {
@@ -38,8 +38,29 @@ export function manifestsOnDisk(paths: Paths): { id: string; name: string; tools
   return out;
 }
 
+/** The tool id of an entry of `tools`: a plain id, or the mapping form `{use: <id>, ...settings}` (§A.4). */
+export function toolEntryId(entry: unknown): string | undefined {
+  if (typeof entry === 'string') return entry;
+  if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) {
+    const use = (entry as Record<string, unknown>).use;
+    return typeof use === 'string' ? use : undefined;
+  }
+  return undefined;
+}
+
+/** The tool id of an item of the `tools` list of a YAML document, in either form. */
+function itemToolId(item: unknown): string | undefined {
+  if (YAML.isScalar(item)) return typeof item.value === 'string' ? item.value : undefined;
+  if (YAML.isMap(item)) {
+    const use = item.get('use');
+    return typeof use === 'string' ? use : undefined;
+  }
+  return undefined;
+}
+
 /**
- * Removes one tool id from the `tools` list of a manifest file, keeping its comments. For a manifest
+ * Removes one tool id from the `tools` list of a manifest file, keeping its comments. An entry in
+ * the mapping form goes with its settings. For a manifest
  * that the registry cannot load. The gates of `actions` go too, except a gate of an action that a
  * tool that stays in the list also declares.
  */
@@ -48,9 +69,12 @@ export function removeToolFromFile(file: string, toolId: string, actions: readon
   const tools = YAML.isMap(doc.contents) ? doc.contents.get('tools', true) : undefined;
   if (!YAML.isSeq(tools)) return false;
   const before = tools.items.length;
-  tools.items = tools.items.filter((item) => !(YAML.isScalar(item) && item.value === toolId));
+  tools.items = tools.items.filter((item) => itemToolId(item) !== toolId);
   if (tools.items.length === before) return false;
-  const kept = tools.items.flatMap((item) => (YAML.isScalar(item) && typeof item.value === 'string' ? [item.value] : []));
+  const kept = tools.items.flatMap((item) => {
+    const id = itemToolId(item);
+    return id === undefined ? [] : [id];
+  });
   const shared = new Set(kept.flatMap((t) => (operationsOf(t) ?? []).map((o) => o.action)));
   const drop = new Set(actions.filter((a) => !shared.has(a)));
   const gates = YAML.isMap(doc.contents) ? doc.contents.get('gates', true) : undefined;
@@ -101,6 +125,8 @@ export interface AccessRow {
   /** Why the page cannot change this row, or null. */
   locked: string | null;
   operations: AccessOperation[];
+  /** The Folders block of a Drive tool (§A.6), or null for a tool that takes no folders. */
+  folders: FolderRow[] | null;
 }
 
 /**
@@ -123,6 +149,7 @@ export function accessListing(h: Harness, id: string, fallback: readonly ToolOpe
       listed: m.tools.includes(id),
       locked: accessLocked(h, m, id),
       operations: operationsFor(h, m, id, ops),
+      folders: foldersFor(h, m, id),
     }));
   const notLoaded = missionsListing(h, id)
     .filter((m) => !m.loaded)

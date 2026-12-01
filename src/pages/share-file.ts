@@ -59,6 +59,8 @@ export interface ShareSource {
   path: string;
   size: number;
   source: string;
+  /** The content to share instead of the file at `source`, such as a manifest without the settings of its tools. */
+  content?: Buffer;
 }
 
 /** A shared file as it is sent: its parts in order, which add up to `bytes`. */
@@ -140,7 +142,7 @@ export function buildZipBundle(
   const sent: { path: string; size: number; sha256: string }[] = [];
   let total = 0;
   for (const f of files) {
-    const content = readFileSync(f.source);
+    const content = f.content ?? readFileSync(f.source);
     // A file can grow between the list and the read. The limit counts what is read.
     total += content.length;
     if (total > kind.maxContentBytes) return tooMuch(total);

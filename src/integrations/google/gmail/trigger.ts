@@ -1,6 +1,6 @@
 import { MAIL_PLACE, type OwnWrites } from '../own-writes.js';
 import { operationState } from '../../../manifest/access.js';
-import type { Manifest, MissionId, Subscription, TriggerContext, TriggerDefinition, TriggerEvent, TriggerInstance } from '../../../types.js';
+import type { ManifestAccess, MissionId, Subscription, TriggerContext, TriggerDefinition, TriggerEvent, TriggerInstance } from '../../../types.js';
 import { isAccountName } from '../accounts.js';
 import { GMAIL_BASE, GoogleError, PUBSUB_BASE } from '../api.js';
 import { NotSignedInError, SignInEndedError, type GoogleManager } from '../manager.js';
@@ -90,7 +90,7 @@ export function validateGmailParams(params: Record<string, unknown>, accountExis
 }
 
 /** The subscription needs the account's Gmail tool, with read_message not off (§A.6). */
-export function checkGmailManifest(params: Record<string, unknown>, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null {
+export function checkGmailManifest(params: Record<string, unknown>, manifest: ManifestAccess): string | null {
   const account = String(params.account ?? '');
   const toolId = gmailToolId(account);
   if (!manifest.tools.includes(toolId)) return `needs the tool ${toolId} in "tools": the mission reads the new mail with it.`;

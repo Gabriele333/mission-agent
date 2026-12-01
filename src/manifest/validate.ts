@@ -4,6 +4,12 @@ import { isSystemMissionId } from './ids.js';
 export interface ValidationContext {
   catalog: CodeCatalog;
   config: AgentConfig;
+  /**
+   * Set for a write: the manifest as it was before, or null for a new mission. The settings of a
+   * tool are then checked against what they may name now, such as the folders of a Drive account.
+   * At a load it is undefined, and only the form of the settings is checked.
+   */
+  before?: Manifest | null;
 }
 
 /**
@@ -49,6 +55,19 @@ export function validateManifest(m: Manifest, ctx: ValidationContext): string[] 
       problems.push(`tools[${i}] "${tool}" is reserved for ${owners}.`);
     }
   });
+
+  // The settings of a tool, such as the folders of a Drive tool (§A.4).
+  for (const [tool, settings] of Object.entries(m.toolSettings ?? {})) {
+    const i = m.tools.indexOf(tool);
+    if (i === -1 || !toolIds.has(tool)) continue;
+    const write = ctx.before === undefined ? undefined : { before: ctx.before?.toolSettings?.[tool] };
+    const found = catalog.toolSettingsProblems?.(tool, settings, write);
+    if (found === undefined) {
+      problems.push(`tools[${i}] "${tool}" takes no settings, but its entry has ${Object.keys(settings).join(', ')}. Write the plain id.`);
+      continue;
+    }
+    for (const p of found) problems.push(`tools[${i}] "${tool}": ${p}`);
+  }
 
   const seenSkills = new Set<string>();
   (m.skills ?? []).forEach((skill, i) => {

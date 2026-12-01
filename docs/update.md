@@ -197,6 +197,27 @@ A mission no longer starts itself with its own write: a mail that it sent or dra
 
 To go back to version 0.2.12, use the copy of the root folder that the update made. Without it, first set Google Calendar to Off on the page of each account, which removes the Calendar tool and its triggers from your missions. Version 0.2.12 does not load a mission that lists a Calendar tool or trigger. It also refuses an account file that names `calendar`, even with the level `off`, and the account page of version 0.2.13 writes that level each time you save an account. With the harness stopped, remove the entry `"calendar"` from `services` in each file in `library/integrations/google/`, and the comma before it, so that the file stays valid JSON.
 
+## From version 0.2.13
+
+Version 0.2.14 adds Google Drive as the third service of a Google account. Each account can give the missions a Drive tool, `tool:drive_<account>`, and a trigger, `trigger:drive.changed`. Google Drive is off for every account after the update, and every operation of its tool starts Off for every mission. See [Connect a Google account](configure.md#connect-a-google-account).
+
+To use it, turn on the Google Drive API in your Google Cloud project, choose the level of Google Drive in the tab Edit of the account, save, and press "Sign in again". Then add the folders that missions may use, in the card Folders of Google Drive of the same tab. Google's access reaches the whole Drive. The agent keeps each mission to its folders, in its own code.
+
+A mission gets folders in its Access tab. Its manifest then holds the Drive tool in a new form, with `use` and `folders`:
+
+```yaml
+tools:
+  - use: tool:drive_work
+    folders:
+      invoices: read
+```
+
+The other tools stay plain ids, and a manifest of version 0.2.13 loads as it is. `format` stays 2. The file of an account can now hold a level for `drive` and a list `driveFolders`. The trigger keeps its position in the database, in the same table as the other triggers, so the database does not change.
+
+A shared mission now has format version 6. Its manifest never holds folders, nor a subscription to `trigger:drive.changed`. A mission with a Drive tool arrives with no folder. The harness still reads the files of versions 3 to 5. You do not need to do anything.
+
+To go back to version 0.2.13, use the copy of the root folder that the update made. Version 0.2.13 refuses a manifest with an entry of the form `use` and `folders`, and does not know the Drive tool or its trigger, so such a mission does not load there. Without the copy, first set Google Drive to Off on the page of each account, which removes the Drive tool, its folders and its trigger from your missions. Then, with the harness stopped, remove the entry `"drive"` from `services` and the list `"driveFolders"` from each file in `library/integrations/google/`, with the comma before each, so that the file stays valid JSON. Version 0.2.13 does not read a shared file of format version 6.
+
 ## Repair
 
 ```

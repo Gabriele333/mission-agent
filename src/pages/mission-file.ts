@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import YAML from 'yaml';
 import type { Paths } from '../paths.js';
@@ -33,6 +33,9 @@ export { shareBytes, writeSharedFiles, type BuiltShare, type Result, type Shared
 
 export const SHARE_FORMAT = 'mission-agent.mission';
 /**
+ * Version 6 (0.2.14) never holds the settings of a tool, such as the folders of a Drive tool, nor a
+ * subscription to `trigger:drive.changed`: both name folders of an account of this agent. Its
+ * manifest has the same form as version 5 otherwise.
  * Version 5 (0.2.11) can hold the skills of the library that the manifest lists, in
  * `library-skills/<name>/`, and names them in `library_skills`.
  * Version 4 (0.2.10) is a zip file whose manifest may have `format: 2`, the access rule of §D.3.
@@ -40,9 +43,9 @@ export const SHARE_FORMAT = 'mission-agent.mission';
  * own tools (0.2.5), and version 1 holds none. Both are JSON. Versions 1 to 4 are still read, and
  * the import converts their manifest first. They hold no skill of the library.
  */
-export const SHARE_FORMAT_VERSION = 5;
+export const SHARE_FORMAT_VERSION = 6;
 /** The older versions of the zip form that are still read. */
-export const OLDER_SHARE_ZIP_VERSIONS = [3, 4] as const;
+export const OLDER_SHARE_ZIP_VERSIONS = [3, 4, 5] as const;
 /** The most bytes that the files in a shared file add up to: 64 MB. */
 export const MAX_SHARED_CONTENT_BYTES = 64 * 1024 * 1024;
 /**
@@ -195,6 +198,46 @@ export function ownToolsOf(paths: Paths, manifest: Pick<Manifest, 'tools'>): { i
   return out;
 }
 
+/** The trigger of changed files of Google Drive (drive/trigger.ts). Named here so that this file needs nothing of the Google integration. */
+const DRIVE_CHANGED_TRIGGER_ID = 'trigger:drive.changed';
+
+/**
+ * The manifest text as a shared file holds it (§5.2, §A.6), or undefined when it is shared as it is.
+ * Each tool in the mapping form becomes its plain id: its settings, such as the folders of a Drive
+ * tool, name folders of an account of this agent. A subscription to `trigger:drive.changed` goes for
+ * the same reason. The comments stay.
+ */
+export function sharedManifestText(text: string): Buffer | undefined {
+  let doc;
+  try {
+    doc = YAML.parseDocument(text);
+  } catch {
+    return undefined;
+  }
+  if (doc.errors.length > 0 || !YAML.isMap(doc.contents)) return undefined;
+  let changed = false;
+  const tools = doc.contents.get('tools', true);
+  if (YAML.isSeq(tools)) {
+    tools.items = tools.items.map((item) => {
+      if (!YAML.isMap(item)) return item;
+      const use = item.get('use');
+      if (typeof use !== 'string') return item;
+      changed = true;
+      const plain = doc.createNode(use);
+      plain.commentBefore = item.commentBefore;
+      plain.comment = item.comment;
+      return plain;
+    });
+  }
+  const triggers = doc.contents.get('triggers', true);
+  if (YAML.isSeq(triggers)) {
+    const before = triggers.items.length;
+    triggers.items = triggers.items.filter((item) => !(YAML.isMap(item) && item.get('use') === DRIVE_CHANGED_TRIGGER_ID));
+    if (triggers.items.length !== before) changed = true;
+  }
+  return changed ? Buffer.from(doc.toString()) : undefined;
+}
+
 /** The files of a mission that a shared file would hold, with their sizes and where they are. */
 export function shareSources(
   paths: Paths,
@@ -219,6 +262,10 @@ export function shareSources(
   }
   const files: ShareSource[] = found.map((p) => {
     const source = join(dir, ...p.split('/'));
+    if (p === 'manifest.yaml') {
+      const content = sharedManifestText(readFileSync(source, 'utf8'));
+      if (content !== undefined) return { path: p, size: content.length, source, content };
+    }
     return { path: p, size: lstatSync(source).size, source };
   });
   const tools = choice.tools === true ? ownToolsOf(paths, manifest) : [];

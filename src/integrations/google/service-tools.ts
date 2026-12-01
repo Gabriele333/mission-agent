@@ -1,8 +1,10 @@
 import { calendarAccountOf, calendarAction, calendarOperations, calendarToolId, CALENDAR_CHANGE_OPERATIONS } from './calendar/tool.js';
 import { CALENDAR_CHANGED_TRIGGER_ID, CALENDAR_STARTING_TRIGGER_ID } from './calendar/trigger.js';
+import { driveAccountOf, driveAction, driveOperations, driveToolId, DRIVE_CHANGE_OPERATIONS } from './drive/tool.js';
+import { DRIVE_CHANGED_TRIGGER_ID } from './drive/trigger.js';
 import { gmailAccountOf, gmailAction, gmailOperations, gmailToolId, GMAIL_CHANGE_OPERATIONS } from './gmail/tool.js';
 import { GMAIL_TRIGGER_ID } from './gmail/trigger.js';
-import { CALENDAR_SERVICE, GMAIL_SERVICE, type GoogleService } from './services.js';
+import { CALENDAR_SERVICE, DRIVE_SERVICE, GMAIL_SERVICE, type GoogleService } from './services.js';
 
 /**
  * The tool and the triggers of each service of a Google account (§A.6), in one list, so that the
@@ -48,6 +50,17 @@ export const SERVICE_TOOLS: readonly ServiceTool[] = [
     triggerIds: [CALENDAR_CHANGED_TRIGGER_ID, CALENDAR_STARTING_TRIGGER_ID],
     readOperation: 'get_event',
     triggerWords: 'calendar events',
+  },
+  {
+    service: DRIVE_SERVICE,
+    toolId: driveToolId,
+    accountOf: driveAccountOf,
+    action: driveAction,
+    operations: driveOperations,
+    changeOperations: DRIVE_CHANGE_OPERATIONS,
+    triggerIds: [DRIVE_CHANGED_TRIGGER_ID],
+    readOperation: 'get_file',
+    triggerWords: 'changed files',
   },
 ];
 

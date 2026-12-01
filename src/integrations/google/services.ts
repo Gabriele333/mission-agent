@@ -1,8 +1,8 @@
 /**
  * The services that a Google account can offer to missions (§A.6). Each service has levels, and
- * each level asks Google for its scopes. Gmail and Google Calendar are the services now. A new
- * service, such as Drive, adds one entry here, its own folder next to `gmail/` and `calendar/`, and
- * one entry in `service-tools.ts`.
+ * each level asks Google for its scopes. Gmail, Google Calendar and Google Drive are the services
+ * now. A new service adds one entry here, its own folder next to `gmail/`, `calendar/` and
+ * `drive/`, and one entry in `service-tools.ts`.
  */
 
 export const GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
@@ -21,6 +21,19 @@ export const CALENDAR_READONLY_SCOPE = 'https://www.googleapis.com/auth/calendar
 export const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 /** The whole calendar, sharing included. No level asks for it, but a grant of it covers both scopes above. */
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
+/**
+ * See and download every file of the Drive. Google accepts it for files.get, files.list,
+ * files.export, changes.getStartPageToken and changes.list. It covers the whole Drive: Google has no
+ * scope for one folder, so the harness keeps each mission to its folders in code.
+ */
+export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+/**
+ * See, change, share and delete every file of the Drive. Google accepts it for every method above,
+ * and for files.create, files.update and permissions.create. The narrower drive.file reaches only
+ * the files that the app created or that the user opened with it, so it cannot serve the folders
+ * that the user already has.
+ */
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 
 export interface ServiceLevel {
   /** `off` is always the first level, and asks for nothing. */
@@ -57,7 +70,17 @@ export const CALENDAR_SERVICE: GoogleService = {
   ],
 };
 
-export const SERVICES: readonly GoogleService[] = [GMAIL_SERVICE, CALENDAR_SERVICE];
+export const DRIVE_SERVICE: GoogleService = {
+  id: 'drive',
+  title: 'Google Drive',
+  levels: [
+    { id: 'off', label: 'Off', scopes: [] },
+    { id: 'read', label: 'Read only', scopes: [DRIVE_READONLY_SCOPE] },
+    { id: 'write', label: 'Read and write', scopes: [DRIVE_SCOPE] },
+  ],
+};
+
+export const SERVICES: readonly GoogleService[] = [GMAIL_SERVICE, CALENDAR_SERVICE, DRIVE_SERVICE];
 
 export function serviceById(id: string): GoogleService | undefined {
   return SERVICES.find((s) => s.id === id);
@@ -81,13 +104,15 @@ export function scopeName(scope: string): string {
 }
 
 /**
- * Scopes that give all that another scope gives: gmail.modify can read as gmail.readonly does, and
- * the full calendar scope gives what calendar.readonly and calendar.events give.
+ * Scopes that give all that another scope gives: gmail.modify can read as gmail.readonly does, the
+ * full calendar scope gives what calendar.readonly and calendar.events give, and drive gives what
+ * drive.readonly gives.
  */
 const WIDER: Record<string, string[]> = {
   [GMAIL_READONLY_SCOPE]: [GMAIL_MODIFY_SCOPE],
   [CALENDAR_READONLY_SCOPE]: [CALENDAR_SCOPE],
   [CALENDAR_EVENTS_SCOPE]: [CALENDAR_SCOPE],
+  [DRIVE_READONLY_SCOPE]: [DRIVE_SCOPE],
 };
 
 /** Whether a granted scope gives what a wanted scope gives. */

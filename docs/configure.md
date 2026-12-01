@@ -163,7 +163,7 @@ Each connection is a file in `library/mcp-servers/` in the root folder. A missio
 
 ## Connect a Google account
 
-A Google account gives your missions a Gmail tool, a Google Calendar tool, and triggers for new mail and for calendar events. You turn on each service with its own level. You can connect several accounts. Only you can do this, in person, on the page Library, Integrations, in the Settings page. No model can connect, change or remove an account.
+A Google account gives your missions a Gmail tool, a Google Calendar tool, a Google Drive tool, and triggers for new mail, for calendar events and for changed files. You turn on each service with its own level. You can connect several accounts. Only you can do this, in person, on the page Library, Integrations, in the Settings page. No model can connect, change or remove an account.
 
 The agent uses a sign-in app of your own, an OAuth client in your own Google Cloud project. The access then goes from Google to your computer only. Nothing is on until you give a mission access.
 
@@ -172,7 +172,7 @@ The agent uses a sign-in app of your own, an OAuth client in your own Google Clo
 Do this once, in the Google Cloud console, with the Google account that you want to connect or with another one of yours.
 
 1. Create a project, or choose one of yours.
-2. Turn on the APIs of the services you will use, in APIs and services, Library: the Gmail API for Gmail, and the Google Calendar API for Google Calendar. For real-time push of mail (below), turn on the Cloud Pub/Sub API too.
+2. Turn on the APIs of the services you will use, in APIs and services, Library: the Gmail API for Gmail, the Google Calendar API for Google Calendar, and the Google Drive API for Google Drive. For real-time push of mail (below), turn on the Cloud Pub/Sub API too.
 3. Set up the consent screen of the project, in Google Auth Platform, and choose the audience:
    - Personal, when Google offers it and only the Google account that made the project will sign in. Google asks for no review and shows no warning, and the sign-in does not end after 7 days. The choice cannot be changed later for that project.
    - Internal, when the project belongs to an organization and you only connect accounts of that organization. Google asks for no review and shows no warning.
@@ -187,20 +187,33 @@ A Desktop app client accepts the return address of the agent on any port of `127
 
 1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`. The sign-in needs the same address that Google sends the browser back to.
 2. On the page Library, Integrations, press "+ New" on the card Google accounts.
-3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. Its tools will be `tool:gmail_work` and `tool:calendar_work`.
+3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. Its tools will be `tool:gmail_work`, `tool:calendar_work` and `tool:drive_work`.
 4. Paste the client id and the client secret. The secret goes to the macOS Keychain. Google's page says that a "Desktop app" client may work without it. Paste it anyway: when the sign-in fails at its last step, a missing secret is the first thing to check.
 5. Choose the level of each service. At least one must be on.
    - Gmail: Read only, to search and read mail, or Read and write, to also save drafts, send, change labels and move mail to the trash. No level deletes mail for good.
    - Google Calendar: Read only, to list calendars and events, read an event and see free and busy times, or Read and write, to also create, change and delete events and answer invitations. Read only asks Google for `calendar.readonly`. Read and write also asks for `calendar.events`. No level asks for the right to change the calendars themselves or who they are shared with.
+   - Google Drive: Read only, to list, search, read and download files, or Read and write, to also create, change, rename, move, share and trash them. Read only asks Google for `drive.readonly`, and Read and write for `drive`. Both reach the whole Drive of the account. The agent keeps each mission to the folders that you list (below). No level deletes a file for good.
 6. Save, then press "Sign in". The browser opens the sign-in page of Google. Choose the account and allow the access. Google sends the browser back to the agent, and the page of the account opens.
 
 The sign-in stores a refresh token in the Keychain, as `credential:google_work.refresh_token`. No file holds a token. If Google granted less than you chose, the page names what is missing. Sign in again and tick every box on the page of Google.
 
-To turn on Google Calendar for an account that is already signed in, choose its level in the tab Edit of the account, save, and press "Sign in again". Google must grant the new access first. Until you sign in again, the Calendar tool refuses every call with a text that says so.
+To turn on Google Calendar for an account that is already signed in, choose its level in the tab Edit of the account, save, and press "Sign in again". Google must grant the new access first. Until you sign in again, the Calendar tool refuses every call with a text that says so. Google Drive is turned on the same way.
+
+### Choose the folders of Google Drive
+
+Google's access reaches every file of the Drive. The agent limits it to the folders that you list, in its own code, on every call. With no folder, the Drive tool reaches nothing.
+
+1. Sign in the account with Google Drive on.
+2. In the tab Edit of the account, find the card Folders of Google Drive.
+3. Paste the link of a folder, such as `https://drive.google.com/drive/folders/<id>`, or its id. Give it a key: lowercase letters, digits and hyphens, starting with a letter, at most 30 characters, such as `invoices`. Missions and triggers name the folder by this key.
+4. Choose its level: Read, or Read and write. Read and write is offered only when Google Drive is Read and write.
+5. Press "Add folder". The agent reads the folder from Google and shows its name. It refuses a file, a shortcut and a folder in the trash. A folder of a shared drive works too.
+
+A folder covers everything below it, sub-folders included. A file with two parents counts as inside when one of them is inside. You can change the level of a folder or remove it later. When missions have it, the page names them and asks first: they get the lower level, or lose the folder and their subscriptions to changes in it. Setting Google Drive to Read only makes every folder Read.
 
 ### Give a mission access
 
-The Gmail tool and the Google Calendar tool appear in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+The Gmail tool, the Google Calendar tool and the Google Drive tool appear in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
 
 The tool reads mail with these operations: `search`, `read_message`, `read_thread`, `list_labels` and `save_attachment`, which saves an attachment in the mission's `data/` folder. With Read and write, it also has `create_draft`, `send`, `modify_labels`, `trash` and `untrash`. A mail that the tool sends can attach files of the mission's `data/` folder, at most 3 MB in all.
 
@@ -209,6 +222,20 @@ Mail comes from other people, and its text can try to mislead the model. The too
 The Google Calendar tool reads with `list_calendars`, `list_events`, `get_event` and `free_busy`. With Read and write, it also has `create_event`, `update_event`, `delete_event` and `respond`, which accepts, declines or answers maybe to an invitation for this account. A calendar is named by its id, by its name, or by `primary`, which is the default. Times are in RFC 3339 with an offset, such as `2026-12-01T09:00:00+01:00`, or a date for an all-day event. Each time in a result names its time zone, which is the calendar's own unless the mission asks for another.
 
 An invitation is written by other people, like a mail. The tool marks the title, the description and the place of each event as data. An event with attendees can make Google send mail from your account. The tool sends none unless the mission asks for it, and the approval of `create_event`, `update_event`, `delete_event` and `respond` says in one line whether Google will send mail. Keep these operations on Ask.
+
+The Google Drive tool needs two things for a mission: its operations, as for any tool, and its folders. In the tab Access of the account, or in the Access tab of the mission, each mission has a block Folders under the Drive tool. Give it each folder at Off, Read, or Read and write. A mission never gets more than the folder has on the account. The mission's manifest then holds the tool in this form:
+
+```yaml
+tools:
+  - use: tool:drive_work
+    folders:
+      invoices: read
+      reports: write
+```
+
+The tool reads with `list_folders`, `list_folder`, `search`, `get_file`, `read_file`, which gives the text of a document, a spreadsheet as CSV or a text file, and `download`, which saves a file in the mission's `data/` folder. With Read and write, it also has `create_file`, `update_file`, `create_folder`, `rename`, `move`, `share`, `trash` and `untrash`. A change needs Read and write where the file is. A file outside the mission's folders gets the same answer as a file that does not exist. A change in the Access tab applies at the next call of the tool, also during a run.
+
+Files and file names can be written by anyone who can write in a shared folder. The tool marks them as data, but that does not make them safe. Keep `share` on Ask: it gives a person access in Google Drive, outside this agent, until someone removes it there. Keep the other changes on Ask too, unless you trust the mission with the folder.
 
 ### Start a mission when mail arrives
 
@@ -249,6 +276,20 @@ triggers:
 
 The run receives the event id, the calendar, the title, the start, the end, the status and the organizer. It reads the rest with `get_event`. Both triggers check at the same interval as new mail. A mission does not start itself with its own changes: an event that it created, changed, deleted or answered with its Calendar tool is not given back to it by `trigger:calendar.changed`. Other missions on the same calendar still get it, and a later change by a person is delivered as usual. The agent remembers these writes for 5 check intervals, in memory. After a restart, the first check may give a mission its own last change once. `trigger:calendar.starting` still gives the mission its own events.
 
+### Start a mission when a file changes
+
+`trigger:drive.changed` starts a run for each file that is added, changed, renamed, moved in or put in the trash inside one folder of the account. It takes `account` and `folder`, the key of a folder, which are required, and `name_contains`, a text that the file name must contain. The mission must have the Drive tool of the account with `get_file` on, and the folder among its folders.
+
+```yaml
+triggers:
+  - use: trigger:drive.changed
+    account: work
+    folder: invoices
+    name_contains: invoice        # optional
+```
+
+The run receives the file id, the name, the type, the time of the change, who changed it and whether it is in the trash. It reads the file with the tool. The trigger checks at the same interval as new mail. At its first start it delivers nothing that was there before. If Google no longer accepts the saved position, the trigger starts again from now, and the mission gets a notice that changes may have been missed. One check delivers at most 50 changes. A file that the mission itself created or changed does not start it.
+
 ### Real-time push
 
 With push, Google tells the agent within seconds when mail arrives, through the Pub/Sub service of your project. Push is new in this version and has not been confirmed with a real Google account.
@@ -268,7 +309,7 @@ The agent renews the request to Gmail once a day. When push works, it still chec
 - A lower level of a service removes the access of the missions to the operations that go. The page asks first. A higher level takes effect after you sign in again.
 - Disconnect asks you to type the name of the account. The page names the missions that use it, and can remove the account from them. The agent asks Google to revoke its access, then deletes the token and the client secret from the Keychain and the file of the account. If Google does not confirm the revoke, remove the access in the security settings of your Google account.
 
-Each account is a file in `library/integrations/google/` in the root folder. A mission that you share names the accounts it uses, but never holds one. When you add such a mission, the page asks which account here takes the place of each one, or none. The choice covers both services. A tool of a service that the chosen account has off is left out, with its subscriptions.
+Each account is a file in `library/integrations/google/` in the root folder. A mission that you share names the accounts it uses, but never holds one. When you add such a mission, the page asks which account here takes the place of each one, or none. The choice covers every service. A tool of a service that the chosen account has off is left out, with its subscriptions. A shared mission never holds the folders of a Drive tool, nor a subscription to `trigger:drive.changed`. Such a mission arrives with no folder: give it folders in its Access tab, then add the subscription.
 
 `mission-agent secret list` and the Credentials card on the page Integrations list the Keychain items of each account, its refresh token and its client secret, with whether a value is present. They never show a value. Only the sign-in writes the refresh token.
 

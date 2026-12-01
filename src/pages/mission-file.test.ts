@@ -106,7 +106,7 @@ describe('the shared file of a mission (§5.2)', () => {
     if (!all.ok) throw new Error(all.error);
     expect(all.value.files.map((f) => f.path).sort()).toEqual(['data/cache/x.json', 'manifest.yaml', 'memory/MEMORY.md', 'memory/a.md', 'skills/brief/SKILL.md']);
     const parsed = descriptorOf(shareBytes(all.value));
-    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 5, program_version: '0.2.4' });
+    expect(parsed).toMatchObject({ format: SHARE_FORMAT, format_version: 6, program_version: '0.2.4' });
     expect(parsed.contains).toEqual({ manifest: true, skills: true, memory: true, data: true, tools: false, library_skills: false });
   });
 
@@ -199,7 +199,7 @@ describe('the shared file of a mission (§5.2)', () => {
     });
     expect(readShareFile('{"format":"other"}')).toEqual({ ok: false, error: expect.stringContaining('format') });
     const newer = JSON.stringify({ ...JSON.parse(file([entry('manifest.yaml', MANIFEST)])), format_version: 3 });
-    expect(readShareFile(newer)).toEqual({ ok: false, error: expect.stringContaining('format version 3. This program reads version 1 and 2 of the JSON form, and version 3, 4 and 5 as a zip file.') });
+    expect(readShareFile(newer)).toEqual({ ok: false, error: expect.stringContaining('format version 3. This program reads version 1 and 2 of the JSON form, and version 3, 4, 5 and 6 as a zip file.') });
     expect(readShareFile('not json')).toEqual({ ok: false, error: expect.stringContaining('not JSON') });
     expect(readShareFile(42)).toEqual({ ok: false, error: expect.stringContaining('format') });
   });

@@ -36,9 +36,12 @@ describe('the one function that calls Google', () => {
     expect(googleUrl('https://gmail.googleapis.com/gmail/v1/users/me/profile?x=1', 'http://127.0.0.1:9')).toBe('http://127.0.0.1:9/gmail.googleapis.com/gmail/v1/users/me/profile?x=1');
     expect(() => googleUrl('https://example.com/x', undefined)).toThrow(GoogleError);
     expect(() => googleUrl('http://gmail.googleapis.com/x', undefined)).toThrow(GoogleError);
-    // www.googleapis.com serves many APIs: only the Calendar API is called there.
+    // www.googleapis.com serves many APIs: only the Calendar API and the Drive API are called there.
     expect(googleUrl('https://www.googleapis.com/calendar/v3/users/me/calendarList', 'http://127.0.0.1:9')).toBe('http://127.0.0.1:9/www.googleapis.com/calendar/v3/users/me/calendarList');
-    expect(() => googleUrl('https://www.googleapis.com/drive/v3/files', undefined)).toThrow('is not a Google address that the harness calls');
+    expect(googleUrl('https://www.googleapis.com/drive/v3/files', 'http://127.0.0.1:9')).toBe('http://127.0.0.1:9/www.googleapis.com/drive/v3/files');
+    expect(googleUrl('https://www.googleapis.com/upload/drive/v3/files', 'http://127.0.0.1:9')).toBe('http://127.0.0.1:9/www.googleapis.com/upload/drive/v3/files');
+    expect(() => googleUrl('https://www.googleapis.com/gmail/v1/x', undefined)).toThrow('is not a Google address that the harness calls');
+    expect(() => googleUrl('https://www.googleapis.com/drive/v2/files', undefined)).toThrow('is not a Google address that the harness calls');
     expect(() => googleUrl('https://www.googleapis.com/calendar/v2/x', undefined)).toThrow(GoogleError);
     const before = process.env[GOOGLE_API_VARIABLE];
     let sent = 0;
@@ -236,7 +239,7 @@ describe('the disconnect (§A.6)', () => {
 
 describe('Google Calendar, the second service (§A.6)', () => {
   it('has the levels Off, Read only and Read and write, with the narrowest scopes that cover its operations', () => {
-    expect(SERVICES.map((s) => s.id)).toEqual(['gmail', 'calendar']);
+    expect(SERVICES.map((s) => s.id)).toEqual(['gmail', 'calendar', 'drive']);
     expect(CALENDAR_SERVICE.levels.map((l) => [l.id, l.label, l.scopes])).toEqual([
       ['off', 'Off', []],
       ['read', 'Read only', [CALENDAR_READONLY_SCOPE]],

@@ -110,6 +110,12 @@ export interface Manifest {
   /** Tool ids, such as `tool:gmail`. */
   tools: string[];
   /**
+   * The settings of a listed tool that takes settings, by tool id, such as the folders of a Drive
+   * tool (§A.4). In the file, such a tool is a mapping in `tools`: `{use: tool:drive_work, folders:
+   * {...}}`. The key is left out when no tool has settings.
+   */
+  toolSettings?: Record<string, ToolSettings>;
+  /**
    * The names of the skills of the library that the mission may use, such as `summarise-mail`
    * (§A.3). A skill that is not listed is off. The key is left out when the list is empty.
    */
@@ -124,6 +130,12 @@ export interface Manifest {
   /** Lower than the harness defaults, never higher (§D). */
   limits?: Partial<{ max_steps: number; max_cost_usd: number; max_minutes: number }>;
 }
+
+/** The settings of one tool in a manifest: every key of its mapping in `tools` but `use`. */
+export type ToolSettings = Record<string, unknown>;
+
+/** The part of a manifest that the checks of a trigger subscription read. */
+export type ManifestAccess = Pick<Manifest, 'tools' | 'gates'> & Partial<Pick<Manifest, 'toolSettings'>>;
 
 /** What the mission admin gives to create or edit a mission. The registry sets id and version. */
 export type ManifestDraft = Omit<Manifest, 'id' | 'version' | 'status'> & { status?: MissionStatus };
@@ -169,7 +181,15 @@ export interface CodeCatalog {
    * What a subscription needs from the rest of the manifest, such as the mail trigger, which needs
    * the mail tool of its account (§A.6). Returns an error text, or null. Optional.
    */
-  triggerProblem?(sub: TriggerSubscription, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null;
+  triggerProblem?(sub: TriggerSubscription, manifest: ManifestAccess): string | null;
+  /**
+   * The problems of the settings of a tool in a manifest (§A.4), or undefined when the tool takes no
+   * settings. `write` is set for a write and gives the settings that the manifest had before; at a
+   * load it is undefined, and only the form of the settings is checked. Optional.
+   */
+  toolSettingsProblems?(toolId: string, settings: ToolSettings, write: { before: ToolSettings | undefined } | undefined): string[] | undefined;
+  /** The settings of a tool in words, for the overview note, or undefined. Optional. */
+  toolSettingsText?(toolId: string, settings: ToolSettings): string | undefined;
   /**
    * Why a tool id that a manifest lists is not loaded, when the harness knows: an own tool that is
    * broken, archived or waits for a restart (chapter 7.6). Undefined when it knows nothing.
@@ -287,7 +307,25 @@ export interface ToolDefinition {
    * its operations with this text, and a run of a mission that lists it does not start.
    */
   blocked?: string;
+  /** Set for a tool that takes settings in a manifest, such as the folders of a Drive tool (§A.4). */
+  settings?: ToolSettingsSpec;
   provide(ctx: ToolContext): ToolProvision;
+}
+
+/** How a tool checks and describes its settings in a manifest (§A.4). */
+export interface ToolSettingsSpec {
+  /**
+   * The problems of the settings. `write` is set for a write, with the settings that the manifest had
+   * before. At a load it is undefined, and only the form is checked, so a mission still loads after
+   * the user narrowed what the settings may name.
+   */
+  check(settings: ToolSettings, write: { before: ToolSettings | undefined } | undefined): string[];
+  /** The settings in words, such as `folders: invoices Read, reports Read and write`. */
+  describe?(settings: ToolSettings): string;
+  /** What changes between two settings, one line each, such as `folder invoices: Off to Read`. */
+  changes?(before: ToolSettings | undefined, after: ToolSettings | undefined): string[];
+  /** What a mission may be given, for list_catalog of the mission admin, such as the folder keys and levels. Never a Drive id. */
+  offer?(): Record<string, unknown>;
 }
 
 /** What tool code can ask of the harness. */
@@ -433,7 +471,7 @@ export interface TriggerDefinition {
    * What the subscription needs from the rest of the manifest, such as a tool that must be on.
    * Returns an error text, or null. Optional.
    */
-  checkManifest?(params: Record<string, unknown>, manifest: Pick<Manifest, 'tools' | 'gates'>): string | null;
+  checkManifest?(params: Record<string, unknown>, manifest: ManifestAccess): string | null;
   /** `trigger:chat` watches nothing and returns null. */
   create(ctx: TriggerContext): TriggerInstance | null;
 }

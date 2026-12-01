@@ -234,11 +234,11 @@ describe('the Missions section (§5.2)', () => {
     expect(shared.headers.get('x-mission-files')).toBe('4');
     const file = Buffer.from(await shared.arrayBuffer());
     expect(Number(shared.headers.get('content-length'))).toBe(file.length);
-    expect(descriptorOf(file)).toMatchObject({ format: 'mission-agent.mission', format_version: 5 });
+    expect(descriptorOf(file)).toMatchObject({ format: 'mission-agent.mission', format_version: 6 });
 
     // The page sends the file as the body, and the name in the address.
     const preview = await sendFile(r, '/api/settings/missions/import/preview', file);
-    expect(preview.data.preview).toMatchObject({ idTaken: true, nameTaken: true, name: 'daily-brief', formatVersion: 5 });
+    expect(preview.data.preview).toMatchObject({ idTaken: true, nameTaken: true, name: 'daily-brief', formatVersion: 6 });
     expect(preview.data.preview.access).toMatchObject({
       legacy: false,
       problems: [],

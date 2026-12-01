@@ -144,7 +144,7 @@ describe('the layers of a shared mission', () => {
       data: { inFile: false, files: 0, bytes: 0 },
       tools: { inFile: false, files: 0, bytes: 0 },
     });
-    expect(p).toMatchObject({ formatVersion: 5, librarySkills: [], name: 'brief', nameTaken: true, access: { legacy: false, problems: [], tools: [] } });
+    expect(p).toMatchObject({ formatVersion: 6, librarySkills: [], name: 'brief', nameTaken: true, access: { legacy: false, problems: [], tools: [] } });
     expect(p).not.toHaveProperty('removedAllows');
   });
 
@@ -188,7 +188,7 @@ describe('the layers of a shared mission', () => {
       { use: 'gate:allow', for: 'action:text.save_count' },
     ]);
     const file = await share(a, m.id, { tools: true });
-    expect(descriptorOf(file)).toMatchObject({ format_version: 5, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
+    expect(descriptorOf(file)).toMatchObject({ format_version: 6, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
 
     // On an agent without the tool: the preview shows the access that the file asks for, and what it becomes here.
     const b = await rig();

@@ -114,6 +114,8 @@ describe('the list of tools (chapter 5.4)', () => {
         { action: 'action:text.count', label: 'count', effect: 'read', alwaysAsks: false, state: 'allowed', note: null },
         { action: 'action:text.save_count', label: 'save_count', effect: 'change', alwaysAsks: false, state: 'off', note: null },
       ],
+      // A tool that takes no folders has no Folders block.
+      folders: null,
     });
     expect(one.data.access.missions.find((x: Json) => x.id === 'sys-chat')).toMatchObject({ locked: 'Its manifest is part of the program.' });
     // The reserved tool of the mission admin is offered only to it.
@@ -400,7 +402,7 @@ describe('a shared mission with its own tools (chapter 5.2)', () => {
     const res = await a.post(`/api/settings/missions/${m.id}/share`, { tools: true });
     const file = Buffer.from(await res.arrayBuffer());
     const parsed = descriptorOf(file) as Json;
-    expect(parsed).toMatchObject({ format_version: 5, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
+    expect(parsed).toMatchObject({ format_version: 6, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
     expect(parsed.files.map((f: Json) => f.path)).toEqual(['manifest.yaml', 'tools/word_count/index.mjs', 'tools/word_count/tool.json']);
 
     const b = await rig();

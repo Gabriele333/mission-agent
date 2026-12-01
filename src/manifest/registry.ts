@@ -40,7 +40,7 @@ import { checkManifestData, parseManifestText } from './schema.js';
 import { commandProblem } from '../triage/mission-commands.js';
 import { validateManifest } from './validate.js';
 import type { OwedSkills } from '../skills/owed.js';
-import { bumpVersionText, convertManifestText, manifestToPlain, serializeManifest, updateManifestText } from './yaml-write.js';
+import { bumpVersionText, convertManifestText, manifestToPlain, serializeManifest, toolEntries, updateManifestText } from './yaml-write.js';
 
 export interface MissionRegistryOptions {
   paths: Paths;
@@ -271,10 +271,11 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
   }
 
   /** Schema and catalog checks for a manifest object. Does not check the name against other missions. */
-  function check(data: unknown, pending: readonly PendingTool[] = []): { manifest?: Manifest; problems: string[] } {
+  function check(data: unknown, pending: readonly PendingTool[] = [], before?: Manifest | null): { manifest?: Manifest; problems: string[] } {
     const parsed = checkManifestData(data);
     if (!parsed.ok) return { problems: parsed.errors };
-    const problems = validateManifest(parsed.manifest, pending.length === 0 ? ctx() : { ...ctx(), catalog: withPending(catalog, pending) });
+    const base = pending.length === 0 ? ctx() : { ...ctx(), catalog: withPending(catalog, pending) };
+    const problems = validateManifest(parsed.manifest, before === undefined ? base : { ...base, before });
     return problems.length > 0 ? { problems } : { manifest: parsed.manifest, problems: [] };
   }
 
@@ -632,7 +633,7 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
           if (!lstatSync(other).isFile()) continue;
           if (isOverviewNoteOf(readFileSync(other, 'utf8'), m.id)) rmSync(other);
         }
-        const text = overviewNoteText({ manifest: m, folder, skills: skillNames(dir), operationsOf, alwaysAsks });
+        const text = overviewNoteText({ manifest: m, folder, skills: skillNames(dir), operationsOf, alwaysAsks, settingsText: (t, x) => catalog.toolSettingsText?.(t, x) });
         if (existsSync(file)) {
           if (!lstatSync(file).isFile()) {
             logOnce(`The overview note missions/${folder}/${folder}.md is not a regular file, so the harness does not write it.`);
@@ -756,7 +757,8 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
    * its file does not check that, so an agent whose mission has a longer or clashing name still starts.
    */
   function checkForWrite(data: Record<string, unknown>, selfId: MissionId | undefined, newName: boolean, pending: readonly PendingTool[] = []): Manifest {
-    const { manifest, problems } = check(data, pending);
+    // The settings of a tool are checked against what they may name now, such as the folders of a Drive account.
+    const { manifest, problems } = check(data, pending, selfId === undefined ? null : (valid.get(selfId) ?? null));
     if (manifest === undefined) throw new ManifestValidationError(problems);
     // A skill that the manifest lists already may stay when the library lost it. A new one must be in the library.
     if (options.librarySkills !== undefined) {
@@ -810,7 +812,9 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     let id = generateMissionId();
     while (idInUse(id)) id = generateMissionId();
     // A new mission follows the access rule of this version (§D.3).
-    const manifest = checkForWrite({ ...draft, format: MANIFEST_FORMAT, id, version: 1, status: draft.status ?? 'active' }, undefined, true);
+    // The settings of the tools go into the mapping form of `tools`, as the file holds them (§A.4).
+    const { toolSettings, ...rest } = draft;
+    const manifest = checkForWrite({ ...rest, tools: toolEntries(draft.tools, toolSettings), format: MANIFEST_FORMAT, id, version: 1, status: draft.status ?? 'active' }, undefined, true);
     makeFolder(manifest);
     writeManifest(manifest, serializeManifest(manifest));
     reload();
@@ -841,7 +845,10 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     }
     const isOn = (t: string) => (ops(t) ?? []).some((o) => gates.some((g) => g.for === o.action && g.use !== 'gate:deny'));
     const tools = m.tools.filter((t) => keep.has(t) && isOn(t));
-    return { ...structuredClone(m), format: MANIFEST_FORMAT, tools, gates };
+    // The settings of a tool, such as the folders of a Drive tool, name things of another agent: they never arrive (§A.6).
+    const out: Manifest = { ...structuredClone(m), format: MANIFEST_FORMAT, tools, gates };
+    delete out.toolSettings;
+    return out;
   }
 
   function install(sourceDir: string, installOptions: InstallOptions = {}): Manifest {
@@ -908,9 +915,15 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     const current = requireValid(id);
     const data: Record<string, unknown> = manifestToPlain(current);
     for (const [key, value] of Object.entries(patch)) {
-      if (key === 'id' || key === 'version') continue;
+      if (key === 'id' || key === 'version' || key === 'tools' || key === 'toolSettings') continue;
       if (value === undefined) delete data[key];
       else data[key] = value;
+    }
+    // A list of tool ids keeps the settings of the tools that stay. `toolSettings` replaces them all (§A.4).
+    if ('tools' in patch || 'toolSettings' in patch) {
+      const ids = 'tools' in patch ? (patch.tools ?? []) : current.tools;
+      const settings = 'toolSettings' in patch ? patch.toolSettings : current.toolSettings;
+      data.tools = toolEntries(ids, settings);
     }
     const next = checkForWrite(data, id, data.name !== current.name);
     if (isDeepStrictEqual(manifestToPlain(next), manifestToPlain(current))) return structuredClone(current);

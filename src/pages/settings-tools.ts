@@ -12,7 +12,7 @@ import { mcpToolId } from '../tools/mcp/index.js';
 import { SERVICE_TOOLS, serviceToolOf } from '../integrations/google/index.js';
 import { brokenSummary, connectionSummary } from './settings-mcp.js';
 import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile, unlistTool } from './tool-missions.js';
-import { AccessError, applyAccess, newChangingAllows, operationsFor, parseChanges } from './tool-access.js';
+import { AccessError, applyAccess, applyFolders, foldersFor, newChangingAllows, operationsFor, parseChanges, parseFolders } from './tool-access.js';
 
 export { manifestsOnDisk, removeToolFromFile };
 import { fingerprintOf, MAX_TOOL_BYTES, MAX_TOOL_FILES, MAX_TOOL_PATH_CHARS, readToolFolder } from '../tools/own/folder.js';
@@ -411,10 +411,29 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     try {
       const done = await applyAccess(h, m.id, id, changes, connection !== undefined || serviceToolOf(id) !== undefined ? 'integrations' : 'tools');
       const ops = h.catalogs.tools.get(id)?.operations ?? [];
-      res.json({ ok: true, changes: done.changes, added: done.added, removed: done.removed, operations: operationsFor(h, done.manifest, id, ops) });
+      res.json({ ok: true, changes: done.changes, added: done.added, removed: done.removed, operations: operationsFor(h, done.manifest, id, ops), folders: foldersFor(h, done.manifest, id) });
     } catch (err) {
       const detail = err instanceof AccessError ? err.problems : (err as { problems?: string[] }).problems;
       const text = err instanceof AccessError ? errorText(err) : `The access of ${displayName(m)} was not changed: ${errorText(err)}`;
+      return fail(res, 400, text, { problems: detail ?? [] });
+    }
+  };
+
+  /** Sets the folders of one mission for a Drive tool (§A.6), from the Access part of the page of the account. */
+  const postFolders: RouteHandler = async (req, res) => {
+    const id = `tool:${req.params.name ?? ''}`;
+    const body = bodyObject(req.body);
+    if (body === undefined) return fail(res, 400, 'The body must be a JSON object.');
+    if (h.catalogs.tools.get(id) === undefined) return fail(res, 404, `There is no tool ${id} that missions can be given now.`);
+    if (typeof body.missionId !== 'string') return fail(res, 400, 'The body must give "missionId", the id of a mission.');
+    const m = h.registry.get(body.missionId);
+    if (m === undefined) return fail(res, 404, `There is no loaded mission with the id ${body.missionId}.`);
+    try {
+      const done = await applyFolders(h, m.id, id, parseFolders(body.folders), 'integrations');
+      res.json({ ok: true, changes: done.changes, folders: foldersFor(h, done.manifest, id) });
+    } catch (err) {
+      const detail = err instanceof AccessError ? err.problems : (err as { problems?: string[] }).problems;
+      const text = err instanceof AccessError ? errorText(err) : `The folders of ${displayName(m)} were not changed: ${errorText(err)}`;
       return fail(res, 400, text, { problems: detail ?? [] });
     }
   };
@@ -551,6 +570,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     { method: 'POST', path: '/api/settings/restart', handler: postRestart },
     { method: 'GET', path: '/api/settings/tools/:name', handler: getOne },
     { method: 'POST', path: '/api/settings/tools/:name/access', handler: postAccess },
+    { method: 'POST', path: '/api/settings/tools/:name/folders', handler: postFolders },
     { method: 'POST', path: '/api/settings/tools/:name/archive', handler: postArchive },
     { method: 'POST', path: '/api/settings/tools/:name/restore', handler: postRestore },
     { method: 'POST', path: '/api/settings/tools/:name/remove', handler: postRemove },

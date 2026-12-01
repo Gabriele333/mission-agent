@@ -5,6 +5,21 @@ import {
   checkAccountInput,
   clientSecretId,
   covers,
+  DRIVE_BASE,
+  DRIVE_CHANGED_TRIGGER_ID,
+  driveToolId,
+  FOLDER_LEVEL_WORDS,
+  FOLDER_MIME,
+  folderIdFrom,
+  GoogleError,
+  isFolderKey,
+  isFolderLevel,
+  MAX_DRIVE_FOLDERS,
+  settingsFolders,
+  settingsOf,
+  SHORTCUT_MIME,
+  type DriveFolder,
+  type FolderLevel,
   emptyPush,
   GOOGLE_FORMAT,
   gmailAccountOf,
@@ -38,7 +53,9 @@ import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, re
  * acts in person, behind the page session of the local server. No model takes part, and no tool
  * of a run can reach these routes. A change takes effect at once, with no restart. Each change
  * writes one row of the record of changes, which never holds a token or a secret. Every service of
- * an account (Gmail, Google Calendar) is handled the same way, through `SERVICE_TOOLS`.
+ * an account (Gmail, Google Calendar, Google Drive) is handled the same way, through `SERVICE_TOOLS`.
+ * Google Drive also has the list of folders of the account: the harness keeps its tool to them,
+ * because Google's token reaches the whole Drive.
  */
 
 export interface GoogleRoutesOptions {
@@ -144,6 +161,63 @@ async function unlistAccount(h: Harness, a: GoogleAccount, sts: readonly Service
   h.registry.reload();
   if (done.length > 0) await h.missions.changed().catch(() => undefined);
   return { done, problems };
+}
+
+/**
+ * Lowers or removes folders of an account's Drive in every loaded mission that names them (§A.6), and
+ * removes the subscriptions of `trigger:drive.changed` to a removed folder. A key that the account
+ * drops leaves the manifests, so that a folder added later under the same key gives no access by
+ * itself. `levels` maps each key to its new level, or to off for a removed folder.
+ */
+async function changeMissionFolders(h: Harness, account: string, levels: ReadonlyMap<string, FolderLevel | 'off'>, why: string): Promise<{ done: string[]; problems: string[] }> {
+  const toolId = driveToolId(account);
+  const done: string[] = [];
+  const problems: string[] = [];
+  for (const v of h.registry.list()) {
+    const before = settingsFolders(v.toolSettings?.[toolId]);
+    const after = new Map(before);
+    for (const [k, level] of levels) {
+      const had = before.get(k);
+      if (had === undefined) continue;
+      if (level === 'off') after.delete(k);
+      else if (had === 'write' && level === 'read') after.set(k, 'read');
+    }
+    const dropped = [...levels].filter(([, l]) => l === 'off').map(([k]) => k);
+    const triggers = v.triggers.filter((t) => !(t.use === DRIVE_CHANGED_TRIGGER_ID && t.account === account && dropped.includes(String(t.folder ?? ''))));
+    const foldersChanged = [...before].some(([k, l]) => after.get(k) !== l);
+    if (!foldersChanged && triggers.length === v.triggers.length) continue;
+    if (CODE_ONLY_SYSTEM_IDS.includes(v.id)) {
+      problems.push(`${displayName(v)}: its manifest is part of the program.`);
+      continue;
+    }
+    try {
+      const toolSettings = { ...(v.toolSettings ?? {}) };
+      const next = settingsOf(after);
+      if (next === undefined) delete toolSettings[toolId];
+      else toolSettings[toolId] = next;
+      h.registry.edit(v.id, { toolSettings, triggers }, { systemFile: true });
+      done.push(displayName(v));
+      h.recordChange({ source: 'settings', section: 'integrations', action: 'access', target: v.id, summary: `Changed the folders of ${displayName(v)} for ${toolId}: ${why}` });
+    } catch (err) {
+      const detail = (err as { problems?: string[] }).problems;
+      problems.push(`${displayName(v)}: ${detail !== undefined ? detail.join(' ') : errorText(err)}`);
+    }
+  }
+  if (done.length > 0) await h.missions.changed().catch(() => undefined);
+  return { done, problems };
+}
+
+/** The loaded missions that name a folder of an account's Drive, with their level, or subscribe to changes in it. */
+function folderUsers(h: Harness, account: string, key: string): { name: string; level: FolderLevel | null; subscribes: boolean }[] {
+  const toolId = driveToolId(account);
+  return h.registry
+    .list()
+    .map((v) => ({
+      name: displayName(v),
+      level: settingsFolders(v.toolSettings?.[toolId]).get(key) ?? null,
+      subscribes: v.triggers.some((t) => t.use === DRIVE_CHANGED_TRIGGER_ID && t.account === account && t.folder === key),
+    }))
+    .filter((x) => x.level !== null || x.subscribes);
 }
 
 /** Sets the changing operations of one service of an account to off in every mission, before its level drops to Read only. */
@@ -257,12 +331,21 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
       stateText: st.text,
       checkSeconds: a.checkSeconds,
       push: { ...a.push, unconfirmed: true },
+      driveFolders: (a.driveFolders ?? []).map((f) => ({
+        ...f,
+        levelTitle: FOLDER_LEVEL_WORDS[f.level],
+        // The level that applies: Read only on the service makes every folder read only.
+        applies: (a.services.drive ?? 'off') === 'off' ? 'off' : a.services.drive === 'write' ? f.level : 'read',
+        missions: folderUsers(h, a.name, f.key),
+      })),
+      maxDriveFolders: MAX_DRIVE_FOLDERS,
       tools,
       missions: unique(tools.flatMap((t) => t.missions)),
       listedBy: unique(tools.flatMap((t) => t.listedBy)),
       subscribers: subscribers(h, a.name),
       watching: h.google.integration.gmailWatchers.watching().includes(a.name),
       watchingCalendar: h.google.integration.calendarWatchers.changed.watching().includes(a.name) || h.google.integration.calendarWatchers.starting.watching().includes(a.name),
+      watchingDrive: h.google.integration.driveWatchers.watching().includes(a.name),
       lastSignIn: g().lastSignIn(a.name) ?? null,
     };
   }
@@ -420,6 +503,14 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
         if (r.problems.length > 0) return fail(res, 409, 'Nothing was saved, because a mission could not be changed.', { problems: r.problems });
         changed.push(...r.done);
       }
+      // Drive read only: every folder of the account becomes read only, and so does each mission's level on it.
+      const driveLowered = lowered.some((st) => st.service.id === 'drive');
+      if (driveLowered) {
+        const levels = new Map((a.driveFolders ?? []).map((f) => [f.key, 'read' as const]));
+        const r = await changeMissionFolders(h, a.name, levels, 'Google Drive of the account is now read only, so every folder is Read.');
+        if (r.problems.length > 0) return fail(res, 409, 'Nothing was saved, because a mission could not be changed.', { problems: r.problems });
+        changed.push(...r.done);
+      }
       changed = [...new Set(changed)];
       if (secret !== '') await h.secrets.set(clientSecretId(a.name), secret);
       if (body.clearClientSecret === true && secret === '') await h.secrets.delete(clientSecretId(a.name));
@@ -430,16 +521,126 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
         services: v.services,
         checkSeconds: v.checkSeconds,
         push: pushChanged ? { ...emptyPush(), ...v.push } : a.push,
+        ...(a.driveFolders !== undefined ? { driveFolders: driveLowered ? a.driveFolders.map((f) => ({ ...f, level: 'read' as const })) : a.driveFolders } : {}),
         changedAt: now().toISOString(),
       };
       writeAccount(paths, next);
+      h.google.integration.forgetFolders(a.name);
       await h.google.reload();
       const needed = scopesFor(next.services, next.push.enabled).filter((s) => !(next.scopes ?? []).some((x) => covers(x, s)));
       const signInNote = next.signedInAt !== null && needed.length > 0 ? ` Sign in again to grant ${needed.map(scopeName).join(', ')}: until then, the new level does not work.` : '';
-      record('google-edit', accountTarget(a.name), `Changed the Google account ${a.name}: ${SERVICES.map((s) => `${s.title} ${next.services[s.id]}`).join(', ')}, a check for new mail and calendar changes every ${next.checkSeconds} seconds, real-time push ${next.push.enabled ? 'on' : 'off'}.${changed.length > 0 ? ` Changed ${changed.join(', ')} first.` : ''}`);
+      record('google-edit', accountTarget(a.name), `Changed the Google account ${a.name}: ${SERVICES.map((s) => `${s.title} ${next.services[s.id]}`).join(', ')}, a check for new mail, calendar changes and Drive changes every ${next.checkSeconds} seconds, real-time push ${next.push.enabled ? 'on' : 'off'}.${changed.length > 0 ? ` Changed ${changed.join(', ')} first.` : ''}`);
       res.json({ ok: true, changed, note: `Saved.${signInNote}` });
     } catch (err) {
       fail(res, 500, `The account was not saved: ${h.redact(errorText(err))}`);
+    } finally {
+      busy.delete(a.name);
+    }
+  };
+
+  // ------------------------------------------------------------ the folders of Google Drive
+
+  /** Saves a new list of folders of an account, and forgets the folders read from Google. */
+  async function saveFolders(a: GoogleAccount, folders: DriveFolder[]): Promise<void> {
+    const next: GoogleAccount = { ...a, driveFolders: folders, changedAt: now().toISOString() };
+    if (folders.length === 0) delete next.driveFolders;
+    writeAccount(paths, next);
+    h.google.integration.forgetFolders(a.name);
+    await h.google.reload();
+  }
+
+  /**
+   * Adds a folder to the list of an account (§A.6), by a link to it or its id. The harness reads the
+   * folder from Google with the account: it must exist, the account must see it, and it must be a
+   * folder. A folder of a shared drive works the same way. Its name is the one that Google gives.
+   */
+  const postFolderAdd: RouteHandler = async (req, res) => {
+    const a = current(req, res);
+    if (a === undefined) return;
+    const body = bodyObject(req.body);
+    if (body === undefined) return fail(res, 400, 'The body must be {"folder": "<link or id>", "key": "<key>", "level": "read" | "write"}.');
+    const level = a.services.drive ?? 'off';
+    if (level === 'off') return fail(res, 409, 'Google Drive is off for this account. Set its level first, then add folders.');
+    if (a.signedInAt === null || a.endedAt !== null) return fail(res, 409, 'Sign in the account first: the agent reads the folder from Google to check it.');
+    const key = typeof body.key === 'string' ? body.key.trim() : '';
+    if (!isFolderKey(key)) return fail(res, 400, 'The key must be 1 to 30 lowercase letters, digits and hyphens, starting with a letter, such as "invoices".');
+    if (!isFolderLevel(body.level)) return fail(res, 400, 'The level must be read or write.');
+    if (body.level === 'write' && level !== 'write') return fail(res, 400, 'Google Drive of this account is read only, so a folder can only be Read. Set Drive to Read and write first.');
+    const id = typeof body.folder === 'string' ? folderIdFrom(body.folder) : undefined;
+    if (id === undefined) return fail(res, 400, 'Give the link of the folder, copied from Google Drive, or its id.');
+    const list = a.driveFolders ?? [];
+    if (list.length >= MAX_DRIVE_FOLDERS) return fail(res, 409, `The account has ${MAX_DRIVE_FOLDERS} folders, the most it can have.`);
+    if (list.some((f) => f.key === key)) return fail(res, 409, `The account has a folder with the key ${key} already. Choose another key.`);
+    const same = list.find((f) => f.id === id);
+    if (same !== undefined) return fail(res, 409, `This folder is in the list already, with the key ${same.key}.`);
+    if (busy.has(a.name)) return fail(res, 409, `The account ${a.name} is being changed now. Wait until it ends.`);
+    busy.add(a.name);
+    try {
+      let f: { id?: string; name?: string; mimeType?: string; driveId?: string; trashed?: boolean };
+      try {
+        f = (await g().request(a.name, { method: 'GET', url: `${DRIVE_BASE}/files/${encodeURIComponent(id)}`, query: { supportsAllDrives: true, fields: 'id,name,mimeType,driveId,trashed' } })) as typeof f;
+      } catch (err) {
+        if (err instanceof GoogleError && (err.status === 404 || err.status === 400)) return fail(res, 404, 'Google Drive has no folder with this id that the account can see. Check the link, and that the folder is shared with the account.');
+        return fail(res, 502, `The folder could not be read from Google: ${h.redact(errorText(err))}`);
+      }
+      if (f.mimeType === SHORTCUT_MIME) return fail(res, 400, 'This is a shortcut. Add the folder that it leads to.');
+      if (f.mimeType !== FOLDER_MIME) return fail(res, 400, 'This is a file, not a folder. Give the link of a folder.');
+      if (f.trashed === true) return fail(res, 400, 'This folder is in the trash of Google Drive.');
+      const folder: DriveFolder = { key, id: f.id ?? id, name: (f.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300), level: body.level, driveId: f.driveId ?? null };
+      await saveFolders(a, [...list, folder]);
+      record('google-folder', accountTarget(a.name), `Added the folder ${key} of Google Drive to the account ${a.name}, with the level ${FOLDER_LEVEL_WORDS[folder.level]}${folder.driveId !== null ? ', in a shared drive' : ''}. No mission has it yet.`);
+      res.json({ ok: true, folder });
+    } finally {
+      busy.delete(a.name);
+    }
+  };
+
+  /**
+   * Changes the level of a folder of an account, or removes it (§A.6). A lower level or a removal
+   * applies at once to every mission: a mission keeps at most the new level, and a removed key
+   * leaves the manifests with the subscriptions to changes in that folder. When missions are
+   * affected, the page confirms first.
+   */
+  const postFolderSet: RouteHandler = async (req, res) => {
+    const a = current(req, res);
+    if (a === undefined) return;
+    const body = bodyObject(req.body);
+    const key = typeof body?.key === 'string' ? body.key : '';
+    const list = a.driveFolders ?? [];
+    const folder = list.find((f) => f.key === key);
+    if (body === undefined || folder === undefined) return fail(res, 404, `The account ${a.name} has no folder with the key ${key}.`);
+    const wanted = body.level;
+    if (wanted !== 'off' && !isFolderLevel(wanted)) return fail(res, 400, 'The level must be off (remove the folder), read or write.');
+    if (wanted === folder.level) return res.json({ ok: true, unchanged: true });
+    if (wanted === 'write' && a.services.drive !== 'write') return fail(res, 400, 'Google Drive of this account is read only, so a folder can only be Read. Set Drive to Read and write first.');
+    const users = folderUsers(h, a.name, key).filter((u) => wanted === 'off' || u.level === 'write');
+    if (users.length > 0 && body.confirm !== true) {
+      const text =
+        wanted === 'off'
+          ? `These missions lose the folder ${key}, and their subscriptions to changes in it: ${users.map((u) => u.name).join(', ')}.`
+          : `These missions can only read the folder ${key} from now on: ${users.map((u) => u.name).join(', ')}.`;
+      return fail(res, 409, `${text} Confirm to save.`, { needsConfirm: true, missions: users.map((u) => u.name) });
+    }
+    if (busy.has(a.name)) return fail(res, 409, `The account ${a.name} is being changed now. Wait until it ends.`);
+    busy.add(a.name);
+    try {
+      let changed: string[] = [];
+      if (users.length > 0) {
+        const why = wanted === 'off' ? `the account ${a.name} no longer has the folder ${key}.` : `the account ${a.name} allows only Read on the folder ${key} now.`;
+        const r = await changeMissionFolders(h, a.name, new Map([[key, wanted]]), why);
+        if (r.problems.length > 0) return fail(res, 409, 'Nothing was saved, because a mission could not be changed.', { problems: r.problems });
+        changed = r.done;
+      }
+      const next = wanted === 'off' ? list.filter((f) => f.key !== key) : list.map((f) => (f.key === key ? { ...f, level: wanted } : f));
+      await saveFolders(a, next);
+      record(
+        'google-folder',
+        accountTarget(a.name),
+        wanted === 'off'
+          ? `Removed the folder ${key} of Google Drive from the account ${a.name}.${changed.length > 0 ? ` Removed it from ${changed.join(', ')} first.` : ''}`
+          : `Set the folder ${key} of Google Drive of the account ${a.name} to ${FOLDER_LEVEL_WORDS[wanted]}.${changed.length > 0 ? ` Lowered it in ${changed.join(', ')} first.` : ''}`,
+      );
+      res.json({ ok: true, changed });
     } finally {
       busy.delete(a.name);
     }
@@ -499,6 +700,8 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     { method: 'POST', path: '/api/settings/google/:name/sign-in', handler: postSignIn },
     { method: 'POST', path: '/api/settings/google/:name/edit', handler: postEdit },
     { method: 'POST', path: '/api/settings/google/:name/push', handler: postPush },
+    { method: 'POST', path: '/api/settings/google/:name/drive-folders/add', handler: postFolderAdd },
+    { method: 'POST', path: '/api/settings/google/:name/drive-folders/set', handler: postFolderSet },
     { method: 'POST', path: '/api/settings/google/:name/disconnect', handler: postDisconnect },
   ];
 }

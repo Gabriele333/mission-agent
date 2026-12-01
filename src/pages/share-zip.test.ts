@@ -78,7 +78,7 @@ describe('the shared zip file of a mission', () => {
     const d = descriptorOf(bytes) as Record<string, any>;
     expect(d).toMatchObject({
       format: 'mission-agent.mission',
-      format_version: 5,
+      format_version: 6,
       program_version: '0.2.8',
       mission: { id: ID, name: 'daily', description: 'Writes the daily brief' },
       contains: { manifest: true, skills: true, memory: true, data: true, tools: false, library_skills: false },
@@ -124,7 +124,7 @@ describe('the shared zip file of a mission', () => {
   it('reads its own file back with the manifest as it is: the import decides the access', () => {
     const read = readShareFile(shared({ memory: true, data: false }));
     if (!read.ok) throw new Error(read.error);
-    expect(read.value.formatVersion).toBe(5);
+    expect(read.value.formatVersion).toBe(6);
     expect(read.value.manifestText).toBe(MANIFEST);
     expect(read.value).not.toHaveProperty('removedAllows');
   });
@@ -225,9 +225,9 @@ describe('the shared zip file of a mission', () => {
 
   it('refuses a newer format version, and a file that is neither a zip nor JSON', () => {
     const newer = withDescriptor(shared({ memory: false, data: false }), (d) => {
-      d.format_version = 6;
+      d.format_version = 7;
     });
-    expect(errorOf(newer)).toBe('The file has format version 6. This program reads version 3, 4 and 5 as a zip file. A newer program may read it.');
+    expect(errorOf(newer)).toBe('The file has format version 7. This program reads version 3, 4, 5 and 6 as a zip file. A newer program may read it.');
     expect(errorOf(Buffer.from('hello'))).toContain('neither a zip file nor JSON');
     expect(errorOf(handZip({ entries: [{ name: 'mission-agent.json', data: Buffer.from('{'), mode: 0o120777 }] }))).toContain('link');
   });

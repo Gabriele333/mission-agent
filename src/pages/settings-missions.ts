@@ -53,13 +53,13 @@ import {
   type ReadShare,
   type SharedTool,
 } from './mission-file.js';
-import { manifestsOnDisk } from './tool-missions.js';
+import { manifestsOnDisk, toolEntryId } from './tool-missions.js';
 
 /** The files of a skill of the library in a shared mission, relative to the skill's folder. */
 type SharedLibrarySkillFiles = { path: string; size: number; content: Buffer }[];
 import YAML from 'yaml';
 import { connectionNameOf } from '../tools/mcp/index.js';
-import { GOOGLE_TRIGGER_IDS, SERVICE_TOOLS, serviceActionOf, serviceOfTrigger, serviceToolOf, type ServiceTool } from '../integrations/google/index.js';
+import { DRIVE_CHANGED_TRIGGER_ID, driveAccountOf, GOOGLE_TRIGGER_IDS, SERVICE_TOOLS, serviceActionOf, serviceOfTrigger, serviceToolOf, type ServiceTool } from '../integrations/google/index.js';
 import { installTool } from './tool-file.js';
 import { checkDeclaration, toolName } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
@@ -67,7 +67,7 @@ import type { PageRoute } from './setup-routes.js';
 import { sendBuiltShare } from './share-file.js';
 import { missionSkills, ownSkillNames, setSkillAccess, SkillAccessError } from './skill-access.js';
 import { checkSkillText, installSkill, isSkillName, MAX_SKILL_BYTES, MAX_SKILL_FILES, readLibrarySkill, SKILL_FILE, skillFingerprint, skillNameProblem } from '../skills/index.js';
-import { AccessError, accessLocked, applyAccess, newChangingAllows, offeredTo, operationsFor, operationsOf, parseChanges } from './tool-access.js';
+import { AccessError, accessLocked, applyAccess, applyFolders, foldersFor, newChangingAllows, offeredTo, operationsFor, operationsOf, parseChanges, parseFolders } from './tool-access.js';
 
 /**
  * The routes of the Missions section of the Settings page (§5.2). The user acts in person, behind
@@ -444,6 +444,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
           listed: m.tools.includes(id),
           locked: accessLocked(h, m, id),
           blocked: def?.blocked ?? null,
+          folders: foldersFor(h, m, id),
           operations: operationsFor(h, m, id, def?.operations ?? []).map((o) => ({
             ...o,
             // A gate:deny written by hand shows as Off. Its note stays until the operation is switched on.
@@ -573,6 +574,24 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       access: accessOf(after),
       skills: missionSkills(h, after),
     });
+  };
+
+  /** Sets the folders of the mission for one Drive tool (§A.6). It applies at the next call of the tool, also in a run in progress. */
+  const postFolders: RouteHandler = async (req, res) => {
+    const m = missionOf(req, res);
+    if (m === undefined) return;
+    const body = bodyObject(req.body);
+    const toolId = body?.toolId;
+    if (typeof toolId !== 'string' || toolId === '') return fail(res, 400, 'The body must be {"toolId": "tool:drive_<account>", "folders": {"<key>": "off" | "read" | "write"}}.');
+    let result: Awaited<ReturnType<typeof applyFolders>>;
+    try {
+      result = await applyFolders(h, m.id, toolId, parseFolders(body?.folders), 'missions');
+    } catch (err) {
+      if (err instanceof AccessError) return fail(res, 400, err.message, { problems: err.problems });
+      return registryFail(res, err, 'The change of the folders');
+    }
+    const after = h.registry.get(m.id) ?? result.manifest;
+    res.json({ ok: true, unchanged: result.manifest.version === m.version, changes: result.changes, mission: summaryOf(after), access: accessOf(after), skills: missionSkills(h, after) });
   };
 
   // ------------------------------------------------------------ manage
@@ -762,7 +781,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
    */
   function missingServersOf(read: ReadShare): { id: string; name: string; actions: string[] }[] {
     const obj = plainManifestOf(read);
-    const tools = Array.isArray(obj.tools) ? obj.tools.filter((t): t is string => typeof t === 'string') : [];
+    const tools = Array.isArray(obj.tools) ? obj.tools.flatMap((t) => toolEntryId(t) ?? []) : [];
     const gates = Array.isArray(obj.gates) ? obj.gates : [];
     const connected = new Set(h.mcp.state().connections.map((c) => c.name));
     return [...new Set(tools)].flatMap((id) => {
@@ -779,13 +798,14 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   /** The tool ids that the manifest of a shared file lists. */
   function listedToolsOf(read: ReadShare): string[] {
     const obj = plainManifestOf(read);
-    const listed = Array.isArray(obj.tools) ? obj.tools.filter((t): t is string => typeof t === 'string') : [];
+    // A tool in the mapping form counts by its id. Its settings never arrive (§A.6).
+    const listed = Array.isArray(obj.tools) ? obj.tools.flatMap((t) => toolEntryId(t) ?? []) : [];
     return [...new Set(listed)];
   }
 
   /**
    * The Google accounts that the shared mission uses, by their name in the file: from the tools of
-   * every Google service that it lists (Gmail, Google Calendar) and from its subscriptions to their
+   * every Google service that it lists (Gmail, Google Calendar, Google Drive) and from its subscriptions to their
    * triggers (§A.6). A shared file never carries an account. The user picks an account of this
    * agent for each one, or none, and the choice applies to every service of that account.
    */
@@ -855,7 +875,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const tools = doc.contents.get('tools', true);
     if (YAML.isSeq(tools)) {
       tools.items = tools.items.flatMap((item) => {
-        const found = YAML.isScalar(item) && typeof item.value === 'string' ? serviceToolOf(item.value) : undefined;
+        const id = YAML.isScalar(item) && typeof item.value === 'string' ? item.value : YAML.isMap(item) && typeof item.get('use') === 'string' ? String(item.get('use')) : undefined;
+        const found = id !== undefined ? serviceToolOf(id) : undefined;
         if (found === undefined || !mapping.has(found.account)) return [item];
         const { st, account: from } = found;
         const to = mapping.get(from) ?? null;
@@ -914,8 +935,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
 
   /**
    * Leaves out each subscription to a Google trigger whose tool the mission does not get, or gets
-   * with the operation that reads off (read_message for Gmail, get_event for Google Calendar): the
-   * registry refuses such a subscription (§A.6).
+   * with the operation that reads off (read_message for Gmail, get_event for Google Calendar, get_file
+   * for Google Drive): the registry refuses such a subscription (§A.6). A subscription to changed
+   * files of Google Drive always goes: it names a folder, and a mission arrives with no folder.
    */
   function dropUnreadyTriggers(text: string, ticked: readonly string[], ops: OperationsOf): { text: string; notes: string[] } {
     const notes: string[] = [];
@@ -933,6 +955,10 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       if (st === undefined) return true;
       const account = String(item.get('account') ?? '');
       const toolId = st.toolId(account);
+      if (use === DRIVE_CHANGED_TRIGGER_ID) {
+        notes.push(`Left out the subscription to ${use} of ${account}${item.get('folder') !== undefined ? ` for the folder ${String(item.get('folder'))}` : ''}: a mission arrives with no folder of Google Drive. Give it folders in its Access tab, then subscribe again in the manifest.`);
+        return false;
+      }
       if (ticked.includes(toolId) && operationState(m, toolId, st.action(account, st.readOperation)) !== 'off') return true;
       notes.push(`Left out the subscription to ${use} of ${account}: the mission does not get ${toolId} with ${st.readOperation} on. Tick the tool, then subscribe again in the manifest.`);
       return false;
@@ -1072,6 +1098,10 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       missingServers: missingServersOf(read).map((x) => ({ id: x.id, name: x.name })),
       // The Google accounts that the mission uses, and the ones of this agent that can take their place (§A.6).
       googleAccounts: { inFile: fileAccountsOf(read), here: accountsHere() },
+      // A Drive tool arrives with no folder, and a subscription to changed files does not arrive (§A.6).
+      driveNote: listedToolsOf(read).some((id) => driveAccountOf(id) !== undefined)
+        ? 'The mission lists a Google Drive tool. It arrives with no folder, so the tool reaches no file until you give it folders in the Access tab of the mission. A subscription to changed files of Drive does not arrive: add it in the manifest after that.'
+        : null,
       formatVersion: read.formatVersion,
       idTaken: takenId || !isValidMissionId(read.mission.id),
       name: nameInManifest,
@@ -1362,6 +1392,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     { method: 'POST', path: '/api/settings/missions/:id/text', handler: postText },
     { method: 'GET', path: '/api/settings/missions/:id/access', handler: getAccess },
     { method: 'POST', path: '/api/settings/missions/:id/access', handler: postAccess },
+    { method: 'POST', path: '/api/settings/missions/:id/folders', handler: postFolders },
     { method: 'POST', path: '/api/settings/missions/:id/skills', handler: postSkill },
     { method: 'POST', path: '/api/settings/missions/:id/skills/copy', handler: postSkillCopy },
     { method: 'POST', path: '/api/settings/missions/:id/status', handler: postStatus },

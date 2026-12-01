@@ -262,14 +262,14 @@ describe('the skills of the library in a shared mission (chapter 5.2)', () => {
     return Buffer.from(await res.arrayBuffer());
   }
 
-  it('puts the listed skills in library-skills/ with format version 5, unless the user leaves them out', async () => {
+  it('puts the listed skills in library-skills/ with format version 6, unless the user leaves them out', async () => {
     const a = await rig({ before: (root) => {
       librarySkill(root, 'tidy', { 'ref/a.md': 'A' });
       librarySkill(root, 'plan');
     } });
     const m = create(a, 'news', ['tidy']);
     const file = await shareMission(a, m.id);
-    expect(descriptorOf(file)).toMatchObject({ format_version: 5, contains: { library_skills: true }, library_skills: [{ name: 'tidy' }] });
+    expect(descriptorOf(file)).toMatchObject({ format_version: 6, contains: { library_skills: true }, library_skills: [{ name: 'tidy' }] });
     expect([...zipContents(file).keys()].filter((n) => n.startsWith('library-skills/'))).toEqual(['library-skills/tidy/SKILL.md', 'library-skills/tidy/ref/a.md']);
     const without = await shareMission(a, m.id, { librarySkills: false });
     expect(descriptorOf(without)).toMatchObject({ contains: { library_skills: false }, library_skills: [] });

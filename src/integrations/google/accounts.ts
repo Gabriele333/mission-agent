@@ -1,12 +1,14 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { Paths } from '../../paths.js';
+import { folderListProblems, type DriveFolder } from './drive/folders.js';
 import { SERVICES } from './services.js';
 
 /**
  * The Google accounts that the user connects (§A.6). Each one is a JSON file,
  * `library/integrations/google/<name>.json`, in the agent's root folder. A file holds the name, the
  * client id of the user's own sign-in app, the mail address of the account, the level of each
- * service, the scopes that Google granted and the push settings. It never holds a secret: the
+ * service, the scopes that Google granted, the push settings, and the folders of Google Drive that
+ * the agent may reach. It never holds a secret: the
  * refresh token and the client secret are in the Keychain, and the access token is in memory only.
  * No run can read `library/`.
  */
@@ -73,9 +75,14 @@ export interface GoogleAccount {
   endedAt: string | null;
   /** The last error of the account, such as a renewal that failed for another reason. */
   lastError: { at: string; text: string } | null;
-  /** Seconds between two checks for new mail and for calendar changes. */
+  /** Seconds between two checks for new mail, for calendar changes and for Drive changes. */
   checkSeconds: number;
   push: PushSettings;
+  /**
+   * The folders of Google Drive that the agent may reach at all (§A.6). Left out of a file written
+   * before version 0.2.14, which means none.
+   */
+  driveFolders?: DriveFolder[];
   createdAt: string;
   changedAt: string;
 }
@@ -146,7 +153,7 @@ export function checkAccountInput(input: AccountInput, options: { needName: bool
   let checkSeconds = DEFAULT_CHECK_SECONDS;
   if (input.checkSeconds !== undefined && input.checkSeconds !== null && input.checkSeconds !== '') {
     const n = Number(input.checkSeconds);
-    if (!Number.isInteger(n) || n < MIN_CHECK_SECONDS || n > MAX_CHECK_SECONDS) problems.push(`The time between two checks for new mail and calendar changes is a whole number of seconds, from ${MIN_CHECK_SECONDS} to ${MAX_CHECK_SECONDS}.`);
+    if (!Number.isInteger(n) || n < MIN_CHECK_SECONDS || n > MAX_CHECK_SECONDS) problems.push(`The time between two checks for new mail, calendar changes and Drive changes is a whole number of seconds, from ${MIN_CHECK_SECONDS} to ${MAX_CHECK_SECONDS}.`);
     else checkSeconds = n;
   }
   const p = isObject(input.push) ? input.push : {};
@@ -166,7 +173,7 @@ export function checkAccountInput(input: AccountInput, options: { needName: bool
   return { ok: true, value: { name, clientId, services, checkSeconds, push: { enabled, project, topic, subscription, byHand: p.byHand === true } } };
 }
 
-const TOP_KEYS = ['google_format', 'name', 'clientId', 'address', 'services', 'scopes', 'signedInAt', 'endedAt', 'lastError', 'checkSeconds', 'push', 'createdAt', 'changedAt'];
+const TOP_KEYS = ['google_format', 'name', 'clientId', 'address', 'services', 'scopes', 'signedInAt', 'endedAt', 'lastError', 'checkSeconds', 'push', 'driveFolders', 'createdAt', 'changedAt'];
 const PUSH_KEYS = ['enabled', 'project', 'topic', 'subscription', 'byHand', 'setUpAt', 'watchedAt', 'watchExpiration', 'steps', 'error'];
 
 const strOrNull = (v: unknown): v is string | null => v === null || typeof v === 'string';
@@ -210,6 +217,7 @@ export function parseAccount(text: string, name: string): Checked<GoogleAccount>
     if (!Array.isArray(p.steps) || !p.steps.every((x) => isObject(x) && typeof x.step === 'string' && typeof x.ok === 'boolean' && typeof x.text === 'string')) problems.push('push.steps must be a list of {"step", "ok", "text"}.');
     if (!errOrNull(p.error)) problems.push('push.error must be {"at", "text"} or null.');
   }
+  if (data.driveFolders !== undefined) problems.push(...folderListProblems(data.driveFolders));
   if (problems.length > 0) return { ok: false, problems };
   return { ok: true, value: data as unknown as GoogleAccount };
 }

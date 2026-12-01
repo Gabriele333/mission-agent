@@ -95,6 +95,11 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
         { id: 'read', title: 'Read only', scopes: ['calendar.readonly'] },
         { id: 'write', title: 'Read and write', scopes: ['calendar.readonly', 'calendar.events'] },
       ] },
+      { id: 'drive', title: 'Google Drive', levels: [
+        { id: 'off', title: 'Off', scopes: [] },
+        { id: 'read', title: 'Read only', scopes: ['drive.readonly'] },
+        { id: 'write', title: 'Read and write', scopes: ['drive'] },
+      ] },
     ]);
     expect(existsSync(pathsFor(r.root).googleAccountsDir)).toBe(false);
   });
@@ -111,7 +116,7 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     // No tool before the sign-in.
     expect(r.harness.catalogs.tools.get('tool:gmail_work')).toBeUndefined();
     const one = (await get(r, '/api/settings/google/work')).data;
-    expect(one.account).toMatchObject({ name: 'work', state: 'not_signed_in', hasClientSecret: true, tools: [{ id: 'tool:gmail_work', inCatalog: false }, { id: 'tool:calendar_work', level: 'off', inCatalog: false }] });
+    expect(one.account).toMatchObject({ name: 'work', state: 'not_signed_in', hasClientSecret: true, tools: [{ id: 'tool:gmail_work', inCatalog: false }, { id: 'tool:calendar_work', level: 'off', inCatalog: false }, { id: 'tool:drive_work', level: 'off', inCatalog: false }] });
     expect(changes(r).at(-1)).toMatchObject({ section: 'integrations', action: 'google-new' });
     expect(JSON.stringify(changes(r))).not.toContain('client-secret-abc123');
   });
@@ -295,12 +300,13 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     expect(one.account.tools.map((t: Json) => [t.id, t.level, t.inCatalog, t.operations.length])).toEqual([
       ['tool:gmail_work', 'read', true, 5],
       ['tool:calendar_work', 'write', true, 8],
+      ['tool:drive_work', 'off', false, 0],
     ]);
     const cal = one.account.tools[1];
     expect(cal.subscribers.map((x: Json) => x.name)).toEqual(['diary']);
     expect(cal.triggers).toEqual(['trigger:calendar.changed', 'trigger:calendar.starting']);
     expect(one.account.tools[0].subscribers).toEqual([]);
-    expect(Object.keys(one.access)).toEqual(['tool:gmail_work', 'tool:calendar_work']);
+    expect(Object.keys(one.access)).toEqual(['tool:gmail_work', 'tool:calendar_work', 'tool:drive_work']);
     expect(one.access['tool:calendar_work'].missions.find((x: Json) => x.id === m.id)?.operations.find((o: Json) => o.action === 'action:calendar_work.get_event')?.state).toBe('allowed');
     // A subscription needs get_event on.
     expect(() => mission(r, 'blind', ['tool:calendar_work'], [], [{ use: 'trigger:calendar.changed', account: 'work' }])).toThrow(/get_event set to Ask or Allowed/);
@@ -431,7 +437,7 @@ describe('the Settings page script for Google (§A.6)', () => {
     expect(access.byId('google-access-calendar-0-0')).toBeDefined();
     expect(access.byId('google-access-gmail-0-0')).toBeDefined();
     const edit = await settingsPage(r, '/settings/library/integrations/google/work/edit');
-    await edit.waitForText('Seconds between two checks for new mail and calendar changes');
+    await edit.waitForText('Seconds between two checks for new mail, calendar changes and Drive changes');
     expect(edit.byId('google-edit-level-calendar').value).toBe('write');
     expect(edit.text()).toContain('needs a new sign-in');
   });

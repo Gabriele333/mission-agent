@@ -6,6 +6,18 @@ import { checkManifestData } from './schema.js';
 /** Keys that get an empty line before them, as in the example of §A.4. */
 const SECTION_KEYS = new Set(['triggers', 'tools', 'skills', 'context', 'signals', 'gates', 'model', 'limits']);
 
+/**
+ * The entries of `tools` in a file: the plain id for a tool with no settings, and the mapping form
+ * `{use: <id>, ...settings}` for a tool with settings (§A.4). Settings of a tool that is not listed
+ * are left out.
+ */
+export function toolEntries(tools: readonly string[], settings: Manifest['toolSettings']): (string | Record<string, unknown>)[] {
+  return tools.map((id) => {
+    const s = settings?.[id];
+    return s === undefined || Object.keys(s).length === 0 ? id : { use: id, ...structuredClone(s) };
+  });
+}
+
 /** The manifest as a plain object, with the key order of the example in §A.4. */
 export function manifestToPlain(m: Manifest): Record<string, unknown> {
   const out: Record<string, unknown> = {
@@ -16,7 +28,7 @@ export function manifestToPlain(m: Manifest): Record<string, unknown> {
     version: m.version,
     status: m.status,
     triggers: m.triggers.map(({ use, ...params }) => ({ use, ...params })),
-    tools: [...m.tools],
+    tools: toolEntries(m.tools, m.toolSettings),
     ...(m.skills !== undefined && m.skills.length > 0 ? { skills: [...m.skills] } : {}),
     context: { instructions: m.context.instructions },
     signals: [...m.signals],
@@ -124,7 +136,21 @@ export function updateManifestText(oldText: string | undefined, m: Manifest): st
   for (const k of Object.keys(old)) if (!(k in plain)) doc.delete(k);
   for (const [i, k] of newKeys.entries()) {
     if (k in old) {
-      if (changed.includes(k)) doc.set(k, createNode(doc, k, plain[k]));
+      if (changed.includes(k)) {
+        const node = createNode(doc, k, plain[k]);
+        // A tool that stays as it was keeps its own item, with its comments.
+        const before = doc.get(k, true);
+        if (k === 'tools' && YAML.isSeq(before) && YAML.isSeq(node)) {
+          const unused = [...before.items];
+          node.items = node.items.map((item) => {
+            const value = YAML.isNode(item) ? item.toJSON() : item;
+            const at = unused.findIndex((x) => YAML.isNode(x) && isDeepStrictEqual(x.toJSON(), value));
+            if (at === -1) return item;
+            return unused.splice(at, 1)[0] as typeof item;
+          });
+        }
+        doc.set(k, node);
+      }
       continue;
     }
     const pair = doc.createPair(k, createNode(doc, k, plain[k]));

@@ -100,7 +100,7 @@ import {
   type ToolHost,
   type TriggerEvent,
 } from '../types.js';
-import { calendarPositionKey, CALENDAR_CHANGED_TRIGGER_ID, createGoogleCall, createGoogleIntegration, GMAIL_TRIGGER_ID, positionKey, type GoogleIntegration } from '../integrations/google/index.js';
+import { calendarPositionKey, CALENDAR_CHANGED_TRIGGER_ID, createGoogleCall, createGoogleIntegration, DRIVE_CHANGED_TRIGGER_ID, drivePositionKey, GMAIL_TRIGGER_ID, positionKey, type GoogleIntegration } from '../integrations/google/index.js';
 import { approvalDetails } from './approval-details.js';
 import { moveToLibrary, type LibraryClash, type LibraryMove } from './library-move.js';
 import { oweSkillsToManifests, owedSkillsFile, validLibrarySkillNames } from '../skills/index.js';
@@ -475,6 +475,8 @@ export function createHarness(options: HarnessOptions): Harness {
     },
     changed: () => reloadGoogle(),
     redact: (t) => safeRedact(t),
+    // Read for each call and each check: the registry exists by then.
+    settingsOf: (missionId, toolId) => registry.get(missionId)?.toolSettings?.[toolId],
   });
   const googleIntegration: GoogleIntegration = google;
   /** The saved values of a trigger are in the `state` table under this prefix (§B.2). */
@@ -659,6 +661,7 @@ export function createHarness(options: HarnessOptions): Harness {
           operationsOf: (toolId) => toolCatalog.get(toolId)?.operations,
           librarySkills: () => validLibrarySkillNames(paths),
           toolDetails: (r) => googleIntegration.approvalDetails(r),
+          settingsSpec: (toolId) => toolCatalog.get(toolId)?.settings,
         });
       } catch (err) {
         log(`The details of an approval request could not be built: ${errorText(err)}`);
@@ -1861,6 +1864,8 @@ export function createHarness(options: HarnessOptions): Harness {
         try {
           store.deleteState(`${TRIGGER_POSITION_PREFIX}${GMAIL_TRIGGER_ID}|${positionKey(name)}`);
           store.deleteState(`${TRIGGER_POSITION_PREFIX}${CALENDAR_CHANGED_TRIGGER_ID}|${calendarPositionKey(name)}`);
+          store.deleteState(`${TRIGGER_POSITION_PREFIX}${DRIVE_CHANGED_TRIGGER_ID}|${drivePositionKey(name)}`);
+          googleIntegration.forgetFolders(name);
         } catch (err) {
           log(`The saved point of the Google account ${name} could not be removed: ${errorText(err)}`);
         }

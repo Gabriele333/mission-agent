@@ -5,8 +5,9 @@ import { accessLines, actionLabel, convertLegacy, toolAccess, ACCESS_WORDS, type
 import type { Paths } from '../paths.js';
 import { libraryDir as programLibraryDir } from '../program.js';
 import { alwaysAsks, visibleLine } from '../safety/index.js';
+import { toolEntries } from '../manifest/yaml-write.js';
 import { REGISTRY_ACTION_IDS } from '../tools/index.js';
-import type { ApprovalRequest, GateRule, Manifest, MissionRegistry, Store } from '../types.js';
+import type { ApprovalRequest, GateRule, Manifest, MissionRegistry, Store, ToolSettings, ToolSettingsSpec } from '../types.js';
 
 /**
  * The text the harness adds to an approval request of the mission admin (§4.2, §4.2.1):
@@ -32,6 +33,45 @@ export interface ApprovalDetailsContext {
    * would send (§A.6). Undefined when the tool adds nothing.
    */
   toolDetails?: (req: ApprovalRequest) => Promise<string | undefined>;
+  /** What the settings of a tool mean, such as the folders of a Drive tool (§A.6). Without it, settings are shown as they are. */
+  settingsSpec?: (toolId: string) => ToolSettingsSpec | undefined;
+}
+
+/** The tool ids and the settings of a list of tools in either form, from an input that is not validated yet (§A.4). */
+function splitTools(value: unknown): { tools: string[]; settings: Record<string, ToolSettings> } {
+  const tools: string[] = [];
+  const settings: Record<string, ToolSettings> = {};
+  for (const t of asList<unknown>(value)) {
+    if (typeof t === 'string') tools.push(t);
+    else if (t !== null && typeof t === 'object' && typeof (t as { use?: unknown }).use === 'string') {
+      const { use, ...rest } = t as { use: string } & Record<string, unknown>;
+      tools.push(use);
+      if (Object.keys(rest).length > 0) settings[use] = rest;
+    }
+  }
+  return { tools, settings };
+}
+
+/** The settings of each tool in words, such as the folders of a Drive tool. */
+function settingsText(settings: Record<string, ToolSettings>, ctx: ApprovalDetailsContext): string[] {
+  return Object.entries(settings).map(([toolId, x]) => {
+    const words = ctx.settingsSpec?.(toolId)?.describe?.(x) ?? JSON.stringify(x);
+    return `Settings of ${visibleLine(toolId)}: ${visibleLine(words)}`;
+  });
+}
+
+/** What an edit changes in the settings of the tools, such as `- tool:drive_work, folder invoices: Off to Read`. */
+function settingsChanges(before: Record<string, ToolSettings>, after: Record<string, ToolSettings>, ctx: ApprovalDetailsContext): string[] {
+  const lines: string[] = [];
+  for (const toolId of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
+    const b = before[toolId];
+    const a = after[toolId];
+    if (JSON.stringify(b ?? null) === JSON.stringify(a ?? null)) continue;
+    const spec = ctx.settingsSpec?.(toolId)?.changes;
+    const changed = spec !== undefined ? spec(b, a) : [`${JSON.stringify(b ?? {})} to ${JSON.stringify(a ?? {})}`];
+    for (const c of changed) lines.push(`- ${visibleLine(toolId)}, ${visibleLine(c)}`);
+  }
+  return lines;
 }
 
 /** Undefined for a request that needs nothing beyond its input. */
@@ -168,12 +208,13 @@ async function createDetails(input: Record<string, unknown>, ctx: ApprovalDetail
   const draft = (input.manifest ?? {}) as Record<string, unknown>;
   // The draft is not validated yet, so its name may hold a line break or a control character.
   const name = typeof draft.name === 'string' ? visibleLine(draft.name) : '(no name)';
-  const tools = asList<unknown>(draft.tools).filter((t): t is string => typeof t === 'string');
+  const { tools, settings } = splitTools(draft.tools);
   const missing = await missingOf({ tools, triggers: asList(draft.triggers) }, ctx);
   const skills = skillsOf(draft.skills);
   return [
     `Creates the mission ${name} with the manifest below.`,
     ...accessText({ tools, gates: gatesOf(draft.gates) }, ctx),
+    ...settingsText(settings, ctx),
     skillsText(skills),
     ...unknownSkills(skills, ctx),
     missingText(missing),
@@ -202,7 +243,8 @@ async function editDetails(input: Record<string, unknown>, ctx: ApprovalDetailsC
   const record = current as unknown as Record<string, unknown>;
   for (const [field, next] of Object.entries(changes)) {
     if (next === undefined) continue;
-    const now = field === 'context' ? current.context.instructions : record[field];
+    // The tools as the manifest writes them: a tool with settings in the mapping form.
+    const now = field === 'context' ? current.context.instructions : field === 'tools' ? toolEntries(current.tools, current.toolSettings) : record[field];
     const after = field === 'context' && next !== null && typeof next === 'object' ? (next as { instructions?: unknown }).instructions : next;
     if (JSON.stringify(now) === JSON.stringify(after)) {
       lines.push(`- ${visibleLine(field)}: unchanged`);
@@ -211,13 +253,20 @@ async function editDetails(input: Record<string, unknown>, ctx: ApprovalDetailsC
     const label = field === 'context' ? 'context.instructions' : visibleLine(field);
     lines.push(`- ${label}`, '  now:', indent(show(now)), '  new:', indent(show(after)));
   }
-  const tools = changes.tools !== undefined && changes.tools !== null ? asList<string>(changes.tools) : current.tools;
+  const split = changes.tools !== undefined && changes.tools !== null ? splitTools(changes.tools) : undefined;
+  const tools = split !== undefined ? split.tools : current.tools;
   if (ctx.operationsOf !== undefined && (changes.tools !== undefined || changes.gates !== undefined)) {
     const before = convertLegacy(current, ctx.operationsOf).manifest;
-    const after = { tools: tools.filter((t) => typeof t === 'string'), gates: changes.gates !== undefined && changes.gates !== null ? gatesOf(changes.gates) : before.gates };
+    const after = { tools, gates: changes.gates !== undefined && changes.gates !== null ? gatesOf(changes.gates) : before.gates };
     const changed = accessChanges(before, after, ctx.operationsOf);
     lines.push(changed.length > 0 ? 'What changes in the access:' : 'The access of every operation stays the same.', ...changed);
     lines.push(...accessText(after, ctx));
+  }
+  if (split !== undefined) {
+    // A new list of tools replaces the settings: a tool given as a plain id has none.
+    const changed = settingsChanges(current.toolSettings ?? {}, split.settings, ctx);
+    lines.push(changed.length > 0 ? 'What changes in the settings of the tools, such as the folders of a Drive tool:' : 'The settings of the tools stay the same.', ...changed);
+    lines.push(...settingsText(split.settings, ctx));
   }
   if (changes.skills !== undefined) {
     const before = current.skills ?? [];

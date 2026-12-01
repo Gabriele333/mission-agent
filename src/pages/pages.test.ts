@@ -423,7 +423,7 @@ describe('the dashboard routes (chapter 6)', () => {
     expect(search?.credentials).toEqual([]);
     expect(d.tools.find((t) => t.id === 'tool:mission_registry')?.reservedFor).toEqual(['sys-mission-admin']);
     expect(d.triggers.find((t) => t.id === 'trigger:cron')?.missions.map((m) => m.id)).toEqual([DAILY_ID]);
-    expect(d.triggers.map((t) => t.id).sort()).toEqual(['trigger:calendar.changed', 'trigger:calendar.starting', 'trigger:chat', 'trigger:cron', 'trigger:gmail.received']);
+    expect(d.triggers.map((t) => t.id).sort()).toEqual(['trigger:calendar.changed', 'trigger:calendar.starting', 'trigger:chat', 'trigger:cron', 'trigger:drive.changed', 'trigger:gmail.received']);
   });
 
   it('changes nothing in the database when every dashboard route is read', async () => {

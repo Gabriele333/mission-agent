@@ -1,4 +1,4 @@
-import type { Manifest, MissionStatus } from '../types.js';
+import type { Manifest, MissionStatus, ToolSettings } from '../types.js';
 import { ACCESS_WORDS, convertLegacy, toolAccess, type OperationsOf } from './access.js';
 
 /**
@@ -41,23 +41,32 @@ export interface OverviewInput {
   operationsOf?: OperationsOf;
   /** True for an action that asks whenever it is on, such as a shell command. */
   alwaysAsks?: (action: string) => boolean;
+  /** The settings of a tool in words, such as the folders of a Drive tool, or undefined. */
+  settingsText?: (toolId: string, settings: ToolSettings) => string | undefined;
 }
 
 /** One line per tool, with its operations that are on and their state (§D.3). */
-function toolLines(m: Manifest, operationsOf: OperationsOf | undefined, alwaysAsks: (action: string) => boolean): string[] {
-  if (operationsOf === undefined) return m.tools.map((t) => `\`${t}\``);
+function toolLines(m: Manifest, operationsOf: OperationsOf | undefined, alwaysAsks: (action: string) => boolean, settingsText: OverviewInput['settingsText']): string[] {
+  /** The settings of a tool in words, as a sentence after its line, or nothing. */
+  const extra = (t: string): string => {
+    const s = m.toolSettings?.[t];
+    if (s === undefined) return '';
+    const text = settingsText?.(t, s);
+    return text === undefined || text === '' ? '' : ` ${text}`;
+  };
+  if (operationsOf === undefined) return m.tools.map((t) => `\`${t}\`${extra(t)}`);
   const access = convertLegacy(m, operationsOf).manifest;
   return m.tools.map((t) => {
     const ops = operationsOf(t);
     if (ops === undefined) return `\`${t}\`: not loaded, so no operation runs.`;
     const on = toolAccess(access, t, ops, alwaysAsks).filter((o) => o.state !== 'off');
-    if (on.length === 0) return `\`${t}\`: every operation is off.`;
-    return `\`${t}\`: ${on.map((o) => `\`${o.action}\` ${ACCESS_WORDS[o.state]}${o.note === undefined ? '' : ` (note: ${o.note})`}`).join(', ')}.`;
+    if (on.length === 0) return `\`${t}\`: every operation is off.${extra(t)}`;
+    return `\`${t}\`: ${on.map((o) => `\`${o.action}\` ${ACCESS_WORDS[o.state]}${o.note === undefined ? '' : ` (note: ${o.note})`}`).join(', ')}.${extra(t)}`;
   });
 }
 
 /** The text of the overview note. It depends only on its input, so it is written only when the manifest or the folder changes. */
-export function overviewNoteText({ manifest: m, folder, skills, operationsOf, alwaysAsks }: OverviewInput): string {
+export function overviewNoteText({ manifest: m, folder, skills, operationsOf, alwaysAsks, settingsText }: OverviewInput): string {
   const triggers = m.triggers.map(triggerText);
   const header = [
     '---',
@@ -95,7 +104,7 @@ export function overviewNoteText({ manifest: m, folder, skills, operationsOf, al
     '## Tools',
     '',
     ...(operationsOf === undefined ? [] : ['Each tool with its operations that are on: Allowed runs with no approval, and Ask waits for the approval of the user. Every other operation is off.', '']),
-    ...list(toolLines(m, operationsOf, alwaysAsks ?? (() => false)), 'No tool besides the ones every mission has.'),
+    ...list(toolLines(m, operationsOf, alwaysAsks ?? (() => false), settingsText), 'No tool besides the ones every mission has.'),
     '',
     '## Gates',
     '',

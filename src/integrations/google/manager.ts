@@ -11,8 +11,8 @@ import {
   type GoogleAccount,
   type StoredAccount,
 } from './accounts.js';
-import { CALENDAR_BASE, GMAIL_BASE, GoogleError, REVOKE_URL, TOKEN_URL, type GoogleCall, type GoogleRequest } from './api.js';
-import { CALENDAR_READONLY_SCOPE, CALENDAR_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, missingScopes, scopeName, scopesFor, SERVICES } from './services.js';
+import { CALENDAR_BASE, DRIVE_BASE, GMAIL_BASE, GoogleError, REVOKE_URL, TOKEN_URL, type GoogleCall, type GoogleRequest } from './api.js';
+import { CALENDAR_READONLY_SCOPE, CALENDAR_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, missingScopes, scopeName, scopesFor, SERVICES } from './services.js';
 import { authorizationUrl, createPkce, createState, SIGN_IN_WINDOW_MS } from './signin.js';
 
 /**
@@ -349,6 +349,14 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
       try {
         const primary = (await deps.call({ method: 'GET', url: `${CALENDAR_BASE}/users/me/calendarList/primary`, token })) as Record<string, unknown>;
         if (typeof primary.id === 'string' && primary.id.includes('@')) address = primary.id;
+      } catch (err) {
+        addressNote = ` The mail address could not be read: ${errorText(err)}`;
+      }
+    } else if (granted.includes(DRIVE_READONLY_SCOPE) || granted.includes(DRIVE_SCOPE)) {
+      // Google Drive only: the user of about.get is the account. Google may leave out the address.
+      try {
+        const about = (await deps.call({ method: 'GET', url: `${DRIVE_BASE}/about`, query: { fields: 'user(emailAddress)' }, token })) as { user?: { emailAddress?: unknown } };
+        if (typeof about.user?.emailAddress === 'string' && about.user.emailAddress.includes('@')) address = about.user.emailAddress;
       } catch (err) {
         addressNote = ` The mail address could not be read: ${errorText(err)}`;
       }

@@ -21,6 +21,7 @@ import {
   type ToolCatalog,
   type ToolContext,
   type ToolDefinition,
+  type ToolSettings,
   type TriggerDefinition,
 } from '../types.js';
 import { libraryDir as programLibraryDir } from '../program.js';
@@ -77,7 +78,17 @@ const fields = {
   name: z.string().describe('Short, lowercase, words joined by hyphens, unique, such as "news-curator". Must not start with "sys-".'),
   description: z.string().describe('One line that says what the mission is for. The chat mission and the scope check read it to route chat messages.'),
   triggers: z.array(triggerSchema).describe('What starts a run of the mission. List "trigger:chat" so the user can talk to it.'),
-  tools: z.array(z.string()).describe('Tool ids from list_catalog. The message tool, the delete tool and the file tools are always there: do not list them.'),
+  tools: z
+    .array(
+      z.union([
+        z.string(),
+        z.object({ use: z.string(), folders: z.record(z.string(), z.enum(['read', 'write'])).optional() }).strict(),
+      ]),
+    )
+    .describe(
+      'Tool ids from list_catalog. The message tool, the delete tool and the file tools are always there: do not list them. ' +
+        'A tool with settings in list_catalog, such as a Drive tool, can be given in the mapping form {"use": "<tool id>", "folders": {"<key>": "read" or "write"}}.',
+    ),
   skills: z
     .array(z.string())
     .describe('Names of skills of the skill library from list_catalog that the mission may use. A skill that is not listed is off. Give an empty list for none.'),
@@ -197,12 +208,29 @@ async function notifyChanged(ctx: ToolContext, id: MissionId): Promise<string> {
   }
 }
 
+/** The tool ids and the settings of a list of tools in either form (§A.4). */
+function splitTools(list: readonly (string | { use: string; folders?: Record<string, 'read' | 'write'> | undefined })[]): { tools: string[]; toolSettings: Record<string, ToolSettings> } {
+  const tools: string[] = [];
+  const toolSettings: Record<string, ToolSettings> = {};
+  for (const t of list) {
+    if (typeof t === 'string') {
+      tools.push(t);
+      continue;
+    }
+    tools.push(t.use);
+    if (t.folders !== undefined) toolSettings[t.use] = { folders: t.folders };
+  }
+  return { tools, toolSettings };
+}
+
 function draftFromInput(m: CreateArgs['manifest']): ManifestDraft {
+  const split = splitTools(m.tools);
   const draft: ManifestDraft = {
     name: m.name,
     description: m.description,
     triggers: m.triggers,
-    tools: m.tools,
+    tools: split.tools,
+    ...(Object.keys(split.toolSettings).length > 0 ? { toolSettings: split.toolSettings } : {}),
     context: { instructions: m.context.instructions },
     signals: m.signals ?? [],
     gates: m.gates,
@@ -219,6 +247,13 @@ function patchFromInput(changes: EditArgs['changes']): Partial<ManifestDraft> {
   const patch: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(changes)) {
     if (value === undefined) continue;
+    if (key === 'tools' && Array.isArray(value)) {
+      // A new list of tools replaces the settings too: a tool given as a plain id has none.
+      const split = splitTools(value as Parameters<typeof splitTools>[0]);
+      patch.tools = split.tools;
+      patch.toolSettings = Object.keys(split.toolSettings).length > 0 ? split.toolSettings : undefined;
+      continue;
+    }
     patch[key] = value === null ? undefined : value;
   }
   return patch as Partial<ManifestDraft>;
@@ -259,7 +294,13 @@ export function listCatalog(deps: MissionRegistryToolDeps): ToolResult {
     const t = catalog.get(id);
     if (t === undefined) return [];
     const reservedFor = catalog.toolReservedFor(id);
-    return [{ id, ...(reservedFor === undefined ? {} : { reservedFor }), credentials: t.credentials, operations: operations(t) }];
+    let settings: Record<string, unknown> | undefined;
+    try {
+      settings = t.settings?.offer?.();
+    } catch {
+      settings = undefined;
+    }
+    return [{ id, ...(reservedFor === undefined ? {} : { reservedFor }), credentials: t.credentials, operations: operations(t), ...(settings !== undefined ? { settings } : {}) }];
   });
   const alwaysOn = catalog.alwaysOn().flatMap(operations);
   let librarySkills: { name: string; description: string }[] = [];

@@ -1709,6 +1709,8 @@ window.MAS = window.MAS || { sections: {} };
    * asks first, in a dialog.
    * o: { prefix, tool (the name in the address of the tool), access, done(kind, text, list) }.
    */
+  const FOLDER_WORDS = { off: 'Off', read: 'Read', write: 'Read and write' };
+
   function accessPart(o) {
     const a = o.access;
     const result = el('div');
@@ -1740,13 +1742,36 @@ window.MAS = window.MAS || { sections: {} };
           });
         } } });
       }));
+      // The Folders block of a Drive tool (§A.6): Read and write only where the account allows it.
+      const folders = (m.folders || []).map(function (f, fi) {
+        const levels = f.allowed === 'write' ? ['off', 'read', 'write'] : f.allowed === 'read' ? ['off', 'read'] : ['off'];
+        if (levels.indexOf(f.mission) < 0) levels.push(f.mission);
+        const select = el('select', { id: o.prefix + mi + '-folder-' + fi, disabled: fixed, attrs: { 'aria-label': 'Level of ' + m.name + ' on the folder ' + f.key } },
+          levels.map(function (l) { return el('option', { value: l, text: FOLDER_WORDS[l], selected: f.mission === l }); }));
+        return { f: f, select: select };
+      });
+      const folderRows = folders.map(function (x) {
+        const f = x.f;
+        const note = f.allowed === 'off' ? 'The account no longer has this folder.' : f.why ? 'Now ' + FOLDER_WORDS[f.applies] + ': ' + f.why + '.' : '';
+        return el('tr', null, [
+          td(el('div', null, [el('strong', { text: f.key }), f.name ? el('div', { className: 'muted small cell-text', text: f.name }) : null])),
+          td(el('span', { className: 'cell-text', text: 'The account allows ' + FOLDER_WORDS[f.allowed] + '.' + (note ? ' ' + note : '') })),
+          td(x.select),
+        ]);
+      });
       return {
         m: m,
         selects: selects,
+        folders: folders,
         node: el('div', { className: 'gate-row', id: o.prefix + 'mission-' + mi }, [
           el('div', { className: 'card-head' }, [el('h3', { text: m.name }), shortcuts]),
           m.locked ? el('p', { className: 'help', text: m.locked + ' The page cannot change its access.' }) : null,
           listTable([{ text: 'Operation' }, { text: 'Kind' }, { text: 'Access' }], rows),
+          m.folders ? el('div', { className: 'access-folders' }, [
+            el('h4', { text: 'Folders' }),
+            folderRows.length === 0 ? el('p', { className: 'muted', text: 'The account lists no folder. Add folders in Edit.' })
+              : listTable([{ text: 'Folder' }, { text: 'The account' }, { text: 'This mission' }], folderRows),
+          ]) : null,
         ]),
       };
     });
@@ -1777,6 +1802,19 @@ window.MAS = window.MAS || { sections: {} };
         }
         if (r.data.changes.length > 0) lines.push(b.m.name + ': ' + r.data.changes.join(', '));
       }
+      // The folders after the operations: a mission has to have the tool before it gets folders.
+      for (const b of blocks) {
+        const wanted = {};
+        b.folders.forEach(function (x) { if (x.select.value !== x.f.mission) wanted[x.f.key] = x.select.value; });
+        if (Object.keys(wanted).length === 0) continue;
+        const r = await MA.api('POST', '/api/settings/tools/' + encodeURIComponent(o.tool) + '/folders', { missionId: b.m.id, folders: wanted });
+        if (!r.ok) {
+          const list = r.data && Array.isArray(r.data.problems) ? r.data.problems : [];
+          problems.push(MA.errorText(r) + (list.length > 0 ? ' ' + list.join(' ') : ''));
+          continue;
+        }
+        if (r.data.changes.length > 0) lines.push(b.m.name + ': ' + r.data.changes.join(', '));
+      }
       save.disabled = false;
       if (problems.length > 0) {
         MA.replace(result, el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [
@@ -1791,6 +1829,7 @@ window.MAS = window.MAS || { sections: {} };
     return [
       el('p', { className: 'help', text: 'Each operation of the tool is Off, Ask or Allowed for each mission. Off: the mission cannot use it. Ask: each call waits for your approval. Allowed: it runs without asking. A mission has the tool when at least one operation is not Off. Every operation of a new tool starts Off.' }),
       el('p', { className: 'help', text: 'Switching an operation off applies to its next call, also in a run in progress. A tool that a mission gets is there from its next run.' }),
+      a.missions.some(function (m) { return m.folders; }) ? el('p', { className: 'help', text: 'Folders: the tool reaches only the folders given to the mission, and what is inside them. Google gives the account access to the whole Drive: this limit is kept by this agent, on every call, not by Google. A change applies to the next call, also in a run in progress.' }) : null,
       a.note ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, el('span', { text: a.note })) : null,
       blocks.length === 0 ? el('p', { className: 'muted', text: 'No mission can be given this tool.' }) : blocks.map(function (b) { return b.node; }),
       a.notLoaded.length > 0 ? el('p', { className: 'help', text: 'These missions list the tool, but they do not load, so their access is not shown here: ' + a.notLoaded.map(function (m) { return m.name; }).join(', ') + '.' }) : null,

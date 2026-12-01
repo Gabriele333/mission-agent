@@ -8,7 +8,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
  * messages, threads, labels, history, drafts, send, modify, trash, attachments, watch), Pub/Sub
  * (topics, subscriptions, IAM policy, pull and acknowledge) and Google Calendar (the list of
  * calendars, events with sync tokens and the answer 410 for a token that is no longer valid, single
- * events of recurring ones in a time range, get, insert, patch, delete, and free and busy times).
+ * events of recurring ones in a time range, get, insert, patch, delete, and free and busy times)
+ * and Google Drive (files get, list with a query, export, download, create and update with
+ * content, permissions, the changes with a page token that can stop being valid, shared drives,
+ * shortcuts, files that this account cannot see, and a file with two parents).
  * No test reaches the real service.
  */
 
@@ -87,8 +90,34 @@ export interface RecordedRequest {
   path: string;
   query: URLSearchParams;
   body: string;
+  /** The body as it came, for an upload with content. */
+  raw: Buffer;
+  contentType: string;
   auth: string | undefined;
 }
+
+export interface FakeDriveFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  parents: string[];
+  /** Set for a file of a shared drive. */
+  driveId?: string;
+  trashed: boolean;
+  content: Buffer;
+  createdTime: string;
+  modifiedTime: string;
+  version: number;
+  owners: { displayName: string; emailAddress: string }[];
+  lastModifyingUser?: { displayName: string; emailAddress: string };
+  shortcutDetails?: { targetId: string; targetMimeType: string };
+  permissions: { type: string; role: string; emailAddress: string }[];
+}
+
+export const FAKE_FOLDER = 'application/vnd.google-apps.folder';
+export const FAKE_DOC = 'application/vnd.google-apps.document';
+export const FAKE_SHEET = 'application/vnd.google-apps.spreadsheet';
+export const FAKE_SHORTCUT = 'application/vnd.google-apps.shortcut';
 
 export interface FakeGoogleOptions {
   /** The scopes that the sign-in grants. Default: every scope asked. */
@@ -153,12 +182,24 @@ export class FakeGoogle {
   minSyncSeq = 0;
   /** Answers every Calendar request with this status, such as 429. */
   calendarStatus: number | undefined;
+  /** The files of Drive, by id. My Drive has the root folder `mydrive-root`. */
+  driveFiles = new Map<string, FakeDriveFile>();
+  /** Files that this account cannot see: Drive answers 404 for them, as for a folder of another person. */
+  driveHidden = new Set<string>();
+  /** The changes of Drive, in order. A page token is the number of the first change to give. */
+  driveChanges: { seq: number; fileId: string; time: string; removed?: boolean }[] = [];
+  driveSeq = 1;
+  /** A page token below this number answers 400, as Google does for a position it no longer accepts. */
+  minDriveSeq = 0;
+  /** Answers every Drive request with this status, such as 429. */
+  driveStatus: number | undefined;
   private waiters: (() => void)[] = [];
   private next = 1;
 
   constructor(options: FakeGoogleOptions = {}) {
     this.address = options.address ?? 'owner@example.com';
     this.grant = options.grant ?? ((asked) => asked);
+    this.driveFiles.set('mydrive-root', this.newDriveFile({ id: 'mydrive-root', name: 'My Drive', mimeType: FAKE_FOLDER, parents: [] }));
     this.calendars = [
       { id: this.address, summary: this.address, timeZone: 'Europe/Rome', primary: true, accessRole: 'owner' },
       { id: 'team123@group.calendar.google.com', summary: 'Team', timeZone: 'America/New_York', accessRole: 'writer' },
@@ -258,14 +299,16 @@ export class FakeGoogle {
     const path = `/${parts.slice(1).join('/')}`;
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
-    const body = Buffer.concat(chunks).toString('utf8');
-    const r: RecordedRequest = { method: req.method ?? 'GET', host, path, query: url.searchParams, body, auth: req.headers.authorization };
+    const raw = Buffer.concat(chunks);
+    const body = raw.toString('utf8');
+    const r: RecordedRequest = { method: req.method ?? 'GET', host, path, query: url.searchParams, body, raw, contentType: String(req.headers['content-type'] ?? ''), auth: req.headers.authorization };
     this.requests.push(r);
     if (host === 'accounts.google.com') return this.auth(r, res);
     if (host === 'oauth2.googleapis.com') return this.oauth(r, res);
     if (host === 'gmail.googleapis.com') return this.gmail(r, res);
     if (host === 'pubsub.googleapis.com') return this.pubsub(r, res);
     if (host === 'www.googleapis.com' && path.startsWith('/calendar/v3/')) return this.calendar(r, res);
+    if (host === 'www.googleapis.com' && (path.startsWith('/drive/v3/') || path.startsWith('/upload/drive/v3/'))) return this.drive(r, res);
     this.send(res, 404, { error: { code: 404, message: `unknown host ${host}` } });
   }
 
@@ -792,6 +835,293 @@ export class FakeGoogle {
         res.writeHead(204);
         res.end();
         return;
+      }
+    }
+    this.apiError(res, 404, `Not found: ${r.method} ${p}`, 'notFound', 'NOT_FOUND');
+  }
+
+  // ------------------------------------------------------------ Google Drive
+
+  private driveTime(seq: number): string {
+    return new Date(Date.UTC(2026, 10, 30, 9, 0, 0) + seq * 1000).toISOString();
+  }
+
+  private newDriveFile(f: Partial<FakeDriveFile> & { name: string }): FakeDriveFile {
+    const seq = this.driveSeq;
+    return {
+      id: f.id ?? this.id('drivefile'),
+      name: f.name,
+      mimeType: f.mimeType ?? 'text/plain',
+      parents: f.parents ?? ['mydrive-root'],
+      ...(f.driveId !== undefined ? { driveId: f.driveId } : {}),
+      trashed: f.trashed ?? false,
+      content: f.content ?? Buffer.alloc(0),
+      createdTime: f.createdTime ?? this.driveTime(seq),
+      modifiedTime: f.modifiedTime ?? this.driveTime(seq),
+      version: f.version ?? 1,
+      owners: f.owners ?? [{ displayName: 'Owner', emailAddress: this.address }],
+      ...(f.lastModifyingUser !== undefined ? { lastModifyingUser: f.lastModifyingUser } : {}),
+      ...(f.shortcutDetails !== undefined ? { shortcutDetails: f.shortcutDetails } : {}),
+      permissions: f.permissions ?? [],
+    };
+  }
+
+  private logDriveChange(fileId: string, removed = false): void {
+    const seq = this.driveSeq++;
+    this.driveChanges.push({ seq, fileId, time: this.driveTime(seq), ...(removed ? { removed } : {}) });
+  }
+
+  /** Adds a file or a folder, as if someone made it in Drive. In My Drive by default. */
+  addDriveFile(f: Partial<FakeDriveFile> & { name: string; text?: string }): FakeDriveFile {
+    const file = this.newDriveFile({ ...f, ...(f.text !== undefined ? { content: Buffer.from(f.text) } : {}) });
+    this.driveFiles.set(file.id, file);
+    this.logDriveChange(file.id);
+    return file;
+  }
+
+  addDriveFolder(name: string, parents: string[] = ['mydrive-root'], extra: Partial<FakeDriveFile> = {}): FakeDriveFile {
+    return this.addDriveFile({ ...extra, name, parents, mimeType: FAKE_FOLDER });
+  }
+
+  /** Adds a shared drive. Its root folder has the id of the drive. */
+  addSharedDrive(id: string, name: string): FakeDriveFile {
+    return this.addDriveFile({ id, name, mimeType: FAKE_FOLDER, parents: [], driveId: id });
+  }
+
+  /** Changes a file, as someone does in Drive: its version goes up and the change is logged. */
+  changeDriveFile(id: string, patch: Partial<FakeDriveFile> & { text?: string }): FakeDriveFile {
+    const f = this.driveFiles.get(id);
+    if (f === undefined) throw new Error(`no file ${id}`);
+    const { text, ...rest } = patch;
+    Object.assign(f, rest);
+    if (text !== undefined) f.content = Buffer.from(text);
+    f.version++;
+    if (patch.modifiedTime === undefined) f.modifiedTime = this.driveTime(this.driveSeq);
+    this.logDriveChange(id);
+    return f;
+  }
+
+  private driveJson(f: FakeDriveFile): Record<string, unknown> {
+    const isGoogle = f.mimeType.startsWith('application/vnd.google-apps.');
+    return {
+      kind: 'drive#file',
+      id: f.id,
+      name: f.name,
+      mimeType: f.mimeType,
+      parents: f.parents,
+      ...(f.driveId !== undefined ? { driveId: f.driveId } : {}),
+      trashed: f.trashed,
+      ...(isGoogle ? {} : { size: String(f.content.length) }),
+      createdTime: f.createdTime,
+      modifiedTime: f.modifiedTime,
+      version: String(f.version),
+      ...(f.driveId === undefined ? { owners: f.owners } : {}),
+      ...(f.lastModifyingUser !== undefined ? { lastModifyingUser: f.lastModifyingUser } : {}),
+      ...(f.shortcutDetails !== undefined ? { shortcutDetails: f.shortcutDetails } : {}),
+    };
+  }
+
+  /** Reads a query of files.list: terms joined by "and". Enough for the tests. */
+  static driveQuery(q: string): ((f: FakeDriveFile) => boolean) | undefined {
+    const terms: string[] = [];
+    let cur = '';
+    let quoted = false;
+    for (let i = 0; i < q.length; i++) {
+      const ch = q[i] ?? '';
+      if (ch === '\\' && quoted) {
+        cur += ch + (q[i + 1] ?? '');
+        i++;
+        continue;
+      }
+      if (ch === "'") quoted = !quoted;
+      if (!quoted && q.slice(i, i + 5) === ' and ') {
+        terms.push(cur.trim());
+        cur = '';
+        i += 4;
+        continue;
+      }
+      cur += ch;
+    }
+    if (quoted) return undefined;
+    if (cur.trim() !== '') terms.push(cur.trim());
+    const str = (t: string) => t.slice(1, -1).replace(/\\(.)/g, '$1');
+    const tests: ((f: FakeDriveFile) => boolean)[] = [];
+    for (const t of terms) {
+      let m: RegExpExecArray | null;
+      if ((m = /^('(?:[^'\\]|\\.)*') in parents$/.exec(t)) !== null) {
+        const id = str(m[1] ?? "''");
+        tests.push((f) => f.parents.includes(id));
+      } else if ((m = /^name contains ('(?:[^'\\]|\\.)*')$/.exec(t)) !== null) {
+        const w = str(m[1] ?? "''").toLowerCase();
+        tests.push((f) => f.name.toLowerCase().includes(w));
+      } else if ((m = /^fullText contains ('(?:[^'\\]|\\.)*')$/.exec(t)) !== null) {
+        const w = str(m[1] ?? "''").toLowerCase();
+        tests.push((f) => `${f.name} ${f.content.toString('utf8')}`.toLowerCase().includes(w));
+      } else if ((m = /^trashed = (true|false)$/.exec(t)) !== null) {
+        const want = m[1] === 'true';
+        tests.push((f) => f.trashed === want);
+      } else if ((m = /^mimeType (=|!=) ('(?:[^'\\]|\\.)*')$/.exec(t)) !== null) {
+        const v = str(m[2] ?? "''");
+        const eq = m[1] === '=';
+        tests.push((f) => (f.mimeType === v) === eq);
+      } else return undefined;
+    }
+    return (f) => tests.every((x) => x(f));
+  }
+
+  /** The parts of a multipart/related body: the metadata and the content. */
+  static multipart(r: RecordedRequest): { meta: Record<string, unknown>; content: Buffer; mime: string } | undefined {
+    const b = /boundary=([^;]+)/.exec(r.contentType)?.[1];
+    if (b === undefined) return undefined;
+    const text = r.raw.toString('latin1');
+    const parts = text.split(`--${b}`).slice(1, -1);
+    if (parts.length !== 2) return undefined;
+    const split = (p: string) => {
+      const at = p.indexOf('\r\n\r\n');
+      return { head: p.slice(0, at), body: p.slice(at + 4, p.length - 2) };
+    };
+    const meta = split(parts[0] ?? '');
+    const media = split(parts[1] ?? '');
+    const mime = /Content-Type: ([^\r\n]+)/i.exec(media.head)?.[1] ?? 'application/octet-stream';
+    return { meta: JSON.parse(Buffer.from(meta.body, 'latin1').toString('utf8')) as Record<string, unknown>, content: Buffer.from(media.body, 'latin1'), mime };
+  }
+
+  private drive(r: RecordedRequest, res: ServerResponse): void {
+    const token = this.tokenOf(r);
+    if (token === undefined) return this.apiError(res, 401, 'Request had invalid authentication credentials.', 'authError', 'UNAUTHENTICATED');
+    if (this.driveStatus !== undefined) {
+      if (this.driveStatus === 429) return this.apiError(res, 429, 'User rate limit exceeded.', 'userRateLimitExceeded', 'RESOURCE_EXHAUSTED');
+      return this.apiError(res, this.driveStatus, 'Something failed.', 'backendError', 'UNAVAILABLE');
+    }
+    const has = (...scopes: string[]) => token.scopes.some((s) => scopes.some((x) => s.endsWith(`/auth/${x}`)));
+    const insufficient = () => this.apiError(res, 403, 'Request had insufficient authentication scopes.', 'insufficientPermissions', 'PERMISSION_DENIED');
+    if (!has('drive.readonly', 'drive')) return insufficient();
+    const q = r.query;
+    const allDrives = q.get('supportsAllDrives') === 'true';
+    const notFound = (id: string) => this.apiError(res, 404, `File not found: ${id}.`, 'notFound', 'NOT_FOUND');
+    /** A file that this account sees with this request. A file of a shared drive needs supportsAllDrives. */
+    const visible = (id: string): FakeDriveFile | undefined => {
+      const f = this.driveFiles.get(id);
+      if (f === undefined || this.driveHidden.has(id)) return undefined;
+      if (f.driveId !== undefined && !allDrives) return undefined;
+      return f;
+    };
+    const upload = r.path.startsWith('/upload/');
+    const p = r.path.replace(/^\/(upload\/)?drive\/v3/, '');
+    const json = () => (r.body === '' ? {} : (JSON.parse(r.body) as Record<string, unknown>));
+    const change = () => {
+      if (!has('drive')) {
+        insufficient();
+        return false;
+      }
+      return true;
+    };
+    let m: RegExpExecArray | null;
+    if (r.method === 'GET' && p === '/about') {
+      if (q.get('fields') === null) return this.apiError(res, 400, 'The fields parameter is required for this method.', 'required', 'INVALID_ARGUMENT');
+      return this.send(res, 200, { user: { emailAddress: this.address } });
+    }
+    if (r.method === 'GET' && p === '/changes/startPageToken') return this.send(res, 200, { kind: 'drive#startPageToken', startPageToken: String(this.driveSeq) });
+    if (r.method === 'GET' && p === '/changes') {
+      const start = Number(q.get('pageToken') ?? 'x');
+      if (!Number.isInteger(start) || start < this.minDriveSeq || start > this.driveSeq) return this.apiError(res, 400, 'Invalid Value', 'invalid', 'INVALID_ARGUMENT');
+      const size = Math.min(1000, Number(q.get('pageSize') ?? '100'));
+      const list = this.driveChanges.filter((c) => c.seq >= start).slice(0, size);
+      const last = list.at(-1);
+      const more = last !== undefined && this.driveChanges.some((c) => c.seq > last.seq);
+      const changes = list.map((c) => {
+        const f = this.driveFiles.get(c.fileId);
+        const seen = f !== undefined && !this.driveHidden.has(c.fileId) && (f.driveId === undefined || (allDrives && q.get('includeItemsFromAllDrives') === 'true'));
+        return { kind: 'drive#change', changeType: 'file', fileId: c.fileId, time: c.time, removed: c.removed === true || !seen, ...(seen && c.removed !== true ? { file: this.driveJson(f) } : {}) };
+      });
+      return this.send(res, 200, { kind: 'drive#changeList', changes, ...(more ? { nextPageToken: String((last?.seq ?? 0) + 1) } : { newStartPageToken: String(this.driveSeq) }) });
+    }
+    if (r.method === 'GET' && p === '/files') {
+      const test = FakeGoogle.driveQuery(q.get('q') ?? '');
+      if (test === undefined) return this.apiError(res, 400, 'Invalid Value', 'invalid', 'INVALID_ARGUMENT');
+      const corpora = q.get('corpora') ?? 'user';
+      const withDrives = allDrives && q.get('includeItemsFromAllDrives') === 'true';
+      const found = [...this.driveFiles.values()].filter((f) => {
+        if (this.driveHidden.has(f.id) || f.id === 'mydrive-root') return false;
+        if (f.driveId !== undefined && (!withDrives || corpora === 'user')) return false;
+        if (corpora === 'drive' && f.driveId !== q.get('driveId')) return false;
+        return test(f);
+      });
+      if (q.get('orderBy') === 'folder,name') found.sort((a, b) => Number(b.mimeType === FAKE_FOLDER) - Number(a.mimeType === FAKE_FOLDER) || a.name.localeCompare(b.name));
+      const size = Math.min(1000, Number(q.get('pageSize') ?? '100'));
+      const offset = Number(q.get('pageToken') ?? '0');
+      const page = found.slice(offset, offset + size);
+      return this.send(res, 200, { kind: 'drive#fileList', files: page.map((f) => this.driveJson(f)), ...(offset + size < found.length ? { nextPageToken: String(offset + size) } : {}) });
+    }
+    if (r.method === 'POST' && p === '/files') {
+      if (!change()) return;
+      let meta: Record<string, unknown>;
+      let content: Buffer = Buffer.alloc(0);
+      let mime: string | undefined;
+      if (upload) {
+        if (q.get('uploadType') !== 'multipart') return this.apiError(res, 400, 'The fake takes uploadType=multipart.', 'invalid', 'INVALID_ARGUMENT');
+        const parts = FakeGoogle.multipart(r);
+        if (parts === undefined) return this.apiError(res, 400, 'Malformed multipart body.', 'badContent', 'INVALID_ARGUMENT');
+        ({ meta, content } = parts);
+        mime = parts.mime.split(';')[0];
+      } else meta = json();
+      const parents = (meta.parents as string[] | undefined) ?? ['mydrive-root'];
+      const parent = parents[0] === undefined ? undefined : visible(parents[0]);
+      if (parent === undefined) return notFound(parents[0] ?? '');
+      const f = this.addDriveFile({ name: String(meta.name ?? 'Untitled'), mimeType: String(meta.mimeType ?? mime ?? 'application/octet-stream'), parents, content, ...(parent.driveId !== undefined ? { driveId: parent.driveId } : {}), lastModifyingUser: { displayName: 'Owner', emailAddress: this.address } });
+      return this.send(res, 200, this.driveJson(f));
+    }
+    if ((m = /^\/files\/([^/]+)\/export$/.exec(p)) !== null && r.method === 'GET') {
+      const f = visible(decodeURIComponent(m[1] ?? ''));
+      if (f === undefined) return notFound(m[1] ?? '');
+      const want = q.get('mimeType') ?? '';
+      if (!f.mimeType.startsWith('application/vnd.google-apps.') || f.mimeType === FAKE_FOLDER) return this.apiError(res, 403, 'Export only supports Docs Editors files.', 'fileNotExportable', 'PERMISSION_DENIED');
+      const body = want === 'text/plain' || want === 'text/csv' || want === 'text/markdown' ? f.content : Buffer.from(`%FAKE ${want} of ${f.name}`);
+      res.writeHead(200, { 'content-type': want, 'content-length': body.length });
+      res.end(body);
+      return;
+    }
+    if ((m = /^\/files\/([^/]+)\/permissions$/.exec(p)) !== null && r.method === 'POST') {
+      const f = visible(decodeURIComponent(m[1] ?? ''));
+      if (f === undefined) return notFound(m[1] ?? '');
+      if (!change()) return;
+      const b = json() as { type: string; role: string; emailAddress: string };
+      f.permissions.push({ type: b.type, role: b.role, emailAddress: b.emailAddress });
+      this.changeDriveFile(f.id, {});
+      return this.send(res, 200, { kind: 'drive#permission', id: this.id('perm'), type: b.type, role: b.role, emailAddress: b.emailAddress });
+    }
+    if ((m = /^\/files\/([^/]+)$/.exec(p)) !== null) {
+      const id = decodeURIComponent(m[1] ?? '');
+      const f = visible(id);
+      if (f === undefined) return notFound(id);
+      if (r.method === 'GET') {
+        if (q.get('alt') === 'media') {
+          if (f.mimeType.startsWith('application/vnd.google-apps.')) return this.apiError(res, 403, 'Only files with binary content can be downloaded. Use Export with Docs Editors files.', 'fileNotDownloadable', 'PERMISSION_DENIED');
+          res.writeHead(200, { 'content-type': f.mimeType, 'content-length': f.content.length });
+          res.end(f.content);
+          return;
+        }
+        return this.send(res, 200, this.driveJson(f));
+      }
+      if (r.method === 'PATCH') {
+        if (!change()) return;
+        if (upload) {
+          if (q.get('uploadType') !== 'media') return this.apiError(res, 400, 'The fake takes uploadType=media for an update.', 'invalid', 'INVALID_ARGUMENT');
+          this.changeDriveFile(id, { content: r.raw, lastModifyingUser: { displayName: 'Owner', emailAddress: this.address } });
+          return this.send(res, 200, this.driveJson(f));
+        }
+        const b = json();
+        const patch: Partial<FakeDriveFile> = { lastModifyingUser: { displayName: 'Owner', emailAddress: this.address } };
+        if (typeof b.name === 'string') patch.name = b.name;
+        if (typeof b.trashed === 'boolean') patch.trashed = b.trashed;
+        const add = (q.get('addParents') ?? '').split(',').filter((x) => x !== '');
+        const remove = (q.get('removeParents') ?? '').split(',').filter((x) => x !== '');
+        if (add.length > 0 || remove.length > 0) {
+          for (const x of add) if (visible(x) === undefined) return notFound(x);
+          patch.parents = [...f.parents.filter((x) => !remove.includes(x)), ...add.filter((x) => !f.parents.includes(x))];
+        }
+        this.changeDriveFile(id, patch);
+        return this.send(res, 200, this.driveJson(f));
       }
     }
     this.apiError(res, 404, `Not found: ${r.method} ${p}`, 'notFound', 'NOT_FOUND');

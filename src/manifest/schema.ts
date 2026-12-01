@@ -2,7 +2,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { formatIssues } from '../config/issues.js';
 import { EFFORTS } from '../config/schema.js';
-import { MANIFEST_FORMAT, type Effort, type GateKind, type Manifest } from '../types.js';
+import { MANIFEST_FORMAT, type Effort, type GateKind, type Manifest, type ToolSettings } from '../types.js';
 import { isSkillName, MAX_SKILL_NAME_CHARS } from '../skills/names.js';
 import {
   ACTION_ID_RE,
@@ -52,7 +52,8 @@ export const manifestSchema = z.strictObject({
   version: z.number().int().positive(),
   status: z.enum(['active', 'frozen', 'archived']),
   triggers: z.array(z.looseObject({ use: idOf(TRIGGER_ID_RE, 'trigger:email.received') })).default([]),
-  tools: z.array(idOf(TOOL_ID_RE, 'tool:gmail')).default([]),
+  // A tool with settings is a mapping: `{use: tool:drive_work, folders: {...}}` (§A.4).
+  tools: z.array(z.union([idOf(TOOL_ID_RE, 'tool:gmail'), z.looseObject({ use: idOf(TOOL_ID_RE, 'tool:gmail') })])).default([]),
   skills: z
     .array(
       z.string().refine((s) => isSkillName(s), {
@@ -109,6 +110,18 @@ export function checkManifestData(data: unknown): ParseResult {
   const result = manifestSchema.safeParse(data);
   if (!result.success) return { ok: false, errors: formatIssues(result.error.issues, data) };
   const m = result.data;
+  const tools: string[] = [];
+  const toolSettings: Record<string, ToolSettings> = {};
+  for (const entry of m.tools) {
+    if (typeof entry === 'string') {
+      tools.push(entry);
+      continue;
+    }
+    const { use, ...settings } = entry;
+    tools.push(use);
+    // A mapping with no setting is the same as the plain id.
+    if (Object.keys(settings).length > 0) toolSettings[use] = structuredClone(settings);
+  }
   const manifest: Manifest = {
     ...(m.format !== undefined ? { format: m.format } : {}),
     id: m.id,
@@ -117,7 +130,8 @@ export function checkManifestData(data: unknown): ParseResult {
     version: m.version,
     status: m.status,
     triggers: m.triggers,
-    tools: m.tools,
+    tools,
+    ...(Object.keys(toolSettings).length > 0 ? { toolSettings } : {}),
     // An empty list is the same as no list: no skill of the library.
     ...(m.skills !== undefined && m.skills.length > 0 ? { skills: [...m.skills] } : {}),
     context: { instructions: m.context.instructions },

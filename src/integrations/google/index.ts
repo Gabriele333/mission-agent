@@ -1,5 +1,5 @@
 import type { Paths } from '../../paths.js';
-import type { ApprovalRequest, ToolDefinition, TriggerDefinition } from '../../types.js';
+import type { ApprovalRequest, MissionId, ToolDefinition, ToolSettings, TriggerDefinition } from '../../types.js';
 import { createGoogleCall, type GoogleCall } from './api.js';
 import { isAccountName } from './accounts.js';
 import { gmailApprovalDetails, gmailToolDefinition } from './gmail/tool.js';
@@ -7,8 +7,11 @@ import { createGmailTrigger, type GmailWatcherControl } from './gmail/trigger.js
 import { calendarApprovalDetails, calendarToolDefinition } from './calendar/tool.js';
 import { createCalendarTriggers, type CalendarTriggers } from './calendar/trigger.js';
 import { createOwnWrites } from './own-writes.js';
+import { createFolderCache, type FolderCache } from './drive/locate.js';
+import { driveApprovalDetails, driveToolDefinition, driveToolId, limitsOf, type DriveDeps } from './drive/tool.js';
+import { createDriveTrigger, type DriveWatcherControl } from './drive/trigger.js';
 import { createGoogleManager, signInAgainText, type GoogleManager, type GoogleSecrets } from './manager.js';
-import { CALENDAR_EVENTS_SCOPE, CALENDAR_READONLY_SCOPE, CALENDAR_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, type GoogleService, CALENDAR_SERVICE, GMAIL_SERVICE } from './services.js';
+import { CALENDAR_EVENTS_SCOPE, CALENDAR_READONLY_SCOPE, CALENDAR_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, type GoogleService, CALENDAR_SERVICE, DRIVE_SERVICE, GMAIL_SERVICE } from './services.js';
 import { SERVICE_TOOLS, serviceToolOf } from './service-tools.js';
 
 export * from './accounts.js';
@@ -23,12 +26,17 @@ export { setUpPush } from './gmail/push.js';
 export { calendarAccountOf, calendarAction, calendarOperations, calendarToolId, CALENDAR_CHANGE_OPERATIONS, CALENDAR_READ_OPERATIONS } from './calendar/tool.js';
 export { calendarPositionKey, CALENDAR_CHANGED_TRIGGER_ID, CALENDAR_STARTING_TRIGGER_ID } from './calendar/trigger.js';
 export * from './service-tools.js';
+export { driveAccountOf, driveAction, driveOperations, driveToolId, DRIVE_CHANGE_OPERATIONS, DRIVE_READ_OPERATIONS, limitsOf, folderSourceOf } from './drive/tool.js';
+export { DRIVE_CHANGED_TRIGGER_ID, drivePositionKey } from './drive/trigger.js';
+export * from './drive/folders.js';
+export { FOLDER_CACHE_SECONDS } from './drive/locate.js';
 
 /**
  * The Google accounts of the harness, with their services (§A.6). Gmail has a tool per account and
  * the trigger `trigger:gmail.received`. Google Calendar has a tool per account and the triggers
- * `trigger:calendar.changed` and `trigger:calendar.starting`. A later service adds its own folder
- * next to `gmail/` and `calendar/`, and its tools and triggers here.
+ * `trigger:calendar.changed` and `trigger:calendar.starting`. Google Drive has a tool per account,
+ * kept to the folders that the user gives, and the trigger `trigger:drive.changed`. A later service
+ * adds its own folder next to `gmail/`, `calendar/` and `drive/`, and its tools and triggers here.
  */
 export interface GoogleIntegration {
   manager: GoogleManager;
@@ -36,6 +44,9 @@ export interface GoogleIntegration {
   triggers: TriggerDefinition[];
   gmailWatchers: GmailWatcherControl;
   calendarWatchers: Pick<CalendarTriggers, 'changed' | 'starting'>;
+  driveWatchers: DriveWatcherControl;
+  /** Forgets the folders of an account read from Google, such as after the user changed its folders. */
+  forgetFolders(account: string): void;
   /**
    * The tool definitions of the accounts, without the ones whose id another tool has. The ids that
    * clash are returned, with the reason.
@@ -57,6 +68,11 @@ export interface GoogleIntegrationDeps {
   /** Called after a change of the tools of an account, such as a sign-in. */
   changed?: () => Promise<void>;
   redact?: (text: string) => string;
+  /**
+   * The settings of a tool in the current manifest of a mission, such as the folders of a Drive
+   * tool. The Drive trigger and the approval texts read them. Without it, no mission has a folder.
+   */
+  settingsOf?: (missionId: MissionId, toolId: string) => ToolSettings | undefined;
 }
 
 export function createGoogleIntegration(deps: GoogleIntegrationDeps): GoogleIntegration {
@@ -73,15 +89,29 @@ export function createGoogleIntegration(deps: GoogleIntegrationDeps): GoogleInte
   // The recent writes of the Google tools, shared by the tools and the triggers of the same account.
   const ownWrites = createOwnWrites(() => (deps.now ?? (() => new Date()))().getTime());
   const gmail = createGmailTrigger({ manager, ownWrites, ...(deps.now !== undefined ? { now: deps.now } : {}), ...(deps.log !== undefined ? { log: deps.log } : {}) });
+  // The folders of Drive read from Google, for each account, kept for a short time (drive/locate.ts).
+  const caches = new Map<string, FolderCache>();
+  const cacheOf = (account: string): FolderCache => {
+    let c = caches.get(account);
+    if (c === undefined) {
+      c = createFolderCache(() => (deps.now ?? (() => new Date()))().getTime());
+      caches.set(account, c);
+    }
+    return c;
+  };
+  const settingsOf = deps.settingsOf ?? (() => undefined);
+  const drive = createDriveTrigger({ manager, ownWrites, cacheOf, settingsOf, ...(deps.now !== undefined ? { now: deps.now } : {}), ...(deps.log !== undefined ? { log: deps.log } : {}) });
   const calendar = createCalendarTriggers({ manager, ownWrites, ...(deps.now !== undefined ? { now: deps.now } : {}), ...(deps.log !== undefined ? { log: deps.log } : {}) });
   let clashes = new Map<string, string>();
   const gmailDeps = { manager, paths: deps.paths, ownWrites, ...(deps.redact !== undefined ? { redact: deps.redact } : {}) };
+  const driveDeps: DriveDeps = { manager, paths: deps.paths, ownWrites, cacheOf, ...(deps.redact !== undefined ? { redact: deps.redact } : {}) };
   const calendarDeps = { manager, ownWrites, ...(deps.redact !== undefined ? { redact: deps.redact } : {}), ...(deps.now !== undefined ? { now: deps.now } : {}) };
 
   /** The scopes that let a service read: any one of them is enough for the tool to be usable. */
   const READ_SCOPES: Record<string, string[]> = {
     gmail: [GMAIL_READONLY_SCOPE, GMAIL_MODIFY_SCOPE],
     calendar: [CALENDAR_READONLY_SCOPE, CALENDAR_SCOPE, CALENDAR_EVENTS_SCOPE],
+    drive: [DRIVE_READONLY_SCOPE, DRIVE_SCOPE],
   };
 
   /**
@@ -116,6 +146,7 @@ export function createGoogleIntegration(deps: GoogleIntegrationDeps): GoogleInte
         const blocked = blockedText(a.name, st.service);
         if (st.service.id === GMAIL_SERVICE.id) defs.push(gmailToolDefinition(a, gmailDeps, blocked));
         if (st.service.id === CALENDAR_SERVICE.id) defs.push(calendarToolDefinition(a, calendarDeps, blocked));
+        if (st.service.id === DRIVE_SERVICE.id) defs.push(driveToolDefinition(a, driveDeps, () => manager.get(a.name), blocked));
       }
     }
     return { defs, clashes };
@@ -137,17 +168,23 @@ export function createGoogleIntegration(deps: GoogleIntegrationDeps): GoogleInte
   }
 
   async function approvalDetails(req: ApprovalRequest): Promise<string | undefined> {
-    const m = /^action:(gmail|calendar)_([a-z][a-z0-9_]{0,29})\.([a-z_]+)$/.exec(req.action);
+    const m = /^action:(gmail|calendar|drive)_([a-z][a-z0-9_]{0,29})\.([a-z_]+)$/.exec(req.action);
     if (m === null) return undefined;
+    if (m[1] === 'drive') {
+      const account = m[2] ?? '';
+      return driveApprovalDetails(account, m[3] ?? '', req.input, driveDeps, req.missionId, () => limitsOf(manager.get(account), settingsOf(req.missionId, driveToolId(account))));
+    }
     if (m[1] === 'calendar') return calendarApprovalDetails(m[2] ?? '', m[3] ?? '', req.input, calendarDeps);
     return gmailApprovalDetails(m[2] ?? '', m[3] ?? '', req.input, gmailDeps);
   }
 
   return {
     manager,
-    triggers: [gmail.definition, ...calendar.definitions],
+    triggers: [gmail.definition, ...calendar.definitions, drive.definition],
     gmailWatchers: gmail.control,
     calendarWatchers: { changed: calendar.changed, starting: calendar.starting },
+    driveWatchers: drive.control,
+    forgetFolders: (account) => caches.delete(account),
     toolDefinitions,
     toolProblem,
     approvalDetails,
