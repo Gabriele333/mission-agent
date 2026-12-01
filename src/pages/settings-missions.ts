@@ -37,6 +37,7 @@ import { nextTimerRun } from './dashboard-data.js';
 import { bodyObject, errorText, fail } from './http.js';
 import {
   buildShareFile,
+  LAYER_WORDS,
   LAYERS,
   layerOf,
   MAX_SHARE_FILE_BYTES,
@@ -53,6 +54,9 @@ import {
   type SharedTool,
 } from './mission-file.js';
 import { manifestsOnDisk } from './tool-missions.js';
+
+/** The files of a skill of the library in a shared mission, relative to the skill's folder. */
+type SharedLibrarySkillFiles = { path: string; size: number; content: Buffer }[];
 import YAML from 'yaml';
 import { connectionNameOf } from '../tools/mcp/index.js';
 import { installTool } from './tool-file.js';
@@ -60,6 +64,8 @@ import { checkDeclaration, toolName } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
 import type { PageRoute } from './setup-routes.js';
 import { sendBuiltShare } from './share-file.js';
+import { missionSkills, ownSkillNames, setSkillAccess, SkillAccessError } from './skill-access.js';
+import { checkSkillText, installSkill, isSkillName, MAX_SKILL_BYTES, MAX_SKILL_FILES, readLibrarySkill, SKILL_FILE, skillFingerprint, skillNameProblem } from '../skills/index.js';
 import { AccessError, accessLocked, applyAccess, newChangingAllows, offeredTo, operationsFor, operationsOf, parseChanges } from './tool-access.js';
 
 /**
@@ -298,7 +304,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       manifest: m,
       text: text ?? null,
       removal: isSystemMissionId(m.id) ? null : removal(m),
-      share: shareList(h.paths, m.id, { memory: true, data: true, tools: true }, m.tools),
+      share: shareList(h.paths, m.id, { memory: true, data: true, tools: true, librarySkills: true }, m.tools, m.skills ?? []),
+      librarySkills: m.skills ?? [],
       ownTools: ownToolsOf(h.paths, m),
       catalog: catalog(),
     });
@@ -469,7 +476,51 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   const getAccess: RouteHandler = (req, res) => {
     const m = missionOf(req, res);
     if (m === undefined) return;
-    res.json({ mission: summaryOf(m), access: accessOf(m) });
+    res.json({ mission: summaryOf(m), access: accessOf(m), skills: missionSkills(h, m) });
+  };
+
+  /** Switches one skill of the library On or Off for the mission (§5.2). It applies at once, also to a run in progress. */
+  const postSkill: RouteHandler = async (req, res) => {
+    const m = missionOf(req, res);
+    if (m === undefined) return;
+    const body = bodyObject(req.body);
+    if (typeof body?.skill !== 'string' || !isSkillName(body.skill) || typeof body.on !== 'boolean') {
+      return fail(res, 400, 'The body must be {"skill": "<name of a skill of the library>", "on": true or false}.');
+    }
+    try {
+      const done = await setSkillAccess(h, m.id, body.skill, body.on, 'missions');
+      res.json({ ok: true, changed: done.changed, mission: summaryOf(done.manifest), skills: missionSkills(h, done.manifest) });
+    } catch (err) {
+      if (err instanceof SkillAccessError) return fail(res, 409, err.message);
+      return registryFail(res, err, 'The change of the skills');
+    }
+  };
+
+  /**
+   * Copies one of the mission's own skills to the library, under the same name (§5.2). The name
+   * must be free there. The mission keeps its own copy, and no mission gets the copy.
+   */
+  const postSkillCopy: RouteHandler = (req, res) => {
+    const m = missionOf(req, res);
+    if (m === undefined) return;
+    const skill = bodyObject(req.body)?.skill;
+    if (typeof skill !== 'string' || !ownSkillNames(h, m.id).includes(skill)) return fail(res, 404, `${displayName(m)} has no own skill named ${String(skill)}.`);
+    const nameIssue = skillNameProblem(skill);
+    if (nameIssue !== undefined) return fail(res, 400, `The skill cannot be copied under its name ${skill}. ${nameIssue} Rename its folder first.`);
+    if (existsSync(h.paths.librarySkillDir(skill))) return fail(res, 409, `The library has a skill named ${skill} already. Nothing was copied.`);
+    const source = join(h.paths.skillsDir(m.id), skill);
+    const check = readLibrarySkill(source, skill);
+    if (check.problems.length > 0) return fail(res, 400, 'The skill cannot go to the library as it is.', { problems: check.problems });
+    const done = installSkill(h.paths, skill, { dir: source });
+    if (!done.ok) return fail(res, 400, done.error);
+    h.recordChange({
+      source: 'settings',
+      section: 'skills',
+      action: 'copy-to-library',
+      target: skill,
+      summary: `Copied the skill ${skill} of ${displayName(m)} to the library, with ${done.value.files} file(s). The mission keeps its own copy, and no mission has the copy in the library yet.`,
+    });
+    res.json({ ok: true, name: skill, skills: missionSkills(h, m) });
   };
 
   const postAccess: RouteHandler = async (req, res) => {
@@ -516,6 +567,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       removed: result.removed,
       mission: summaryOf(after),
       access: accessOf(after),
+      skills: missionSkills(h, after),
     });
   };
 
@@ -595,7 +647,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (refuseSystem(m, res, 'shared or transferred')) return;
     const body = bodyObject(req.body);
     // The manifest always goes in. The skills go in unless the page leaves them out.
-    const choice = { skills: body?.skills !== false, memory: body?.memory === true, data: body?.data === true, tools: body?.tools === true };
+    const choice = { skills: body?.skills !== false, librarySkills: body?.librarySkills !== false, memory: body?.memory === true, data: body?.data === true, tools: body?.tools === true };
     const built = buildShareFile(h.paths, m, choice, programVersion() ?? 'unknown', now());
     if (!built.ok) return fail(res, 400, built.error);
     // Only the download of step 1 of a transfer opens step 2. A plain share removes nothing.
@@ -604,6 +656,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const parts = [
       'the manifest',
       ...(choice.skills ? ['the skills'] : []),
+      ...(choice.librarySkills && (m.skills ?? []).length > 0 ? [`the skills of the library ${(m.skills ?? []).join(', ')}`] : []),
       ...(choice.memory ? ['the memory'] : []),
       ...(choice.data ? ['the data'] : []),
       ...(tools.length > 0 ? [`the own tools ${tools.map((t) => t.id).join(', ')}`] : []),
@@ -816,6 +869,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     return {
       manifest: count([{ path: 'manifest.yaml', size: Buffer.byteLength(read.manifestText) }, ...read.files.filter((f) => layerOf(f.path) === 'manifest')]),
       skills: { inFile: read.contains.skills, ...count(of('skills')) },
+      'library-skills': { inFile: read.librarySkills.length > 0, ...count(read.librarySkills.flatMap((x) => x.files)) },
       memory: { inFile: read.contains.memory, ...count(of('memory')) },
       data: { inFile: read.contains.data, ...count(of('data')) },
       tools: { inFile: read.tools.length > 0, ...count(toolFiles) },
@@ -853,6 +907,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       ],
       tools,
       access: askedAccessOf(read, tools),
+      librarySkills: librarySkillsOf(read),
       missingServers: missingServersOf(read).map((x) => ({ id: x.id, name: x.name })),
       formatVersion: read.formatVersion,
       idTaken: takenId || !isValidMissionId(read.mission.id),
@@ -869,10 +924,81 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const raw = req.query.get('layers');
     const asked = raw === null ? null : raw.split(',').map((x) => x.trim()).filter((x) => x !== '' && x !== 'manifest');
     const unknown = (asked ?? []).filter((x) => !(LAYERS as readonly string[]).includes(x));
-    if (unknown.length > 0) return { error: `The layers are skills, memory, data and tools. ${unknown.join(', ')} is not one of them.` };
-    const inFile: Record<Layer, boolean> = { skills: read.contains.skills, memory: read.contains.memory, data: read.contains.data, tools: read.tools.length > 0 };
+    if (unknown.length > 0) return { error: `The layers are ${LAYERS.join(', ')}. ${unknown.join(', ')} is not one of them.` };
+    const inFile: Record<Layer, boolean> = {
+      skills: read.contains.skills,
+      'library-skills': read.librarySkills.length > 0,
+      memory: read.contains.memory,
+      data: read.contains.data,
+      tools: read.tools.length > 0,
+    };
     const out = {} as Record<Layer, boolean>;
     for (const l of LAYERS) out[l] = inFile[l] && (asked === null || asked.includes(l));
+    return out;
+  }
+
+  /**
+   * The skills of the library that the manifest in the file lists (§5.2). Each one is in the file
+   * (version 5), here, or both. A skill that this agent has is used as it is here, and the file
+   * never replaces it: `differs` says when the two are not the same. A skill that only the file
+   * holds is added to the library when the user ticks it. A skill that is in neither cannot be given.
+   */
+  function librarySkillsOf(read: ReadShare) {
+    const listed = plainManifestOf(read).skills;
+    const names = [...new Set([...(Array.isArray(listed) ? listed.filter((x): x is string => typeof x === 'string') : []), ...read.librarySkills.map((x) => x.name)])];
+    return names.map((name) => {
+      const inFile = read.librarySkills.find((x) => x.name === name);
+      const dir = h.paths.librarySkillDir(name);
+      const local = isSkillName(name) && existsSync(dir) ? readLibrarySkill(dir, name) : undefined;
+      const problems: string[] = [];
+      let description: string | null = local?.problems.length === 0 ? local.description : null;
+      if (inFile !== undefined) {
+        const main = inFile.files.find((f) => f.path === SKILL_FILE);
+        const bytes = inFile.files.reduce((n, f) => n + f.size, 0);
+        if (main === undefined) problems.push(`The skill in the file has no ${SKILL_FILE}.`);
+        else {
+          const check = checkSkillText(main.content.toString('utf8'), name);
+          if (check.ok) description = description ?? check.front.description;
+          else problems.push(...check.problems);
+        }
+        if (inFile.files.length > MAX_SKILL_FILES) problems.push(`The skill in the file has ${inFile.files.length} files. A skill has at most ${MAX_SKILL_FILES}.`);
+        if (bytes > MAX_SKILL_BYTES) problems.push(`The files of the skill in the file add up to more than ${MAX_SKILL_BYTES / (1024 * 1024)} MB.`);
+      }
+      const here = local !== undefined && local.problems.length === 0;
+      return {
+        name,
+        description,
+        inFile: inFile !== undefined,
+        here,
+        // Here and in the file, with other files: the one here is used.
+        differs: here && inFile !== undefined && skillFingerprint(dir) !== fingerprintOfContents(inFile.files),
+        problems: here ? [] : problems,
+        canGive: isSkillName(name) && (here || (inFile !== undefined && problems.length === 0 && local === undefined)),
+        note: here
+          ? null
+          : local !== undefined
+            ? `This agent has a skill named ${name}, and it is not valid: ${local.problems.join(' ')} It is not replaced.`
+            : inFile === undefined
+              ? 'Neither the file nor this agent has this skill, so it cannot be given.'
+              : null,
+      };
+    });
+  }
+
+  /** The skills of the library that the user ticked to give the mission, from the address. None by default. */
+  function skillsAsked(req: RouteRequest, read: ReadShare, layers: Record<Layer, boolean>) {
+    const raw = req.query.get('skills') ?? '';
+    const asked = [...new Set(raw.split(',').map((x) => x.trim()).filter((x) => x !== ''))];
+    const offered = librarySkillsOf(read);
+    const out: { name: string; add: SharedLibrarySkillFiles | null }[] = [];
+    for (const name of asked) {
+      const s = offered.find((x) => x.name === name);
+      if (s === undefined) return { error: `The mission in the file does not list the skill ${name}, so it cannot be given it.` };
+      if (!s.canGive) return { error: `The skill ${name} cannot be given: ${s.note ?? s.problems.join(' ')}` };
+      if (s.here) out.push({ name, add: null });
+      else if (!layers['library-skills']) return { error: `The skill ${name} is only in the file. Tick "Skills of the library" to add it, or leave the skill off.` };
+      else out.push({ name, add: read.librarySkills.find((x) => x.name === name)?.files ?? [] });
+    }
     return out;
   }
 
@@ -899,6 +1025,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if ('error' in layers) return fail(res, 400, layers.error);
     const ticked = accessAsked(req, listedToolsOf(read.value));
     if ('error' in ticked) return fail(res, 400, ticked.error);
+    const skillsTicked = skillsAsked(req, read.value, layers);
+    if ('error' in skillsTicked) return fail(res, 400, skillsTicked.error);
     const asked = req.query.get('name')?.trim() ?? '';
     const name = asked !== '' ? asked : preview.name;
     // An import always makes a new mission. It never replaces one.
@@ -948,7 +1076,23 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       // An MCP server that is not connected here, and that the user ticked: the mission loads once the user connects it (§5.2).
       ...servers.map((x) => ({ id: x.id, actions: x.actions })),
     ];
+    // The ticked skills of the library that only the file holds are added to the library first, so the registry finds them.
+    const skillsWritten: string[] = [];
+    const undoSkills = () => {
+      for (const n of skillsWritten) rmSync(h.paths.librarySkillDir(n), { recursive: true, force: true });
+    };
+    for (const s of skillsTicked) {
+      if (s.add === null) continue;
+      const done = installSkill(h.paths, s.name, { files: s.add });
+      if (!done.ok) {
+        undoSkills();
+        for (const n of written) rmSync(h.paths.toolDir(n), { recursive: true, force: true });
+        return fail(res, 400, `The skill ${s.name} could not be added to the library, so the mission was not added: ${done.error}`);
+      }
+      skillsWritten.push(s.name);
+    }
     const undoTools = () => {
+      undoSkills();
       for (const n of written) rmSync(h.paths.toolDir(n), { recursive: true, force: true });
     };
     const stage = mkdtempSync(join(h.paths.stateDir, 'import-'));
@@ -958,7 +1102,12 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       writeSharedFiles(stage, [{ path: 'manifest.yaml', content: Buffer.from(text) }, ...head]);
       try {
         // Nothing is given without a tick. A ticked tool keeps the access of the file, with a gate:allow of a changing operation lowered to Ask.
-        added = h.registry.install(stage, { pendingTools, access: ticked.length === 0 ? { kind: 'none' } : { kind: 'asked', tools: ticked } });
+        added = h.registry.install(stage, {
+          pendingTools,
+          access: ticked.length === 0 ? { kind: 'none' } : { kind: 'asked', tools: ticked },
+          // Only the skills of the library that the user ticked. The others are off.
+          skills: skillsTicked.map((s) => s.name),
+        });
       } catch (err) {
         undoTools();
         return registryFail(res, err, 'The mission');
@@ -978,19 +1127,27 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     const access = accessLines(added, importOperations(read.value, tools), alwaysAsks);
     const waitingServers = servers.filter((x) => added.tools.includes(x.id)).map((x) => ({ id: x.id, name: x.name }));
     const waitingOwn = pendingTools.filter((p) => connectionNameOf(p.id) === undefined).map((p) => p.id);
-    const took = ['the manifest', ...LAYERS.filter((l) => layers[l]).map((l) => `the ${l}`)];
+    const took = ['the manifest', ...LAYERS.filter((l) => layers[l]).map((l) => LAYER_WORDS[l])];
     const left = LAYERS.filter((l) => preview.layers[l].inFile && !layers[l]);
+    const skillsGiven = added.skills ?? [];
+    const skillsKept = skillsTicked.filter((s) => s.add === null).map((s) => s.name);
     record(
       'add-from-file',
       added.id,
       `Added the mission ${added.name} from a shared file, with ${took.join(', ')}: ${files.length + 1} file(s).` +
-        (left.length > 0 ? ` Left out ${left.map((l) => `the ${l}`).join(', ')}.` : '') +
+        (left.length > 0 ? ` Left out ${left.map((l) => LAYER_WORDS[l]).join(', ')}.` : '') +
+        (skillsGiven.length > 0 ? ` Skills of the library given: ${skillsGiven.join(', ')}.` : ' It was given no skill of the library.') +
+        (skillsWritten.length > 0 ? ` Added the skills ${skillsWritten.join(', ')} to the library from the file.` : '') +
+        (skillsKept.length > 0 ? ` Used the skills that this agent has: ${skillsKept.join(', ')}.` : '') +
         (id !== read.value.mission.id ? ` It got the new id ${id}.` : '') +
         (access.length > 0 ? ` Access given: ${access.join('; ')}.` : ' It was given no access: every operation is off.') +
         (written.length > 0 ? ` Added the own tools ${fresh.map((t) => t.id).join(', ')}, which load at the next start.` : '') +
         (tools.some((t) => t.exists) ? ` Kept the tools that this agent has: ${tools.filter((t) => t.exists).map((t) => t.id).join(', ')}.` : '') +
         (waitingServers.length > 0 ? ` It loads once these MCP servers are connected: ${waitingServers.map((x) => x.name).join(', ')}.` : ''),
     );
+    for (const n of skillsWritten) {
+      h.recordChange({ source: 'settings', section: 'skills', action: 'add-from-mission-file', target: n, summary: `Added the skill ${n} to the library with the mission ${name}.` });
+    }
     for (const t of fresh) {
       h.recordChange({ source: 'settings', section: 'tools', action: 'add-from-mission-file', target: t.id, summary: `Added the own tool ${t.id} with the mission ${name}. It loads at the next start.` });
     }
@@ -1004,6 +1161,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       newId: id !== read.value.mission.id,
       notice: notice ?? null,
       toolsAdded: fresh.map((t) => t.id),
+      skillsGiven,
+      skillsAdded: skillsWritten,
+      skillsKept,
       toolsKept: tools.filter((t) => t.exists).map((t) => t.id),
       missingServers: waitingServers,
       // An own tool that was written loads at the next start, and so does one that the mission keeps and that waits. An MCP server loads when it is connected.
@@ -1023,6 +1183,8 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     { method: 'POST', path: '/api/settings/missions/:id/text', handler: postText },
     { method: 'GET', path: '/api/settings/missions/:id/access', handler: getAccess },
     { method: 'POST', path: '/api/settings/missions/:id/access', handler: postAccess },
+    { method: 'POST', path: '/api/settings/missions/:id/skills', handler: postSkill },
+    { method: 'POST', path: '/api/settings/missions/:id/skills/copy', handler: postSkillCopy },
     { method: 'POST', path: '/api/settings/missions/:id/status', handler: postStatus },
     { method: 'POST', path: '/api/settings/missions/:id/stop', handler: postStop },
     { method: 'POST', path: '/api/settings/missions/:id/new-session', handler: postNewSession },

@@ -32,6 +32,7 @@ Any way around a rule that the design states. For example:
 - The install script, the maintenance program or the `update` command runs code that is not from the release it names. This covers the Install button of the dashboard, which starts the maintenance program.
 - The Install button, or the progress page of an update, can be used without the access token, or from a tool of the agent.
 - A mission added from the mission library does more than its manifest shows.
+- A run can use or read a skill of the library that its manifest does not list.
 - A tool of a connected MCP server that is not in the list the harness stored can be called.
 - A connected MCP server, a model or a page other than the Settings page in your own browser can connect, change or remove a connection.
 - The value of a credential of a connected MCP server is written to a file, appears on a command line, or reaches a page, a log or the record of changes.
@@ -45,6 +46,7 @@ These are limits of the design, not faults to report:
 - **What the model decides.** The harness checks every tool call against its rules. It does not judge whether an action that you approved was a good idea. Text from outside can still mislead the model into asking for a bad action. The approval request is your check.
 - **A shell command that you approve.** A mission has no shell tool unless its manifest lists one and gives it a gate. A shell command can read or change any file your account can, and the harness cannot check it. Every one waits for your approval.
 - **An operation that you set to Allowed.** A `gate:allow` in a manifest lets that operation run with no approval. The harness does not check whether the operation really only reads: the `read` mark of a tool is set by whoever wrote the tool, or by you for an MCP server. A manifest from before version 0.2.10 is converted with `gate:allow` for each operation marked `read`, so the operations that ran with no approval before still do.
+- **A skill.** A skill is text that the model reads and follows. A skill that you add, from a file or by hand, can tell the model to use any operation that the mission may use, and its files may hold scripts. The harness checks the front matter of a skill of the library and refuses a key such as `hooks`. It does not check the front matter of a mission's own skills, also when they came with a shared mission. Read a skill before you add it.
 - **Your own tools and triggers.** Code in the `library/tools/` and `library/triggers/` folders runs inside the harness with the harness's own access. The harness does not isolate it.
 - **A command server that you connect.** An MCP server that runs as a command is a program on your computer. It runs with the access of your own account, and the path rules of the missions do not apply to it. The harness gives it only its own variables and `PATH`, `HOME` and `USER`, but it can read and change every file that you can.
 - **An address server that you connect.** An MCP server reached by an address receives what the model sends to its tools. That can include text from your files, your messages and your memory. What it does with it is up to its owner.

@@ -125,7 +125,7 @@ describe('the layers of a shared mission', () => {
     expect(await names({ skills: false, data: true })).toEqual(['data/list.csv']);
     expect(await names({ skills: true, memory: true, data: true })).toEqual(['skills/write/SKILL.md', 'memory/MEMORY.md', 'memory/a.md', 'data/list.csv']);
     const only = await share(r, m.id, { skills: false });
-    expect(descriptorOf(only).contains).toEqual({ manifest: true, skills: false, memory: false, data: false, tools: false });
+    expect(descriptorOf(only).contains).toEqual({ manifest: true, skills: false, memory: false, data: false, tools: false, library_skills: false });
     const summaries = r.harness.store.listChanges({ limit: 10 }).map((c) => c.summary);
     expect(summaries[0]).toContain('with the manifest');
     expect(summaries[0]).not.toContain('skills');
@@ -139,11 +139,12 @@ describe('the layers of a shared mission', () => {
     expect(p.layers).toEqual({
       manifest: { files: 1, bytes: expect.any(Number) },
       skills: { inFile: true, files: 1, bytes: 8 },
+      'library-skills': { inFile: false, files: 0, bytes: 0 },
       memory: { inFile: true, files: 2, bytes: 25 },
       data: { inFile: false, files: 0, bytes: 0 },
       tools: { inFile: false, files: 0, bytes: 0 },
     });
-    expect(p).toMatchObject({ formatVersion: 4, name: 'brief', nameTaken: true, access: { legacy: false, problems: [], tools: [] } });
+    expect(p).toMatchObject({ formatVersion: 5, librarySkills: [], name: 'brief', nameTaken: true, access: { legacy: false, problems: [], tools: [] } });
     expect(p).not.toHaveProperty('removedAllows');
   });
 
@@ -160,7 +161,7 @@ describe('the layers of a shared mission', () => {
           const layers = [skills ? 'skills' : '', memory ? 'memory' : '', data ? 'data' : ''].filter((x) => x !== '').join(',');
           const res = await sendZip(r, `/api/settings/missions/import?name=copy-${n}&layers=${layers}`, file);
           expect(res.status, JSON.stringify(res.data)).toBe(200);
-          expect(res.data.layers).toEqual({ skills, memory, data, tools: false });
+          expect(res.data.layers).toEqual({ skills, 'library-skills': false, memory, data, tools: false });
           const want = all.filter((p) => (p.startsWith('skills/') && skills) || (p.startsWith('memory/') && memory) || (p.startsWith('data/') && data));
           expect(filesOf(r, res.data.mission.id), layers).toEqual(want);
           const index = readFileSync(join(r.root, 'missions', res.data.mission.name, 'memory', 'MEMORY.md'), 'utf8');
@@ -187,7 +188,7 @@ describe('the layers of a shared mission', () => {
       { use: 'gate:allow', for: 'action:text.save_count' },
     ]);
     const file = await share(a, m.id, { tools: true });
-    expect(descriptorOf(file)).toMatchObject({ format_version: 4, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
+    expect(descriptorOf(file)).toMatchObject({ format_version: 5, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
 
     // On an agent without the tool: the preview shows the access that the file asks for, and what it becomes here.
     const b = await rig();

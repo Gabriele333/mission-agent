@@ -1314,11 +1314,11 @@ window.MAS = window.MAS || { sections: {} };
   // ------------------------------------------------------------ the side bar and the sections (chapter 5)
 
   // The order of the side bar. Each item is a page, and its id is its address after /settings/.
-  // The scripts of Memory, Tools and MCP servers register their pages (§5.3, §5.4, §5.5). The
-  // Library group holds what missions can be given: tools, MCP servers and integrations.
+  // The scripts of Memory, Tools, Skills and MCP servers register their pages (§5.3, §5.4, §5.5). The
+  // Library group holds what missions can be given: tools, skills, MCP servers and integrations.
   const NAV = [
     { label: null, keys: ['missions', 'memory', 'cost', 'audit'] },
-    { label: 'Library', icon: 'library', keys: ['library/tools', 'library/mcp', 'library/integrations'] },
+    { label: 'Library', icon: 'library', keys: ['library/tools', 'library/skills', 'library/mcp', 'library/integrations'] },
     { label: 'Admin', shield: true, keys: ['admin/agent', 'admin/models', 'admin/computer', 'admin/version'] },
   ];
 
@@ -1337,6 +1337,7 @@ window.MAS = window.MAS || { sections: {} };
     'admin/version': 'M12 20V8 M7 12l5-5l5 5 M5 4h14',
     shield: 'M12 3l7 3v5.5c0 4.5-3 8-7 9.5c-4-1.5-7-5-7-9.5V6Z',
     memory: 'M6 3.5h11.5A1.5 1.5 0 0 1 19 5v14a1.5 1.5 0 0 1-1.5 1.5H6Z M9 3.5v17 M12 8h4 M12 11.5h4',
+    'library/skills': 'M6 3.5h9l3.5 3.5v13.5H6Z M15 3.5V7h3.5 M9 11h6 M9 14.5h6 M9 18h3.5',
     'library/tools': 'M14.5 4.2a4 4 0 0 0-4.8 5.3L4.3 14.9a1.9 1.9 0 0 0 2.7 2.7l5.4-5.4a4 4 0 0 0 5.3-4.8l-2.5 2.5l-2.4-.6l-.6-2.4Z',
     // Three dots in a row: each is a line of no length with a round end.
     dots: 'M5.5 12h.01 M12 12h.01 M18.5 12h.01',

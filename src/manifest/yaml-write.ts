@@ -4,7 +4,7 @@ import type { GateRule, Manifest } from '../types.js';
 import { checkManifestData } from './schema.js';
 
 /** Keys that get an empty line before them, as in the example of §A.4. */
-const SECTION_KEYS = new Set(['triggers', 'tools', 'context', 'signals', 'gates', 'model', 'limits']);
+const SECTION_KEYS = new Set(['triggers', 'tools', 'skills', 'context', 'signals', 'gates', 'model', 'limits']);
 
 /** The manifest as a plain object, with the key order of the example in §A.4. */
 export function manifestToPlain(m: Manifest): Record<string, unknown> {
@@ -17,6 +17,7 @@ export function manifestToPlain(m: Manifest): Record<string, unknown> {
     status: m.status,
     triggers: m.triggers.map(({ use, ...params }) => ({ use, ...params })),
     tools: [...m.tools],
+    ...(m.skills !== undefined && m.skills.length > 0 ? { skills: [...m.skills] } : {}),
     context: { instructions: m.context.instructions },
     signals: [...m.signals],
     gates: m.gates.map((g) => (g.note === undefined ? { use: g.use, for: g.for } : { use: g.use, for: g.for, note: g.note })),

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { formatIssues } from '../config/issues.js';
 import { EFFORTS } from '../config/schema.js';
 import { MANIFEST_FORMAT, type Effort, type GateKind, type Manifest } from '../types.js';
+import { isSkillName, MAX_SKILL_NAME_CHARS } from '../skills/names.js';
 import {
   ACTION_ID_RE,
   CORE_ID,
@@ -52,6 +53,13 @@ export const manifestSchema = z.strictObject({
   status: z.enum(['active', 'frozen', 'archived']),
   triggers: z.array(z.looseObject({ use: idOf(TRIGGER_ID_RE, 'trigger:email.received') })).default([]),
   tools: z.array(idOf(TOOL_ID_RE, 'tool:gmail')).default([]),
+  skills: z
+    .array(
+      z.string().refine((s) => isSkillName(s), {
+        message: `must be the name of a skill of the library: lowercase letters and digits, words joined by hyphens, at most ${MAX_SKILL_NAME_CHARS} characters, such as "summarise-mail".`,
+      }),
+    )
+    .optional(),
   context: z.strictObject({ instructions: nonEmpty }),
   signals: z.array(idOf(SIGNAL_ID_RE, 'signal:message.rated')).default([]),
   gates: z
@@ -110,6 +118,8 @@ export function checkManifestData(data: unknown): ParseResult {
     status: m.status,
     triggers: m.triggers,
     tools: m.tools,
+    // An empty list is the same as no list: no skill of the library.
+    ...(m.skills !== undefined && m.skills.length > 0 ? { skills: [...m.skills] } : {}),
     context: { instructions: m.context.instructions },
     signals: m.signals,
     gates: m.gates.map((g) => (g.note === undefined ? { use: g.use, for: g.for } : { use: g.use, for: g.for, note: g.note })),

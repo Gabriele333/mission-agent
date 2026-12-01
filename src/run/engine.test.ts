@@ -1,5 +1,5 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1329,5 +1329,71 @@ describe('the access of a run in progress (§D.3)', () => {
     });
     await t.engine.run(chat());
     expect(t.calls[0]?.options.disallowedTools).toEqual(['Task', 'Agent', 'PowerShell', 'mcp__gmail__send']);
+  });
+});
+
+describe('the library skills of a run (§A.3)', () => {
+  function librarySkill(name: string): void {
+    mkdirSync(paths.librarySkillDir(name), { recursive: true });
+    writeFileSync(join(paths.librarySkillDir(name), 'SKILL.md'), `---\nname: ${name}\ndescription: Does ${name}.\n---\nSteps.\n`);
+  }
+
+  it('gives the run one more plugin with exactly the skills that the manifest lists, and a folder it may read', async () => {
+    librarySkill('tidy');
+    librarySkill('plan');
+    const t = await setup({ scripts: [ok()], manifest: manifest({ skills: ['tidy'] }) });
+    await t.engine.run(chat());
+    const plugin = join(realpathSync(paths.root), 'state', 'run-skills', ID, 'library');
+    const options = t.calls[0]?.options;
+    expect(options?.plugins).toEqual([
+      { type: 'local', path: join(realpathSync(paths.root), 'missions', ID), skipMcpDiscovery: true },
+      { type: 'local', path: plugin, skipMcpDiscovery: true },
+    ]);
+    expect(options?.additionalDirectories).toContain(plugin);
+    expect(readdirSync(join(plugin, 'skills'))).toEqual(['tidy']);
+  });
+
+  it('gives no plugin of library skills to a mission that lists none, and logs a listed skill that is missing once', async () => {
+    const t = await setup({ scripts: [ok(), ok()], manifest: manifest({ skills: ['gone'] }) });
+    await t.engine.run(chat());
+    await t.engine.run(chat());
+    expect(t.calls[0]?.options.plugins).toHaveLength(1);
+    expect(t.logs.filter((l) => l.includes('lists skills that the library does not have: gone'))).toHaveLength(1);
+  });
+
+  it('refuses the next use of a library skill that the user switched off during the run', async () => {
+    librarySkill('tidy');
+    const real = createGate({ paths, config: () => defaultConfig('Ada'), catalog: catalogOf([]) });
+    const outcomes: unknown[] = [];
+    let registry: ReturnType<typeof registryOf> | undefined;
+    const script: Script = async function* (ctx) {
+      yield initMsg('s1');
+      outcomes.push((await ctx.useTool('Skill', { skill: 'library:tidy' })).hook);
+      // The user switches the skill off in the Settings page. The registry has the new manifest.
+      (registry as ReturnType<typeof registryOf>).current = manifest({ skills: undefined });
+      const second = await ctx.useTool('Skill', { skill: 'library:tidy' });
+      outcomes.push(second.hook, second.hookReason);
+      yield resultMsg();
+    };
+    const t = await setup({ scripts: [script], gate: (call, m) => real.check(call, m), manifest: manifest({ skills: ['tidy'] }) });
+    registry = t.registry;
+    await t.engine.run(chat());
+    expect(outcomes).toEqual(['allow', 'deny', expect.stringContaining('no access to the skill tidy of the library. The user can switch it on in the Settings page.')]);
+  });
+
+  it('does not use the process kept ready when a library skill of the mission changed', async () => {
+    librarySkill('tidy');
+    const chatManifest = () => manifest({ id: SYS_CHAT, name: SYS_CHAT, description: 'First contact', version: 1, skills: ['tidy'] });
+    const chatRun = (): RunRequest => ({ missionId: SYS_CHAT, input: { kind: 'chat', text: 'Hi', surface: 'surface:terminal' }, notices: [] });
+    const t = await setup({ scripts: [ok('Hello', 'c1'), ok('Hello', 'c1'), ok('Hello', 'c1')], manifest: chatManifest(), ready: {} });
+    await t.engine.run(chatRun());
+    for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(t.starts).toHaveLength(1);
+    writeFileSync(join(paths.librarySkillDir('tidy'), 'SKILL.md'), '---\nname: tidy\ndescription: Changed.\n---\nNew.\n');
+    const r2 = await t.engine.run(chatRun());
+    expect(r2.timing?.readyProcess).toBe(false);
+    expect(t.logs).toContain('The process kept ready for the chat mission was not used, because the tools changed.');
+    t.engine.closeReady?.('the test ends', true);
+    await t.engine.settled();
   });
 });

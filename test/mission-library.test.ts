@@ -73,6 +73,8 @@ describe('mission library', () => {
     const operationsOf = (id: string) => tools.get(id)?.operations;
     const changingAllows = m.gates.filter((g) => g.use === 'gate:allow' && isChangingAction(m, g.for, operationsOf));
     expect(changingAllows, 'a published mission has no gate:allow for an operation that changes something').toEqual([]);
+    // The repository publishes no skill of the library, so a published manifest lists none (§A.3, chapter 7.7).
+    expect(m.skills ?? [], 'a published mission lists no skill of the library').toEqual([]);
     // Every operation that the mission needs has an explicit gate: a listed tool with every operation off is a mistake.
     for (const id of m.tools) {
       const states = (tools.get(id)?.operations ?? []).map((o) => operationState(m, id, o.action));

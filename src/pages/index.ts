@@ -28,6 +28,8 @@ import { memoryRoutes } from './settings-memory.js';
 import { memoryViewRoutes } from './memory-views.js';
 import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
+import { SETTINGS_SKILLS_JS } from './assets/settings-skills.js';
+import { skillRoutes } from './settings-skills.js';
 import { setupRoutes, type PageRoute, type SetupOptions } from './setup-routes.js';
 import { updateRoutes, type UpdateRoutesOptions } from './update-routes.js';
 import { homeOfProgram } from '../maintenance/layout.js';
@@ -107,6 +109,7 @@ function fileRoutes(): PageRoute[] {
     file('/pages/settings-missions.js', js, SETTINGS_MISSIONS_JS),
     file('/pages/settings-memory.js', js, SETTINGS_MEMORY_JS),
     file('/pages/settings-tools.js', js, SETTINGS_TOOLS_JS),
+    file('/pages/settings-skills.js', js, SETTINGS_SKILLS_JS),
     file('/pages/settings-mcp.js', js, SETTINGS_MCP_JS),
     file('/pages/settings-records.js', js, SETTINGS_RECORDS_JS),
     file('/pages/settings-start.js', js, SETTINGS_START_JS),
@@ -168,6 +171,7 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
     // The three views of the Memory section only read (5.3).
     ['settings', memoryViewRoutes(harness)],
     ['settings', mcpRoutes(harness, { now })],
+    ['settings', skillRoutes(harness, { now })],
     ['settings', toolRoutes(harness, { now, ...(options.restart !== undefined ? { restart: options.restart } : {}) }, options.service ?? {})],
     // The Version part only reads. Its two buttons are the routes of the update group.
     ['dashboard', [...dashboardRoutes(src), ...update.filter((r) => r.method === 'GET')]],

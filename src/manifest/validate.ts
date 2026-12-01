@@ -50,6 +50,12 @@ export function validateManifest(m: Manifest, ctx: ValidationContext): string[] 
     }
   });
 
+  const seenSkills = new Set<string>();
+  (m.skills ?? []).forEach((skill, i) => {
+    if (seenSkills.has(skill)) problems.push(`skills[${i}] "${skill}" is listed twice.`);
+    seenSkills.add(skill);
+  });
+
   const triggerIds = new Set(catalog.triggerIds());
   const seenTriggers = new Set<string>();
   m.triggers.forEach((sub, i) => {

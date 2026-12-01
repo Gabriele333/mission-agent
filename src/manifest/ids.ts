@@ -41,8 +41,11 @@ export const MAX_NAME_CHARS = 40;
  * that note next to a file or a folder of the same name: `missions/INDEX.md`, the `README.md` of
  * the mission, `CLAUDE.md`, which Claude Code reads, and the parts of every mission's folder. The
  * disk of a Mac does not tell upper and lower case apart, so `readme.md` is `README.md` there.
+ * `library` is the prefix of the skills of the library in a run (§A.3), and the run names a
+ * mission's own skills by its folder name. A mission named `library` from before version 0.2.11
+ * still loads: its runs give the library skills the prefix `library-skills` instead.
  */
-export const RESERVED_MISSION_NAMES: readonly string[] = ['index', 'readme', 'claude', 'core', 'manifest', 'memory', 'data', 'skills'];
+export const RESERVED_MISSION_NAMES: readonly string[] = ['index', 'readme', 'claude', 'core', 'manifest', 'memory', 'data', 'skills', 'library'];
 
 /**
  * Why a name cannot be the folder name of a user mission, or undefined. A name that starts with

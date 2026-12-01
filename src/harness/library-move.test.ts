@@ -104,7 +104,7 @@ describe('moveToLibrary', () => {
     // A root of version 0.2.10 has no old folder: nothing moves and nothing is made.
     const fresh = pathsFor(join(root, 'fresh'));
     mkdirSync(fresh.root, { recursive: true });
-    expect(moveToLibrary(fresh)).toEqual({ moved: [], clashes: [] });
+    expect(moveToLibrary(fresh)).toEqual({ moved: [], movedSkills: [], clashes: [] });
     expect(existsSync(fresh.libraryDir)).toBe(false);
   });
 
@@ -134,5 +134,58 @@ describe('a command of the command line before the first start of version 0.2.10
     copyExampleTool(paths.toolsDir, 'word_count');
     expect(() => codeCatalog(paths, defaultConfig('Ada'))).not.toThrow();
     expect(codeCatalog(paths, defaultConfig('Ada')).toolIds().filter((id) => id === 'tool:word_count')).toHaveLength(1);
+  });
+});
+
+/** The move of `core/skills/` into `library/skills/` at the start of version 0.2.11 (§E.2.3). */
+describe('moveToLibrary: the core skills', () => {
+  function skill(dir: string, name: string, text = `---\nname: ${name}\ndescription: Does ${name}.\n---\n\nSteps.\n`): void {
+    mkdirSync(join(dir, name), { recursive: true });
+    writeFileSync(join(dir, name, 'SKILL.md'), text);
+  }
+
+  it('renames core/skills/ when library/skills/ does not exist, and names the skills that moved', () => {
+    skill(paths.legacyCoreSkillsDir, 'tidy');
+    skill(paths.legacyCoreSkillsDir, 'summarise-mail');
+    writeFileSync(paths.coreMemoryFile, 'The user is Sam.\n');
+    const result = moveToLibrary(paths);
+    expect(result.clashes).toEqual([]);
+    expect(result.moved).toEqual(['Moved core/skills/ to library/skills/.']);
+    expect(result.movedSkills).toEqual(['summarise-mail', 'tidy']);
+    expect(existsSync(paths.legacyCoreSkillsDir)).toBe(false);
+    expect(readdirSync(paths.librarySkillsDir).sort()).toEqual(['summarise-mail', 'tidy']);
+    // core/ keeps the core memory.
+    expect(readFileSync(paths.coreMemoryFile, 'utf8')).toBe('The user is Sam.\n');
+  });
+
+  it('moves each free skill into an existing library/skills/, keeps a clash where it is, and overwrites nothing', () => {
+    skill(paths.legacyCoreSkillsDir, 'tidy');
+    skill(paths.legacyCoreSkillsDir, 'plan');
+    skill(paths.librarySkillsDir, 'tidy', '---\nname: tidy\ndescription: The library one.\n---\n');
+    const result = moveToLibrary(paths);
+    expect(result.moved).toEqual(['Moved core/skills/plan to library/skills/plan.']);
+    expect(result.movedSkills).toEqual(['plan']);
+    expect(result.clashes.map((c) => [c.folder, c.name])).toEqual([['skills', 'tidy']]);
+    expect(result.clashes[0]?.message).toContain('core/skills/tidy');
+    expect(readFileSync(join(paths.librarySkillDir('tidy'), 'SKILL.md'), 'utf8')).toContain('The library one.');
+    expect(readFileSync(join(paths.legacyCoreSkillsDir, 'tidy', 'SKILL.md'), 'utf8')).toContain('Does tidy.');
+    // The next start moves nothing more, and reports the clash again.
+    const again = moveToLibrary(paths);
+    expect(again.moved).toEqual([]);
+    expect(again.movedSkills).toEqual([]);
+    expect(again.clashes.map((c) => c.name)).toEqual(['tidy']);
+  });
+
+  it('removes an empty core/skills/, keeps core/, and does nothing for a new root', () => {
+    mkdirSync(paths.legacyCoreSkillsDir, { recursive: true });
+    mkdirSync(paths.librarySkillsDir, { recursive: true });
+    const result = moveToLibrary(paths);
+    expect(result.movedSkills).toEqual([]);
+    expect(existsSync(paths.legacyCoreSkillsDir)).toBe(false);
+    expect(existsSync(paths.coreDir)).toBe(true);
+    const fresh = pathsFor(join(root, 'fresh'));
+    mkdirSync(fresh.root, { recursive: true });
+    expect(moveToLibrary(fresh)).toEqual({ moved: [], movedSkills: [], clashes: [] });
+    expect(existsSync(fresh.librarySkillsDir)).toBe(false);
   });
 });

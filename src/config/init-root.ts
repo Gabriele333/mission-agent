@@ -24,7 +24,7 @@ export function initRootFolder(paths: Paths): void {
   ensureDir(paths.root);
   ensureDir(paths.coreDir);
   ensureFile(paths.coreMemoryFile, '');
-  ensureDir(paths.coreSkillsDir);
+  ensureDir(paths.librarySkillsDir);
   ensureDir(paths.missionsDir);
 
   ensureMissionFolders(paths, SYS_GENERAL);

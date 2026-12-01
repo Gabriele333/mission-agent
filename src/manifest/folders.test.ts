@@ -296,7 +296,7 @@ describe('a rename (§A.4)', () => {
 
 describe('the names that the folder rule refuses', () => {
   it('names each reserved name and accepts the others', () => {
-    expect(RESERVED_MISSION_NAMES).toEqual(['index', 'readme', 'claude', 'core', 'manifest', 'memory', 'data', 'skills']);
+    expect(RESERVED_MISSION_NAMES).toEqual(['index', 'readme', 'claude', 'core', 'manifest', 'memory', 'data', 'skills', 'library']);
     expect(folderNameProblem('readme')).toContain('is reserved');
     expect(folderNameProblem('index')).toContain('is reserved');
     expect(folderNameProblem('personal-trainer')).toBeUndefined();
@@ -521,6 +521,12 @@ describe('the overview note (§E.2.3)', () => {
         'The index of the notes is [MEMORY.md](memory/MEMORY.md). The notes are in the folder `memory/`.',
         '',
         '## Skills',
+        '',
+        'Skills of the library that the mission may use, in `library/skills/` of the root folder:',
+        '',
+        'None.',
+        '',
+        'Its own skills, in the folder `skills/`:',
         '',
         '- `write`',
         '',

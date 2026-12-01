@@ -25,6 +25,8 @@ export interface ApprovalDetailsContext {
   operationsOf?: OperationsOf;
   /** The folder of the mission library. Default: the one that comes with the program. */
   libraryDir?: () => string;
+  /** The names of the valid skills of the skill library. Without it, the skill names are not checked. */
+  librarySkills?: () => readonly string[];
 }
 
 /** Undefined for a request that needs nothing beyond its input. */
@@ -104,6 +106,32 @@ function accessChanges(before: Manifest, after: Pick<Manifest, 'tools' | 'gates'
   return lines;
 }
 
+/** The skill names of an input that is not validated yet. */
+function skillsOf(value: unknown): string[] {
+  return [...new Set(asList<unknown>(value).filter((s): s is string => typeof s === 'string'))];
+}
+
+/** The names that the skill library does not have, as a line, or nothing. */
+function unknownSkills(names: readonly string[], ctx: ApprovalDetailsContext, keep: readonly string[] = []): string[] {
+  if (ctx.librarySkills === undefined) return [];
+  const library = new Set(ctx.librarySkills());
+  const unknown = names.filter((n) => !library.has(n) && !keep.includes(n));
+  return unknown.length === 0 ? [] : [`Not skills of the library, so the change will fail: ${unknown.map(visibleLine).join(', ')}.`];
+}
+
+/** The skills of the library that a new mission may use (§A.3). */
+function skillsText(names: readonly string[]): string {
+  return names.length === 0 ? 'Skills of the library: none, so every skill of the library is off.' : `Skills of the library that it may use: ${names.map(visibleLine).join(', ')}. Every other skill of the library is off.`;
+}
+
+/** What an edit changes in the skills of the library: each skill that is switched on or off. */
+function skillChanges(before: readonly string[], after: readonly string[]): string[] {
+  const lines: string[] = [];
+  for (const n of after) if (!before.includes(n)) lines.push(`- skill ${visibleLine(n)}: Off to On`);
+  for (const n of before) if (!after.includes(n)) lines.push(`- skill ${visibleLine(n)}: On to Off`);
+  return lines;
+}
+
 /**
  * A mission of the mission library is added by its name, so the input does not hold its
  * manifest. The details hold it, as JSON, so the user approves the whole manifest (§4.2).
@@ -137,7 +165,14 @@ async function createDetails(input: Record<string, unknown>, ctx: ApprovalDetail
   const name = typeof draft.name === 'string' ? visibleLine(draft.name) : '(no name)';
   const tools = asList<unknown>(draft.tools).filter((t): t is string => typeof t === 'string');
   const missing = await missingOf({ tools, triggers: asList(draft.triggers) }, ctx);
-  return [`Creates the mission ${name} with the manifest below.`, ...accessText({ tools, gates: gatesOf(draft.gates) }, ctx), missingText(missing)].join('\n');
+  const skills = skillsOf(draft.skills);
+  return [
+    `Creates the mission ${name} with the manifest below.`,
+    ...accessText({ tools, gates: gatesOf(draft.gates) }, ctx),
+    skillsText(skills),
+    ...unknownSkills(skills, ctx),
+    missingText(missing),
+  ].join('\n');
 }
 
 /** A value as the user reads it: a text as it is, anything else as JSON. */
@@ -178,6 +213,13 @@ async function editDetails(input: Record<string, unknown>, ctx: ApprovalDetailsC
     const changed = accessChanges(before, after, ctx.operationsOf);
     lines.push(changed.length > 0 ? 'What changes in the access:' : 'The access of every operation stays the same.', ...changed);
     lines.push(...accessText(after, ctx));
+  }
+  if (changes.skills !== undefined) {
+    const before = current.skills ?? [];
+    const after = changes.skills === null ? [] : skillsOf(changes.skills);
+    const changed = skillChanges(before, after);
+    lines.push(changed.length > 0 ? 'What changes in the skills of the library:' : 'The skills of the library stay the same.', ...changed);
+    lines.push(...unknownSkills(after, ctx, before));
   }
   const triggers = changes.triggers !== undefined && changes.triggers !== null ? asList(changes.triggers) : current.triggers;
   lines.push(missingText(await missingOf({ tools, triggers: triggers as Manifest['triggers'] }, ctx)));

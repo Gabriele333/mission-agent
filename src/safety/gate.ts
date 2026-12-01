@@ -11,6 +11,7 @@ import type {
 import { convertLegacy, strictestGate } from '../manifest/access.js';
 import { checkMemoryContent, contentAfterEdit, memoryFileKind } from './memory-limits.js';
 import { checkFilePath, errorText, missionAreas, type PathAccess } from './path-rules.js';
+import { CORE_SKILL_PREFIX, librarySkillPrefix } from '../skills/names.js';
 
 /** The SDK's file tools. The gate applies the path rules of §E.2.1 to these, never gates. */
 export const FILE_TOOL_NAMES = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'NotebookEdit'] as const;
@@ -114,7 +115,8 @@ export function createGate(options: GateOptions): Gate {
 
   function pathDecision(tool: string, raw: unknown, access: PathAccess, manifest: Manifest): GateDecision {
     if (typeof raw !== 'string' || raw === '') return deny(`${tool} is refused: the call gives no path.`);
-    const result = checkFilePath(paths, manifest.id, raw, access);
+    // The copies of the library skills that the mission may use can be read (§E.2.1).
+    const result = checkFilePath(paths, manifest.id, raw, access, manifest.skills ?? []);
     return result.ok ? { decision: 'allow' } : deny(result.message);
   }
 
@@ -176,16 +178,31 @@ export function createGate(options: GateOptions): Gate {
     return message === null ? { decision: 'allow' } : deny(message);
   }
 
+  /**
+   * The skill tool (§A.3, §D.3). The SDK names a skill after the folder of its plugin: a skill of
+   * the mission is `<mission folder>:<skill>`, and a skill of the library is `library:<skill>`. A
+   * skill of the library is allowed only while the current manifest lists it.
+   */
   function checkSkill(input: Record<string, unknown>, manifest: Manifest): GateDecision {
     const raw = input.skill;
     if (typeof raw !== 'string' || raw === '') return deny('The skill call is refused: it names no skill.');
     const name = raw.startsWith('/') ? raw.slice(1) : raw;
-    // The SDK names a skill after the folder of its plugin. A mission's folder is named after the mission (§A.4).
+    // A mission's folder is named after the mission (§A.4).
     const own = paths.missionFolderName(manifest.id);
-    if (name.startsWith(`${own}:`) || name.startsWith('core:')) return { decision: 'allow' };
-    return deny(
-      `The skill "${raw}" is refused: only this mission's own skills and the core skills are available.`,
-    );
+    if (name.startsWith(`${own}:`)) return { decision: 'allow' };
+    const prefix = librarySkillPrefix(own);
+    if (name.startsWith(`${prefix}:`)) {
+      const skill = name.slice(prefix.length + 1);
+      if ((manifest.skills ?? []).includes(skill)) return { decision: 'allow' };
+      return deny(`The skill "${raw}" is refused: this mission has no access to the skill ${skill} of the library. The user can switch it on in the Settings page.`);
+    }
+    if (name.startsWith(`${CORE_SKILL_PREFIX}:`)) {
+      return deny(
+        `The skill "${raw}" is refused: the core skills moved to the skill library in version 0.2.11, and a mission uses a skill of the library as "${prefix}:<name>". ` +
+          'The user can give this mission a skill of the library in the Settings page.',
+      );
+    }
+    return deny(`The skill "${raw}" is refused: only this mission's own skills and the skills of the library that it may use are available.`);
   }
 
   function checkShell(input: Record<string, unknown>, manifest: Manifest): GateDecision {

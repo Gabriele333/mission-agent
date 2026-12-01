@@ -38,6 +38,7 @@ import { configDirFor, notLoggedInText } from './login.js';
 import { MessageCollector, errorText, type UsageTotals } from './messages.js';
 import { buildInputText, buildRunOptions, hostEnvFromProcess, resolveLimits, type HostEnv } from './options.js';
 import { sdkQuery, sdkStartup, userMessage, type QueryFn, type ReadyQuery, type RunQuery, type StartupFn } from './sdk.js';
+import { prepareRunSkills, type RunSkills } from '../skills/run-plugin.js';
 
 /** The run engine: one run of one mission through the SDK (§2.1, §C, §D, §H). */
 
@@ -367,6 +368,31 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     return hash.digest('hex');
   }
 
+  /** The lines about library skills already written to the log, so each is written once. */
+  const skillLines = new Set<string>();
+
+  /**
+   * Copies the library skills that the manifest lists to the plugin folder of the run (§A.3). A
+   * skill that is missing or not valid is left out, and the log says so once. A failure here
+   * never stops the run: it runs without library skills.
+   */
+  function runSkillsOf(runPaths: Paths, manifest: Manifest): RunSkills {
+    const say = (line: string) => {
+      if (skillLines.has(line)) return;
+      skillLines.add(line);
+      deps.log?.(line);
+    };
+    try {
+      const r = prepareRunSkills(runPaths, manifest);
+      if (r.missing.length > 0) say(`The mission ${manifest.name} lists skills that the library does not have: ${r.missing.join(', ')}. Its runs go on without them.`);
+      for (const b of r.broken) say(`The skill ${b.name} of the library is not valid, so the runs of ${manifest.name} go on without it: ${b.problem}`);
+      return r;
+    } catch (err) {
+      say(`The library skills of ${manifest.name} could not be prepared, so its run goes on without them: ${errorText(err)}`);
+      return { prefix: 'library', given: [], missing: [], broken: [], stamp: 'error' };
+    }
+  }
+
   /** Every always-on tool and every tool the manifest lists, each with only its own credentials (§A.5). */
   function collectProvisions(manifest: Manifest): ToolProvision[] {
     const tools = toolsOf(manifest);
@@ -478,16 +504,19 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     const collector = new MessageCollector();
     let built: ReturnType<typeof buildRunOptions>;
     let runPaths: Paths;
+    let skills: RunSkills;
     // One time for the input, so a notice added below keeps the same date (§C.4).
     const at = now();
     try {
       runPaths = realPaths(deps.paths);
+      skills = runSkillsOf(runPaths, manifest);
       built = buildRunOptions({
         manifest,
         loaded: a.loaded,
         paths: runPaths,
         provisions: a.provisions,
         hiddenTools: offToolNames(manifest),
+        ...(skills.plugin !== undefined ? { librarySkillsPlugin: skills.plugin } : {}),
         ...(a.sessionId !== undefined ? { resume: a.sessionId } : {}),
         ...(a.apiKey !== undefined ? { modelApiKey: a.apiKey } : {}),
         sdkConfigDir: configDir,
@@ -560,7 +589,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     if (a.mayUseReady && !hasProcessServers) {
       // The process kept ready is used only when it fits this run. Any failure before the prompt
       // is handed over falls back to a new process (§3.3).
-      const warm = await takeReady(built.options, credentialDigest(manifest), { preToolUse, canUseTool });
+      const warm = await takeReady(built.options, credentialDigest(manifest) + skills.stamp, { preToolUse, canUseTool });
       if (warm !== undefined) {
         try {
           q = warm.query(input());
@@ -888,12 +917,14 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     const canUseTool: CanUseTool = (toolName, input, opts) =>
       hooks.canUseTool !== undefined ? hooks.canUseTool(toolName, input, opts) : Promise.resolve({ behavior: 'deny', message: notStarted });
     const runPaths = realPaths(deps.paths);
+    const skills = runSkillsOf(runPaths, manifest);
     const built = buildRunOptions({
       manifest,
       loaded,
       paths: runPaths,
       provisions,
       hiddenTools: offToolNames(manifest),
+      ...(skills.plugin !== undefined ? { librarySkillsPlugin: skills.plugin } : {}),
       ...(plan.sessionId !== undefined ? { resume: plan.sessionId } : {}),
       ...(apiKey !== undefined ? { modelApiKey: apiKey } : {}),
       sdkConfigDir: configDir,
@@ -913,7 +944,7 @@ export function createRunEngine(deps: RunEngineDeps): RunEngine {
     built.options.maxTurns = limits.maxSteps;
     built.options.maxBudgetUsd = limits.maxCostUsd;
 
-    const r: ReadyProcess = { parts: fitParts(built.options, credentialDigest(manifest)), hooks, closed: false, starting: Promise.resolve(undefined) };
+    const r: ReadyProcess = { parts: fitParts(built.options, credentialDigest(manifest) + skills.stamp), hooks, closed: false, starting: Promise.resolve(undefined) };
     ready = r;
     const start = startupFn as StartupFn;
     r.starting = (async () => {

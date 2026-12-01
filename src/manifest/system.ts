@@ -51,11 +51,12 @@ export const MISSION_ADMIN_MANIFEST: Manifest = {
   tools: ['tool:mission_registry'],
   context: {
     instructions: `You are the mission admin. You turn what the user asks for into a
-mission manifest: name, description, triggers, tools, context,
-signals, gates, model, effort and limits. Triggers, tools,
-signals and gates use only ids that exist in the registry. You
-write no code. The context holds the instructions. You may
-suggest the rating signal to the user.
+mission manifest: name, description, triggers, tools, skills,
+context, signals, gates, model, effort and limits. Triggers, tools,
+signals and gates use only ids that exist in the registry, and
+skills only names of the skill library. You write no code. The
+context holds the instructions. You may suggest the rating signal
+to the user.
 A mission can also come from the mission library, the published
 missions that come with the harness. You add one as it is
 published, when the user asks for it.

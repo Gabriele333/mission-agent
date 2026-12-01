@@ -39,6 +39,7 @@ import { isOverviewNoteOf, missionsIndexText, overviewNoteText, type IndexEntry 
 import { checkManifestData, parseManifestText } from './schema.js';
 import { commandProblem } from '../triage/mission-commands.js';
 import { validateManifest } from './validate.js';
+import type { OwedSkills } from '../skills/owed.js';
 import { bumpVersionText, convertManifestText, manifestToPlain, serializeManifest, updateManifestText } from './yaml-write.js';
 
 export interface MissionRegistryOptions {
@@ -71,6 +72,19 @@ export interface MissionRegistryOptions {
    * added. The harness writes a row of the record of changes.
    */
   onConverted?: (m: Manifest, source: string, added: GateRule[]) => void;
+  /**
+   * The names of the valid skills of the library (§A.3). A write that adds a skill outside this
+   * list is refused. A manifest that lists a skill the library does not have still loads: the skill
+   * is left out of its runs. Without it, no skill name is checked against the library.
+   */
+  librarySkills?: () => readonly string[];
+  /**
+   * The skill names that the move of version 0.2.11 owes to each manifest (§E.2.3). The registry
+   * adds them when it loads the manifest, keeps its version, and tells `onSkillsGranted`.
+   */
+  owedSkills?: OwedSkills;
+  /** Called once after the registry added owed skill names to a manifest file. The harness writes a row of the record of changes. */
+  onSkillsGranted?: (m: Manifest, source: string, added: string[]) => void;
   log?: (text: string) => void;
 }
 
@@ -194,6 +208,11 @@ export type InstallAccess = { kind: 'keep' } | { kind: 'none' } | { kind: 'asked
 export interface InstallOptions {
   pendingTools?: readonly PendingTool[];
   access?: InstallAccess;
+  /**
+   * The skills of the library that the mission keeps (§A.3). Without it, a mission added with
+   * `access: keep` keeps the list of its file, and any other access leaves the list empty.
+   */
+  skills?: readonly string[];
 }
 
 /** The catalog with the ids and actions of the pending tools added. */
@@ -410,6 +429,60 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
       options.onConverted?.(manifest, c.source, added);
     } catch (err) {
       log(`After the conversion of ${c.source}: ${errorText(err)}`);
+    }
+  }
+
+  /**
+   * Adds the skill names that the move of version 0.2.11 owes to this manifest (§E.2.3): each one
+   * that the library still has and that the manifest does not list yet. The file keeps its
+   * comments and its version. A registry that must not write adds them in memory only, and the
+   * names stay owed.
+   */
+  function grantOwedSkills(c: Candidate & { file: { path: string; text: string } }): void {
+    const owed = options.owedSkills;
+    if (owed === undefined || CODE_ONLY_SYSTEM_IDS.includes(c.manifest.id)) return;
+    let names: string[];
+    try {
+      names = owed.take(c.manifest.id, c.dir);
+    } catch (err) {
+      logOnce(`The skills owed to ${c.source} could not be read: ${errorText(err)}`);
+      return;
+    }
+    if (names.length === 0) return;
+    // Every name that moved is added, also a skill that is not valid in the library: the run leaves
+    // that one out and says why, and the mission has it again once the user corrects it.
+    const listed = c.manifest.skills ?? [];
+    const added = names.filter((n) => !listed.includes(n));
+    if (added.length === 0) {
+      if (mayConvertFiles) safeDone(c);
+      return;
+    }
+    const manifest: Manifest = { ...structuredClone(c.manifest), skills: [...listed, ...added] };
+    c.manifest = manifest;
+    if (!mayConvertFiles) return;
+    try {
+      const text = updateManifestText(c.file.text, manifest);
+      writeAtomic(c.file.path, text);
+      memory.set(HASH_KEY_PREFIX + manifest.id, hashOf(text));
+      c.file.text = text;
+    } catch (err) {
+      logOnce(`The skills that moved to the library could not be added to ${c.source}, so they are added in memory only: ${errorText(err)}`);
+      return;
+    }
+    safeDone(c);
+    log(`Added the skills ${added.join(', ')} to ${c.source}. They moved from core/skills/ to the library, and the mission keeps them.`);
+    try {
+      options.onSkillsGranted?.(manifest, c.source, added);
+    } catch (err) {
+      log(`After the skills were added to ${c.source}: ${errorText(err)}`);
+    }
+  }
+
+  function safeDone(c: Candidate): void {
+    try {
+      options.owedSkills?.done(c.manifest.id, c.dir);
+    } catch (err) {
+      logOnce(`The record of the skills owed to ${c.source} could not be updated: ${errorText(err)}`);
     }
   }
 
@@ -640,6 +713,7 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
       if (c.file !== undefined) {
         applyVersionRule(c as Candidate & { file: { path: string; text: string } });
         convertFile(c as Candidate & { file: { path: string; text: string } });
+        grantOwedSkills(c as Candidate & { file: { path: string; text: string } });
         fileTexts.set(c.manifest.id, c.file.text);
       }
       next.set(c.manifest.id, c.manifest);
@@ -684,6 +758,17 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
   function checkForWrite(data: Record<string, unknown>, selfId: MissionId | undefined, newName: boolean, pending: readonly PendingTool[] = []): Manifest {
     const { manifest, problems } = check(data, pending);
     if (manifest === undefined) throw new ManifestValidationError(problems);
+    // A skill that the manifest lists already may stay when the library lost it. A new one must be in the library.
+    if (options.librarySkills !== undefined) {
+      const library = new Set(options.librarySkills());
+      const before = new Set(selfId === undefined ? [] : (valid.get(selfId)?.skills ?? []));
+      const unknown = (manifest.skills ?? []).filter((s) => !library.has(s) && !before.has(s));
+      if (unknown.length > 0) {
+        throw new ManifestValidationError(
+          unknown.map((s) => `skills: "${s}" is not a skill of the library. The library has ${library.size === 0 ? 'no skill' : [...library].sort().join(', ')}.`),
+        );
+      }
+    }
     const owner = nameUser(manifest.name, selfId);
     if (owner !== undefined) {
       throw new ManifestValidationError([`name "${manifest.name}" is already used by mission ${owner.id}.`]);
@@ -794,6 +879,11 @@ export function createMissionRegistry(options: MissionRegistryOptions): Watching
     } else {
       m = limitAccess(m, access.kind === 'asked' ? access.tools : [], ops, pending);
     }
+    // The skills of the library: only the ones that the caller names, or the list of the file for a mission added as it is published.
+    const keptSkills = installOptions.skills !== undefined ? (m.skills ?? []).filter((s) => installOptions.skills?.includes(s)) : access.kind === 'keep' ? (m.skills ?? []) : [];
+    m = { ...m };
+    if (keptSkills.length > 0) m.skills = keptSkills;
+    else delete m.skills;
     const manifest = checkForWrite(manifestToPlain(m), undefined, true, pending);
     makeFolder(manifest);
     // The file keeps its text, with its comments, where the access did not change.

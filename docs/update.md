@@ -157,6 +157,22 @@ A shared mission now has format version 4. A mission that you add from a file ar
 
 To go back to version 0.2.9, use the copy of the root folder that the update made. Version 0.2.9 refuses a manifest with `format: 2`, so no converted mission loads there. It does not look in `library/`, so it finds no own tool and no MCP server.
 
+## From version 0.2.10
+
+Version 0.2.11 adds the skill library, in `library/skills/` in the root folder, and a new page, Library, Skills, in the Settings page. A mission may use a skill of the library only when you switch it on for that mission. Its manifest then lists the skill in a new optional key, `skills`. See [Skills](configure.md#skills).
+
+The core skills, in `core/skills/`, become skills of the library. Before, every mission got them. At the first start, the harness moves each one to `library/skills/`. When a name exists in both places, the one in `core/skills/` stays where it is, and the harness tells you in its log and on the page Skills. Compare the two, then remove or rename the old one. Nothing is overwritten or deleted.
+
+So that your missions keep the skills they had, the harness adds the name of each skill that moved to the `skills` list of every mission that has a `manifest.yaml`, the general agent included. The other lines of the file stay as you wrote them, comments included. The version of the manifest does not increase. The record of changes has one row for each manifest, from "The harness". A manifest that does not load gets the names once you fix it.
+
+The chat mission, the mission admin and self-improve have their manifests in the program, not in a file. These three missions no longer get the core skills. If one of them needs a skill, ask for it to be added to the program, or use the general agent or a mission of your own.
+
+A skill of the library is now called `library:<name>` in a run. A call of `core:<name>` is refused with a message that says where the skill went. A new mission can no longer be named `library`. A mission that has that name already keeps it.
+
+A shared mission now has format version 5, which can hold the skills of the library that the mission uses. When you add a mission from a file, these skills arrive off, unless you tick "Give access" for each. The harness still reads the files of earlier versions. A skill can also be shared alone, as `<name>.skill.zip`. The database does not change. You do not need to do anything.
+
+To go back to version 0.2.10, use the copy of the root folder that the update made. Version 0.2.10 refuses a manifest with the key `skills`, so without the copy no mission with that key loads there. In that case, with the harness stopped, remove the `skills` list from each `manifest.yaml` and move the skills from `library/skills/` back to `core/skills/`. Every mission then gets every core skill again. Version 0.2.10 does not read a shared file of format version 5.
+
 ## Repair
 
 ```

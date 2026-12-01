@@ -14,10 +14,11 @@ Built and tested:
 
 - The agent configuration and the mission manifests, with validation. Each mission's folder is named after the mission and holds a generated overview note, so the root folder can be read in a Markdown notes app.
 - One run of one mission through the SDK: its own prompt, memory folder, tools and session.
-- The safety layer. A run reads only its own folder and `core/`. Every tool call passes one check. Each operation of a tool is Off, Ask or Allowed for each mission, and starts Off. You decide which ones ask for your approval and which ones run with no approval. See [Access](docs/configure.md#access).
+- The safety layer. A run reads only its own folder, `core/`, and the skills of the library that its mission may use. Every tool call passes one check. Each operation of a tool is Off, Ask or Allowed for each mission, and starts Off. You decide which ones ask for your approval and which ones run with no approval. See [Access](docs/configure.md#access).
 - Triggers (a timer and the chat), triage of chat messages, and the commands `/mission`, `/stop`, `/pause` and `/resume`.
 - The mission admin, a system mission that creates, edits, freezes and deletes missions from the chat. Every change waits for your approval.
-- The Settings page, where you manage the agent in person: missions (including archive, share and transfer) and their access to each tool, memory, the library of tools, MCP servers and integrations, cost, the record of changes, and the configuration. A shared mission or tool is one zip file, and you choose which parts of a mission go in it.
+- The Settings page, where you manage the agent in person: missions (including archive, share and transfer) and their access to each tool, memory, the library of tools, skills, MCP servers and integrations, cost, the record of changes, and the configuration. A shared mission or tool is one zip file, and you choose which parts of a mission go in it.
+- Skills: a mission's own skills, and a skill library in `library/skills/`. A mission gets a skill of the library only when you switch it on for that mission. The Settings page writes, adds from a shared file, edits, shares and deletes a skill of the library. See [Skills](docs/configure.md#skills).
 - A user's own tools: a folder in `library/tools/` with a declaration and an ES module, which the harness loads at its start. The Settings page adds one from a folder or a shared file, and shares, transfers, archives and deletes it. See [Own tools](docs/tools.md).
 - MCP servers that you connect in the Settings page, by a command or by an address. The harness reads their tools with a client of its own, with no model call. Each tool of a server is an operation, with the same access rule as any other. A server that needs a sign-in in a browser (OAuth) is not supported. See [MCP servers](docs/configure.md#mcp-servers).
 - Secrets in the macOS Keychain.
@@ -39,7 +40,7 @@ Not built yet:
 - Any tool for an outside system, such as mail or a calendar, that comes with the program. You can write one as an [own tool](docs/tools.md).
 - A tool of your own that runs as its own process. A program that is already an MCP server can be connected instead.
 - The sign-in in a browser (OAuth) of an MCP server, and the older SSE transport of MCP.
-- The data format number, the `library/triggers/` folder for a user's own triggers (design, chapter 7.6), and the skills and integrations of the library.
+- The data format number, the `library/triggers/` folder for a user's own triggers (design, chapter 7.6), and the integrations of the library.
 
 ## Documentation
 

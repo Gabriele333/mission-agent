@@ -109,6 +109,11 @@ export interface Manifest {
   triggers: TriggerSubscription[];
   /** Tool ids, such as `tool:gmail`. */
   tools: string[];
+  /**
+   * The names of the skills of the library that the mission may use, such as `summarise-mail`
+   * (§A.3). A skill that is not listed is off. The key is left out when the list is empty.
+   */
+  skills?: string[];
   context: { instructions: string };
   /** Signal ids. Accepted and validated as a list of strings, not used yet. */
   signals: string[];
@@ -206,12 +211,15 @@ export interface MissionRegistry {
    * arrives with every operation off. `asked` keeps the gates of the tools named in `tools`,
    * with a `gate:allow` of a changing operation lowered to `gate:require_approval`, and removes
    * the other tools and their gates (chapter 5.2).
+   * `skills`: the skills of the library that the mission keeps (§A.3). Without it, `keep` keeps
+   * the list of the file, and any other access leaves the list empty.
    */
   install(
     sourceDir: string,
     options?: {
       pendingTools?: readonly { id: string; actions: string[]; operations?: readonly ToolOperation[] }[];
       access?: { kind: 'keep' } | { kind: 'none' } | { kind: 'asked'; tools: readonly string[] };
+      skills?: readonly string[];
     },
   ): Manifest;
   edit(id: MissionId, patch: Partial<ManifestDraft>, options?: EditOptions): Manifest;

@@ -35,7 +35,7 @@ export interface OverviewInput {
   manifest: Manifest;
   /** The name of the mission's folder under `missions/`. */
   folder: string;
-  /** The names of the skill folders in `skills/`. */
+  /** The names of the skill folders in `skills/`: the mission's own skills. The library skills come from the manifest. */
   skills: string[];
   /** The operations of each tool, so the note lists the access of each one (§D.3). Without it, the note lists the tool ids only. */
   operationsOf?: OperationsOf;
@@ -116,7 +116,13 @@ export function overviewNoteText({ manifest: m, folder, skills, operationsOf, al
     '',
     '## Skills',
     '',
-    ...list(skills.map((s) => `\`${s}\``), 'No skill.'),
+    'Skills of the library that the mission may use, in `library/skills/` of the root folder:',
+    '',
+    ...list((m.skills ?? []).map((s) => `\`${s}\``), 'None.'),
+    '',
+    'Its own skills, in the folder `skills/`:',
+    '',
+    ...list(skills.map((s) => `\`${s}\``), 'None.'),
     '',
     '## Data',
     '',

@@ -14,9 +14,10 @@ mission-agent settings --root ~/agents/ada
 
 `mission-agent setup` does the same. The page opens in the browser. It has a side bar with four sections and two groups, Library and Admin:
 
-- Missions: add, edit, freeze, archive, share, transfer and remove missions, and set the access of each mission to the tools.
+- Missions: add, edit, freeze, archive, share, transfer and remove missions, and set the access of each mission to the tools and to the skills of the library.
 - Memory: a map of what every mission knows, what the model of a mission sees at the start of a run, a search over all of it, and the editor. In the editor you change core memory, and add, edit, archive, restore, move, download and delete a note, and clear the memory of a mission.
 - Library, Tools: your own tools and the tools that come with the harness, with their operations, credentials, missions and state. Add your own tool from a folder or a shared file, set which missions may use which operations, set its credentials, and share, transfer, archive or remove an own tool. See [Own tools](tools.md).
+- Library, Skills: the skill library. Write a new skill, add one from a shared file, edit its text, set which missions may use it, and share or delete it. See [Skills](#skills).
 - Library, MCP servers: the MCP servers that you connected. See [MCP servers](#mcp-servers).
 - Library, Integrations: the model login, Telegram and the credentials.
 - Cost center: the cost by mission, by model and by day, and a download of the runs.
@@ -173,11 +174,11 @@ The list shows the system missions first, then your missions by name. A dot befo
 
 Each row ends with a menu of three dots. It holds Edit, Share, Transfer, Freeze or Unfreeze, Archive or Restore, and Delete. An archived mission does nothing, and keeps its folder, memory and data until you restore it. Delete asks you to type the name of the mission. The page of a mission shows the same facts in one line under its name, and has the tabs Edit, Access, Edit as text, Share and transfer, and Delete. Edit holds the name, the description, the instructions, the triggers, the model and the effort. Access holds the tools and what the mission may do with them (see [Access](#access)). Edit as text shows the whole manifest.
 
-Each mission has its own folder, `missions/<name>/`, named after the mission. The system missions keep their folders, such as `missions/sys-general/`. When you rename a mission, its folder moves to the new name, its chat command changes, and its conversation, memory and data are kept. If the mission has a run in progress, the folder moves when the run ends. If a folder of the new name exists already, nothing moves, and the Missions section says so. A name is refused when its folder exists, or when it is one of `index`, `readme`, `claude`, `core`, `manifest`, `memory`, `data` or `skills`.
+Each mission has its own folder, `missions/<name>/`, named after the mission. The system missions keep their folders, such as `missions/sys-general/`. When you rename a mission, its folder moves to the new name, its chat command changes, and its conversation, memory and data are kept. If the mission has a run in progress, the folder moves when the run ends. If a folder of the new name exists already, nothing moves, and the Missions section says so. A name is refused when its folder exists, or when it is one of `index`, `readme`, `claude`, `core`, `library`, `manifest`, `memory`, `data` or `skills`.
 
-Share writes a mission to one zip file, `<name>.mission.zip`, that another agent can add. The manifest always goes in. You tick the other parts: the skills, the memory, the data and the own tools it uses. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder, and the zip file may have 70 MB. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then deletes the mission here once you confirm that the file is saved.
+Share writes a mission to one zip file, `<name>.mission.zip`, that another agent can add. The manifest always goes in. You tick the other parts: the skills, the skills of the library that it uses, the memory, the data and the own tools it uses. The file never holds a secret, the conversation or the logbook. The files in it may add up to 64 MB, such as documents and pictures in the data folder, and the zip file may have 70 MB. Share refuses a mission with more, and says to leave out the data. Transfer does the same, and then deletes the mission here once you confirm that the file is saved.
 
-When you add a mission from a file, the page shows each part of the file with a box, and adds only the parts you tick. An import always adds a new mission. When the name is taken, the page asks for another one. The new mission arrives with every operation off. For each tool, the page shows the access that the file asks for, with a box "Give the access the file asks for", which is not ticked. When you tick it, the mission gets that access, except that an operation that changes something asks instead of running with no approval. Read the memory and skills of a file from someone else first: the model will read them. An own tool in the file is code. The page names it and asks you to type its id before it adds the code. A tool whose id your agent already has is kept as it is. A tool that your agent does not have, and that the file does not hold, stays off for the mission, and the page names it. The page still reads the files of earlier versions, such as a `.mission.json` file from version 0.2.7 or earlier.
+When you add a mission from a file, the page shows each part of the file with a box, and adds only the parts you tick. An import always adds a new mission. When the name is taken, the page asks for another one. The new mission arrives with every operation off. For each tool, the page shows the access that the file asks for, with a box "Give the access the file asks for", which is not ticked. When you tick it, the mission gets that access, except that an operation that changes something asks instead of running with no approval. Read the memory and skills of a file from someone else first: the model will read them. An own tool in the file is code. The page names it and asks you to type its id before it adds the code. A tool whose id your agent already has is kept as it is. A tool that your agent does not have, and that the file does not hold, stays off for the mission, and the page names it. The skills of the library that the mission uses arrive off too. Tick "Give access" for each one that you want to give. A ticked skill that your agent does not have is added to your library from the file. When your agent has a skill of that name, yours is kept and used, and the page tells you when the two differ. The page still reads the files of earlier versions, such as a `.mission.json` file from version 0.2.7 or earlier.
 
 ## Access
 
@@ -192,6 +193,28 @@ You set the access in two places in the Settings page. The Access tab of a missi
 A shell command and a change of a mission through the mission admin always ask when they are on. A change of access applies at once, also to the next action of a run in progress. When the model tries an operation that is off, it is told that the mission has no access, and that you can switch it on in the Settings page.
 
 In `manifest.yaml`, the access is in `gates`. `gate:allow` is Allowed, `gate:require_approval` is Ask, and `gate:deny` or no gate is Off. A tool that is not in `tools` is off for every operation. The first line of the file is `format: 2`. The mission admin follows the same rule when it writes a mission: it turns on only the operations the mission needs, lets an operation that only reads run, and makes an operation that changes something ask, unless you tell it otherwise.
+
+## Skills
+
+A skill is a folder with a `SKILL.md` file, and optionally other files, that tells the model how to do one kind of task. The model sees the name and the one-line description of each skill of a run, and reads the rest when it uses the skill. There are two kinds:
+
+- A mission's own skills, in `missions/<name>/skills/<skill name>/`. The mission always has them, and no other mission sees them.
+- The skill library, in `library/skills/<skill name>/`. A mission may use a skill of the library only when you switch it on for that mission. Every other skill of the library is off for it.
+
+You manage the library on the page Library, Skills. "+ New" writes a skill from a name, a description and its text. "Add from a file" adds a skill that another agent shared, `<name>.skill.zip`. The page first shows the whole `SKILL.md` and the list of files. Read them: a skill is text that the model follows, and its files may hold scripts. A skill whose name your library has already is refused, and nothing is replaced. A new skill reaches no mission until you switch it on.
+
+You switch a skill on or off in two places: the Access part of the page of the skill, with one row for each mission, and the group Skills of the Access tab of a mission. The group also lists the mission's own skills, each with a button "Copy to the library". The copy goes to the library under the same name, and no mission gets it until you switch it on. The mission keeps its own copy. You can also ask the mission admin to give a mission a skill of the library. It asks for your approval like any other change, and the request names each skill that changes.
+
+In `manifest.yaml`, the skills of the library are the optional list `skills`, with one name per line:
+
+```yaml
+skills:
+  - reply-style
+```
+
+A change applies from the next run. A skill that you switch off is refused at its next use, also in a run in progress. The chat mission, the mission admin and self-improve have their manifests in the program, so they get no skill of the library.
+
+A skill of the library has at most 200 files and 8 MB, and its `SKILL.md` at most 100 KB. Its front matter holds only `name`, `description`, `license`, `compatibility`, `metadata` and `version`. A skill with another key, such as `hooks`, is not valid, and no mission gets it until you fix it. To delete a skill, type its name. The page removes it from every mission that has it first.
 
 ## Memory
 

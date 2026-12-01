@@ -201,3 +201,25 @@ describe('approval details (§4.2, §4.2.1)', () => {
     expect(removed).toContain('- tool:web_search, search (action:web.search): Allowed to Off');
   });
 });
+
+describe('approval details: the skills of the library (§A.3)', () => {
+  it('lists the skills of the library that a new mission may use, and a name the library does not have', async () => {
+    ctx.librarySkills = () => ['tidy', 'plan'];
+    const text = (await approvalDetails(req('action:registry.create', { manifest: { name: 'daily', triggers: [], tools: [], skills: ['tidy', 'gone'] } }), ctx)) ?? '';
+    expect(text).toContain('Skills of the library that it may use: tidy, gone. Every other skill of the library is off.');
+    expect(text).toContain('Not skills of the library, so the change will fail: gone.');
+    const none = (await approvalDetails(req('action:registry.create', { manifest: { name: 'daily', triggers: [], tools: [] } }), ctx)) ?? '';
+    expect(none).toContain('Skills of the library: none, so every skill of the library is off.');
+  });
+
+  it('lists each skill that an edit switches on or off', async () => {
+    ctx.librarySkills = () => ['tidy', 'plan', 'write'];
+    h.registry.edit(id, { skills: ['tidy', 'plan'] });
+    const text = (await approvalDetails(req('action:registry.edit', { mission: 'news', changes: { skills: ['plan', 'write'] } }), ctx)) ?? '';
+    expect(text).toContain('What changes in the skills of the library:\n- skill write: Off to On\n- skill tidy: On to Off');
+    const same = (await approvalDetails(req('action:registry.edit', { mission: 'news', changes: { skills: ['tidy', 'plan'] } }), ctx)) ?? '';
+    expect(same).toContain('The skills of the library stay the same.');
+    const other = (await approvalDetails(req('action:registry.edit', { mission: 'news', changes: { description: 'x' } }), ctx)) ?? '';
+    expect(other).not.toContain('skills of the library');
+  });
+});

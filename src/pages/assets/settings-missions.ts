@@ -170,7 +170,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
   /** The layer of a path of the mission's folder. README.md goes with the manifest. */
   function layerOfPath(path) {
     const root = String(path).split('/')[0];
-    return root === 'skills' || root === 'memory' || root === 'data' || root === 'tools' ? root : 'manifest';
+    return root === 'skills' || root === 'memory' || root === 'data' || root === 'tools' || root === 'library-skills' ? root : 'manifest';
   }
 
   function sizeOf(files, layer) {
@@ -186,12 +186,14 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
   }
 
   /**
-   * The boxes of the layers of a shared file. The manifest always goes in. The skills are ticked,
-   * and the memory, the data and the own tools are not, until the user ticks them.
+   * The boxes of the layers of a shared file. The manifest always goes in. The skills and the
+   * skills of the library are ticked, and the memory, the data and the own tools are not, until
+   * the user ticks them.
    */
   function layerBoxes(d, prefix) {
     const files = d.share.files;
     const own = d.ownTools || [];
+    const lib = d.librarySkills || [];
     const boxes = {};
     function row(key, label, checked, disabled, size) {
       const input = el('input', { id: prefix + key, type: 'checkbox', checked: checked, disabled: disabled });
@@ -201,6 +203,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     const node = el('ul', { className: 'layers', attrs: { 'aria-label': 'What goes in the shared file' } }, [
       row('manifest', 'Manifest', true, true, sizeOf(files, 'manifest') + '. It always goes in.'),
       row('skills', 'Skills', true, false, sizeOf(files, 'skills')),
+      row('librarySkills', lib.length === 0 ? 'Skills of the library' : 'Skills of the library: ' + lib.join(', '), lib.length > 0, lib.length === 0, lib.length === 0 ? 'none' : sizeOf(files, 'library-skills')),
       row('memory', 'Memory', false, false, sizeOf(files, 'memory')),
       row('data', 'Data', false, false, sizeOf(files, 'data')),
       row('tools', own.length === 0 ? 'Own tools' : 'Own tools: ' + own.map(function (t) { return t.id; }).join(', '), false, own.length === 0, own.length === 0 ? 'none' : sizeOf(files, 'tools')),
@@ -209,7 +212,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       node: node,
       own: own,
       choice: function () {
-        return { skills: !!boxes.skills.checked, memory: !!boxes.memory.checked, data: !!boxes.data.checked, tools: !!boxes.tools.checked };
+        return { skills: !!boxes.skills.checked, librarySkills: !!boxes.librarySkills.checked, memory: !!boxes.memory.checked, data: !!boxes.data.checked, tools: !!boxes.tools.checked };
       },
     };
   }
@@ -535,6 +538,8 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       const layers = importLayers(p);
       const toolsBox = el('div');
       const access = importAccess(p, function () { return !!(layers.boxes.tools && layers.boxes.tools.checked); });
+      const skillAccess = importSkills(p, function () { return !!(layers.boxes['library-skills'] && layers.boxes['library-skills'].checked); });
+      if (layers.boxes['library-skills']) layers.boxes['library-skills'].addEventListener('change', skillAccess.draw);
       function drawToolsPart() {
         const take = layers.boxes.tools && layers.boxes.tools.checked;
         MA.replace(toolsBox, take && (p.tools || []).length > 0 ? toolsPart(p.tools, toolInputs) : null);
@@ -546,7 +551,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         add.disabled = true;
         const take = layers.chosen();
         const confirmTools = take.indexOf('tools') === -1 ? '' : toolInputs.map(function (t) { return t.input.value.trim(); }).join(',');
-        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools) + '&access=' + encodeURIComponent(access.ticked().join(','));
+        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools) + '&access=' + encodeURIComponent(access.ticked().join(',')) + '&skills=' + encodeURIComponent(skillAccess.ticked().join(','));
         const r = await MA.sendFile('/api/settings/missions/import' + q, file);
         add.disabled = false;
         if (!r.ok) {
@@ -557,6 +562,9 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         if (r.data.newId) parts.push('Its id was taken here, so it got a new id.');
         if (r.data.access && r.data.access.length > 0) parts.push('Access given: ' + r.data.access.join('; ') + '.');
         else parts.push('It has no access to any tool: every operation is off. Choose what it may use below.');
+        if (r.data.skillsGiven && r.data.skillsGiven.length > 0) parts.push('Skills of the library given: ' + r.data.skillsGiven.join(', ') + '.');
+        if (r.data.skillsAdded && r.data.skillsAdded.length > 0) parts.push('The skills ' + r.data.skillsAdded.join(', ') + ' are added to the library from the file.');
+        if (r.data.skillsKept && r.data.skillsKept.length > 0) parts.push('This agent has ' + r.data.skillsKept.join(', ') + ' already. The mission uses those skills as they are here.');
         if (r.data.toolsAdded && r.data.toolsAdded.length > 0) parts.push('The own tools ' + r.data.toolsAdded.join(', ') + ' are added. They load at the next start of the agent. Restart the agent in Library, Tools.');
         if (r.data.restart && !(r.data.toolsAdded && r.data.toolsAdded.length > 0)) parts.push('The mission waits for the next start of the agent, which loads its own tools.');
         if (r.data.toolsKept && r.data.toolsKept.length > 0) parts.push('This agent has ' + r.data.toolsKept.join(', ') + ' already. Those tools are kept as they are here.');
@@ -568,12 +576,13 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       MA.replace(result, [
         el('div', { className: 'banner warn' }, [
           el('strong', { text: 'Read it before you add it. ' }),
-          'The memory and the skills in this file are text that the model will read on every run of the mission. Add a mission from someone else only when you trust what it says.',
+          'The memory and the skills in this file are text that the model will read on every run of the mission. A skill can also hold scripts. Add a mission from someone else only when you trust what it says.',
         ]),
         el('p', null, ['The file holds the mission ', el('strong', { text: p.mission.name }), ', written by version ' + p.programVersion + (p.createdAt ? ' at ' + MA.time(p.createdAt) : '') + '. An import always adds a new mission. It never replaces one.']),
         el('h3', { text: 'What to add' }),
         layers.node,
         access.node,
+        skillAccess.node,
         p.idTaken ? el('p', { className: 'help', text: 'This agent already has a mission with the id of the file, so the new mission gets a new id. Nothing is replaced.' }) : null,
         el('h3', { text: 'The manifest' }),
         el('pre', { className: 'log', text: p.manifestText }),
@@ -619,12 +628,13 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       node: el('ul', { className: 'layers', attrs: { 'aria-label': 'What to add from the file' } }, [
         el('li', null, [el('label', { htmlFor: 'import-layer-manifest' }, [manifest, ' Manifest']), el('span', { className: 'layer-size', text: size(L.manifest) + '. It always goes in.' })]),
         row('skills', 'Skills'),
+        row('library-skills', 'Skills of the library'),
         row('memory', 'Memory'),
         row('data', 'Data'),
         row('tools', 'Own tools'),
       ]),
       chosen: function () {
-        return ['skills', 'memory', 'data', 'tools'].filter(function (k) { return boxes[k] && boxes[k].checked; });
+        return ['skills', 'library-skills', 'memory', 'data', 'tools'].filter(function (k) { return boxes[k] && boxes[k].checked; });
       },
     };
   }
@@ -686,6 +696,50 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       node: node,
       draw: draw,
       ticked: function () { return boxes.filter(function (b) { return b.box.checked && !b.box.disabled; }).map(function (b) { return b.id; }); },
+    };
+  }
+
+  /**
+   * The skills of the library that the shared mission lists (§5.2). Each has a box, which is not
+   * ticked: without a tick the mission does not get the skill. A ticked skill that this agent has is
+   * used as it is here. A ticked skill that only the file holds is added to the library.
+   */
+  function importSkills(p, layerTaken) {
+    const list = p.librarySkills || [];
+    const node = el('div', { id: 'import-skills' });
+    const rows = list.map(function (s, i) {
+      const box = el('input', { id: 'import-skill-' + i, type: 'checkbox', checked: false });
+      const where = el('p', { className: 'help' });
+      return { s: s, box: box, where: where, node: el('li', null, [
+        el('label', { htmlFor: 'import-skill-' + i }, [box, ' Give access to the skill ', el('code', { text: s.name })]),
+        s.description ? el('p', { className: 'muted small cell-text', text: s.description }) : null,
+        where,
+        s.problems.length > 0 ? el('ul', { className: 'facts' }, s.problems.map(function (x) { return el('li', { className: 'error', text: x }); })) : null,
+      ]) };
+    });
+    function draw() {
+      rows.forEach(function (r) {
+        const s = r.s;
+        const ok = s.canGive && (s.here || layerTaken());
+        r.box.disabled = !ok;
+        if (!ok) r.box.checked = false;
+        let text = s.note || '';
+        if (s.here && s.differs) text = 'This agent has a skill of this name, and its files differ from the ones in the file. The skill here is used. The file does not replace it.';
+        else if (s.here) text = 'This agent has the skill. The one here is used.';
+        else if (s.inFile && s.canGive) text = layerTaken() ? 'The skill is in the file. With a tick, it is added to the library.' : 'The skill is in the file. Tick Skills of the library above to add it, or it stays off.';
+        r.where.textContent = text;
+      });
+      MA.replace(node, list.length === 0 ? null : [
+        el('h3', { text: 'Skills of the library' }),
+        el('p', { className: 'help', text: 'The mission arrives with every skill of the library off. Tick a skill to give it. A skill is text that the model follows, and may hold scripts: read it first in Library, Skills, or in the file.' }),
+        el('ul', { className: 'access-ask' }, rows.map(function (r) { return r.node; })),
+      ]);
+    }
+    draw();
+    return {
+      node: node,
+      draw: draw,
+      ticked: function () { return rows.filter(function (r) { return r.box.checked && !r.box.disabled; }).map(function (r) { return r.s.name; }); },
     };
   }
 
@@ -946,20 +1000,78 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       MA.replace(body, el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }));
       return;
     }
-    showAccess(body, d, r.data.access, null);
+    showAccess(body, d, r.data.access, null, r.data.skills);
   }
 
-  function showAccess(body, d, access, result) {
+  function showAccess(body, d, access, result, skills) {
     const m = d.mission;
     const path = '/api/settings/missions/' + m.id + '/access';
     async function send(toolId, payload) {
       const res = await sendChange(path, Object.assign({ toolId: toolId }, payload));
-      if (res.cancelled) return showAccess(body, d, access, null);
+      if (res.cancelled) return showAccess(body, d, access, null, skills);
       if (!res.ok) {
         const f = failText(res);
-        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list });
+        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list }, skills);
       }
-      showAccess(body, d, res.data.access, { kind: 'ok', text: accessDone(toolId, res.data, res.addedAllow) });
+      showAccess(body, d, res.data.access, { kind: 'ok', text: accessDone(toolId, res.data, res.addedAllow) }, res.data.skills || skills);
+    }
+
+    /** Switches a skill of the library On or Off, or copies an own skill to the library. */
+    async function sendSkill(url, payload, done) {
+      const res = await MA.api('POST', url, payload);
+      if (!res.ok) {
+        const f = failText(res);
+        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list }, skills);
+      }
+      showAccess(body, d, access, { kind: 'ok', text: done(res.data) }, res.data.skills || skills);
+    }
+
+    /**
+     * The Skills group (§5.2): every skill of the library with Off or On, and the mission's own
+     * skills, which it always has. An own skill can be copied to the library.
+     */
+    function skillsGroup() {
+      if (!skills) return null;
+      const locked = skills.locked !== null;
+      const rows = skills.library.map(function (s, i) {
+        const select = el('select', { id: 'access-skill-' + i, disabled: locked || (s.problems.length > 0 && !s.on), attrs: { 'aria-label': 'Access of ' + m.displayName + ' to the skill ' + s.name } }, [
+          el('option', { value: 'off', text: 'Off', selected: !s.on }),
+          el('option', { value: 'on', text: 'On', selected: s.on }),
+        ]);
+        select.addEventListener('change', function () {
+          const on = select.value === 'on';
+          sendSkill('/api/settings/missions/' + m.id + '/skills', { skill: s.name, on: on }, function (data) {
+            if (!data.changed) return 'Nothing changed for the skill ' + s.name + '.';
+            return 'The skill ' + s.name + ' is ' + (on ? 'on' : 'off') + '. The mission is now version ' + data.mission.version + '. It applies at once, also to a run in progress.';
+          });
+        });
+        return el('tr', null, [
+          td([el('label', { htmlFor: 'access-skill-' + i }, shell.link('/settings/library/skills/' + s.name, s.name, 'strong-link'))]),
+          td([el('span', { className: 'cell-text', text: s.description || '' }), s.problems.length > 0 ? el('div', { className: 'cell-text small error', text: 'Not valid: ' + s.problems.join(' ') }) : null]),
+          td(select),
+        ]);
+      });
+      const own = skills.own.map(function (name) {
+        return el('li', null, [
+          el('code', { text: name }),
+          ' ',
+          el('button', { type: 'button', className: 'quiet', text: 'Copy to the library', attrs: { 'aria-label': 'Copy the skill ' + name + ' to the library' }, on: { click: function () {
+            sendSkill('/api/settings/missions/' + m.id + '/skills/copy', { skill: name }, function () {
+              return 'The skill ' + name + ' is copied to the library. The mission keeps its own copy. No mission has the copy in the library: switch it on above for the missions that may use it.';
+            });
+          } } }),
+        ]);
+      });
+      return el('div', { className: 'access-group', id: 'access-skills' }, [
+        el('h3', { text: 'Skills' }),
+        el('p', { className: 'help', text: 'The skills of the library. On: the mission may use the skill. Off: it cannot, and its runs do not see it.' }),
+        skills.locked ? el('p', { className: 'help', text: skills.locked }) : null,
+        rows.length === 0 ? el('p', { className: 'muted', text: 'The library has no skill. Add one in Library, Skills.' }) : ui.listTable([{ text: 'Skill' }, { text: 'Description' }, { text: 'Access' }], rows),
+        skills.missing.length > 0 ? el('p', { className: 'help', attrs: { role: 'status' }, text: 'The manifest lists skills that the library does not have, so the runs go on without them: ' + skills.missing.join(', ') + '.' }) : null,
+        el('h4', { text: 'Its own skills' }),
+        el('p', { className: 'help', text: 'The skills in the folder skills/ of the mission. It always has them. Copy one to the library to give it to other missions.' }),
+        own.length === 0 ? el('p', { className: 'muted', text: 'None.' }) : el('ul', { className: 'facts' }, own),
+      ]);
     }
 
     function operationRow(t, o) {
@@ -1031,7 +1143,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         result.list && result.list.length > 0 ? el('ul', null, result.list.map(function (x) { return el('li', { text: x }); })) : null,
       ]) : null,
       access.tools.length === 0 ? el('p', { className: 'muted', text: 'The library has no tool that this mission may be given.' }) : null,
-    ].concat(groups).concat([unknown])));
+    ].concat(groups).concat([unknown, skillsGroup()])));
   }
 
   // ------------------------------------------------------------ the section

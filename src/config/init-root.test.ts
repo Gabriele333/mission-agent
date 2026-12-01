@@ -22,7 +22,7 @@ describe('initRootFolder', () => {
     initRootFolder(paths);
     for (const dir of [
       paths.coreDir,
-      paths.coreSkillsDir,
+      paths.librarySkillsDir,
       paths.missionsDir,
       paths.stateDir,
       paths.backupsDir,

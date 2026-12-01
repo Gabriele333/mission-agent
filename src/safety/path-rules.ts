@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, sep } from 'node:path';
 import type { Paths } from '../paths.js';
 import type { MissionId } from '../types.js';
+import { isSkillName, librarySkillPrefix } from '../skills/names.js';
 
 /** The path rules of §E.2.1 for the file tools, the delete tool and files sent with the message tool. */
 
@@ -25,6 +26,8 @@ export interface MissionAreas {
   /** Undefined when the folder resolves outside the mission's folder. */
   memory?: string;
   data?: string;
+  /** The folder of the copies of the library skills that the run gets: `state/run-skills/<id>/<prefix>/skills`. */
+  librarySkills: string;
 }
 
 const MAX_LINKS = 40;
@@ -91,16 +94,18 @@ export function missionAreas(paths: Paths, missionId: MissionId): MissionAreas {
     core: resolveRealPath(paths.coreDir, sep),
     memory: inMission(paths.memoryDir(missionId)),
     data: inMission(paths.dataDir(missionId)),
+    librarySkills: resolveRealPath(join(paths.runSkillsDir(missionId), librarySkillPrefix(paths.missionFolderName(missionId)), 'skills'), sep),
   };
 }
 
 /**
  * Checks one path against the rules of §E.2.1.
- * Read: the mission's own folder, its `manifest.yaml` included, and `core/`.
+ * Read: the mission's own folder, its `manifest.yaml` included, `core/`, and the copy of each
+ * library skill in `librarySkills` that the harness made for the run.
  * Write: only inside the mission's `memory/` and `data/` folders, so never `manifest.yaml`,
- * `skills/` or `core/`.
+ * `skills/`, `core/` or a library skill.
  */
-export function checkFilePath(paths: Paths, missionId: MissionId, input: string, access: PathAccess): PathCheck {
+export function checkFilePath(paths: Paths, missionId: MissionId, input: string, access: PathAccess, librarySkills: readonly string[] = []): PathCheck {
   const verb = access === 'read' ? 'Reading' : 'Writing';
   let areas: MissionAreas;
   let real: string;
@@ -127,9 +132,13 @@ export function checkFilePath(paths: Paths, missionId: MissionId, input: string,
   if (isInside(real, areas.mission) || isInside(real, areas.core)) {
     return { ok: true, realPath: real, inMemory };
   }
+  // A library skill that the manifest lists: the copy that the harness made for the run, and only that.
+  if (librarySkills.some((name) => isSkillName(name) && isInside(real, join(areas.librarySkills, name)))) {
+    return { ok: true, realPath: real, inMemory: false };
+  }
   return {
     ok: false,
-    message: `Reading "${input}" is refused: a mission can read only its own folder and the core folder.${where}`,
+    message: `Reading "${input}" is refused: a mission can read only its own folder, the core folder and the skills of the library that it may use.${where}`,
   };
 }
 

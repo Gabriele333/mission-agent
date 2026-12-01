@@ -35,6 +35,11 @@ export interface BuildRunOptionsInput {
   provisions: ToolProvision[];
   /** The SDK names of the operations that are off for the mission (§D.3). They go to `disallowedTools`. */
   hiddenTools?: string[];
+  /**
+   * The plugin folder that holds the copies of the library skills that the mission may use (§A.3),
+   * or undefined when it may use none. The run can read it, so a skill can read its own files.
+   */
+  librarySkillsPlugin?: string;
   /** The session to resume. */
   resume?: string;
   /** The value of `credential:model.api_key`. Used only with the `api_key` login. */
@@ -83,13 +88,15 @@ export function buildRunOptions(input: BuildRunOptionsInput): BuiltRun {
   const effort = resolveEffort(cfg, manifest);
   const env = buildRunEnv(cfg.modelLogin, input.hostEnv, input.sdkConfigDir, input.modelApiKey);
 
+  const skillsPlugin = input.librarySkillsPlugin;
   const options: Options = {
     cwd: missionDir,
-    additionalDirectories: [paths.coreDir],
+    additionalDirectories: skillsPlugin === undefined ? [paths.coreDir] : [paths.coreDir, skillsPlugin],
     plugins: [
       // skipMcpDiscovery: a file in the folder must not add an MCP server to the run.
       { type: 'local', path: missionDir, skipMcpDiscovery: true },
-      { type: 'local', path: paths.coreDir, skipMcpDiscovery: true },
+      // The SDK names these skills `library:<name>`, after the folder of the plugin (§A.3).
+      ...(skillsPlugin === undefined ? [] : [{ type: 'local' as const, path: skillsPlugin, skipMcpDiscovery: true }]),
     ],
     systemPrompt: { type: 'preset', preset: 'claude_code', append: systemAppend, snapshot: false },
     settingSources: [],

@@ -76,6 +76,7 @@ describe('the rules of both pages (§J.3)', () => {
         '/pages/settings-missions.js',
         '/pages/settings-memory.js',
         '/pages/settings-tools.js',
+        '/pages/settings-skills.js',
         '/pages/settings-mcp.js',
         '/pages/settings-records.js',
         '/pages/settings-start.js',
@@ -113,7 +114,7 @@ describe('the rules of both pages (§J.3)', () => {
     );
     for (const html of [SETTINGS_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-      expect(scripts.length).toBe(html === SETTINGS_HTML ? 8 : 2);
+      expect(scripts.length).toBe(html === SETTINGS_HTML ? 9 : 2);
       for (const s of scripts) {
         expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z-]+\.js"/);
         expect(s[2]).toBe('');

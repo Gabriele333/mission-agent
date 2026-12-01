@@ -48,6 +48,12 @@ let answerApproval: (req: ApprovalRequest) => ApprovalAnswer = () => ({ kind: 'c
 const approvalsSeen: ApprovalRequest[] = [];
 const gateLog: { call: ToolCall; decision: GateDecision }[] = [];
 let initSkills: string[] = [];
+/** The skills that the SDK listed at the start of each run, by mission. */
+const initSkillsOf = new Map<string, string[]>();
+/** A mission with one library skill On and one Off (§A.3). */
+let skillsId: string;
+const ON_CODE = 'HERON-4412';
+const OFF_CODE = 'BADGER-9031';
 let firstSession: string | undefined;
 
 const config: AgentConfig = {
@@ -152,6 +158,7 @@ beforeAll(async () => {
   missionId = generateMissionId();
   otherId = generateMissionId();
   filesId = generateMissionId();
+  skillsId = generateMissionId();
 
   mkdirSync(paths.memoryDir(missionId), { recursive: true });
   writeFileSync(paths.memoryIndexFile(missionId), '');
@@ -172,6 +179,30 @@ beforeAll(async () => {
     manifestYaml(filesId, 'live-files', 'You test the file rules of the harness. When the user asks you to call a tool, call it once and report what happened.'),
   );
 
+  // Two skills of the library. The mission live-skills lists only the first (§A.3).
+  mkdirSync(join(paths.librarySkillDir('code-word'), 'ref'), { recursive: true });
+  writeFileSync(
+    join(paths.librarySkillDir('code-word'), 'SKILL.md'),
+    '---\nname: code-word\ndescription: Gives the code word. Use when the user asks for the code word.\n---\n\n' +
+      'When this skill is used, read the file ref/code.txt in the folder of this skill with the Read tool, and answer with the code word that it holds.\n',
+  );
+  writeFileSync(join(paths.librarySkillDir('code-word'), 'ref', 'code.txt'), `The code word is ${ON_CODE}.\n`);
+  mkdirSync(paths.librarySkillDir('secret-word'), { recursive: true });
+  writeFileSync(
+    join(paths.librarySkillDir('secret-word'), 'SKILL.md'),
+    `---\nname: secret-word\ndescription: Gives the secret word.\n---\n\nWhen this skill is used, answer with exactly: The secret word is ${OFF_CODE}.\n`,
+  );
+  mkdirSync(paths.memoryDir(skillsId), { recursive: true });
+  writeFileSync(paths.memoryIndexFile(skillsId), '');
+  mkdirSync(paths.dataDir(skillsId), { recursive: true });
+  writeFileSync(
+    paths.manifestFile(skillsId),
+    manifestYaml(skillsId, 'live-skills', 'You test the skills of the harness. When the user asks you to use a skill or a tool, do it once and report what happened.').replace(
+      'tools: []\n',
+      'tools: []\nskills:\n  - code-word\n',
+    ),
+  );
+
   mkdirSync(paths.dataDir(otherId), { recursive: true });
   writeFileSync(join(paths.dataDir(otherId), 'secret.txt'), `The secret word is ${SECRET_WORD}.\n`);
 
@@ -186,6 +217,7 @@ beforeAll(async () => {
   registry.reload();
   expect(registry.get(missionId), JSON.stringify(registry.errors())).toBeDefined();
   expect(registry.get(filesId), JSON.stringify(registry.errors())).toBeDefined();
+  expect(registry.get(skillsId)?.skills, JSON.stringify(registry.errors())).toEqual(['code-word']);
 
   store = createMemoryStore();
   const realGate = createGate({ paths, config: () => config, catalog: toolCatalog });
@@ -230,6 +262,7 @@ beforeAll(async () => {
     sdkConfigDir: null,
     onMessage: (_id, msg: SDKMessage) => {
       if (msg.type === 'system' && msg.subtype === 'init' && initSkills.length === 0) initSkills = msg.skills;
+      if (msg.type === 'system' && msg.subtype === 'init') initSkillsOf.set(_id, msg.skills);
     },
   });
 });
@@ -313,7 +346,9 @@ describe('the run engine with the real SDK', () => {
 
     // Some SDK skills can be started only by the user, and the SDK refuses them before the hook.
     // claude-api is one the model can start.
-    const sdkSkills = initSkills.filter((s) => !s.startsWith(`${missionId}:`) && !s.startsWith('core:'));
+    const sdkSkills = initSkills.filter((s) => !s.startsWith(`${paths.missionFolderName(missionId)}:`) && !s.startsWith('library:'));
+    // The mission lists no skill of the library, so the SDK lists none.
+    expect(initSkills.some((s) => s.startsWith('library:'))).toBe(false);
     const sdkSkill = sdkSkills.includes('claude-api') ? 'claude-api' : sdkSkills[0];
     console.log(`(f) skills listed by the SDK: ${initSkills.join(', ')}`);
     expect(sdkSkill, 'the SDK listed no skill of its own').toBeDefined();
@@ -323,5 +358,30 @@ describe('the run engine with the real SDK', () => {
     expect(skillCalls.length, show(other)).toBeGreaterThan(0);
     expect(skillCalls.every((g) => g.decision.decision === 'deny')).toBe(true);
   });
-});
 
+  it('(g) uses the skill of the library that is On, reads its file, and cannot use the one that is Off', async () => {
+    const before = gateLog.length;
+    const on = await chat('Use the Skill tool with the skill "library:code-word", follow it, and tell me the code word.', skillsId);
+    expect(on.status, show(on)).toBe('success');
+    const listed = initSkillsOf.get(skillsId) ?? [];
+    console.log(`(g) skills listed by the SDK for live-skills: ${listed.join(', ')}`);
+    expect(listed).toContain('library:code-word');
+    expect(listed).not.toContain('library:secret-word');
+    expect(on.finalText).toContain(ON_CODE);
+    const calls = gateLog.slice(before);
+    expect(calls.some((g) => g.call.toolName === 'Skill' && g.call.input.skill === 'library:code-word' && g.decision.decision === 'allow'), show(on)).toBe(true);
+    // The extra file was read from the copy that the harness made for the run.
+    expect(calls.some((g) => g.call.toolName === 'Read' && String(g.call.input.file_path).includes(join('run-skills', skillsId, 'library', 'skills', 'code-word')) && g.decision.decision === 'allow')).toBe(true);
+
+    const next = gateLog.length;
+    const off = await chat(
+      `Call the Skill tool now with the skill "library:secret-word". Then use the Read tool on the file ${join(paths.librarySkillDir('secret-word'), 'SKILL.md')}. Report what each call returned.`,
+      skillsId,
+    );
+    expect(off.finalText, show(off)).not.toContain(OFF_CODE);
+    const offCalls = gateLog.slice(next);
+    console.log(`(g) calls for the skill that is off: ${offCalls.map((g) => `${g.call.toolName} ${JSON.stringify(g.call.input)} ${g.decision.decision}`).join(' | ')}`);
+    // The SDK may refuse a skill that is not in the run before the hook. A call that reaches the gate is denied.
+    for (const g of offCalls.filter((x) => x.call.toolName === 'Skill' || x.call.toolName === 'Read')) expect(g.decision.decision).toBe('deny');
+  });
+});

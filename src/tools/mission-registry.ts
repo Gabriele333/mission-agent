@@ -37,6 +37,8 @@ export interface MissionRegistryToolDeps {
   triggers: () => readonly TriggerDefinition[];
   /** The folder of the mission library. Default: the one that comes with the program. */
   libraryDir?: () => string;
+  /** Read when `list_catalog` runs: the valid skills of the skill library (§A.3). */
+  librarySkills?: () => { name: string; description: string }[];
 }
 
 // ---------------------------------------------------------------- input shapes
@@ -76,6 +78,9 @@ const fields = {
   description: z.string().describe('One line that says what the mission is for. The chat mission and the scope check read it to route chat messages.'),
   triggers: z.array(triggerSchema).describe('What starts a run of the mission. List "trigger:chat" so the user can talk to it.'),
   tools: z.array(z.string()).describe('Tool ids from list_catalog. The message tool, the delete tool and the file tools are always there: do not list them.'),
+  skills: z
+    .array(z.string())
+    .describe('Names of skills of the skill library from list_catalog that the mission may use. A skill that is not listed is off. Give an empty list for none.'),
   context: z
     .strictObject({ instructions: z.string().describe('What the mission is, what it is for, and what a good result is.') })
     .describe('What the model of the mission reads on every run.'),
@@ -98,6 +103,7 @@ export const createMissionShape = {
       description: fields.description,
       triggers: fields.triggers,
       tools: fields.tools,
+      skills: fields.skills.optional(),
       context: fields.context,
       signals: fields.signals.optional(),
       gates: fields.gates,
@@ -116,6 +122,7 @@ export const editMissionShape = {
       description: fields.description.optional(),
       triggers: fields.triggers.optional().describe('Replaces the whole list of triggers.'),
       tools: fields.tools.optional().describe('Replaces the whole list of tools.'),
+      skills: fields.skills.optional().describe('Replaces the whole list of skills of the library.'),
       context: fields.context.optional().describe('Replaces the instructions.'),
       signals: fields.signals.optional().describe('Replaces the whole list of signals.'),
       gates: fields.gates.optional().describe('Replaces the whole list of gates.'),
@@ -200,6 +207,7 @@ function draftFromInput(m: CreateArgs['manifest']): ManifestDraft {
     signals: m.signals ?? [],
     gates: m.gates,
   };
+  if (m.skills !== undefined && m.skills.length > 0) draft.skills = m.skills;
   if (m.model !== undefined) draft.model = m.model;
   if (m.effort !== undefined) draft.effort = m.effort;
   if (m.limits !== undefined) draft.limits = m.limits;
@@ -254,6 +262,12 @@ export function listCatalog(deps: MissionRegistryToolDeps): ToolResult {
     return [{ id, ...(reservedFor === undefined ? {} : { reservedFor }), credentials: t.credentials, operations: operations(t) }];
   });
   const alwaysOn = catalog.alwaysOn().flatMap(operations);
+  let librarySkills: { name: string; description: string }[] = [];
+  try {
+    librarySkills = deps.librarySkills?.() ?? [];
+  } catch {
+    librarySkills = [];
+  }
   const triggers = deps.triggers().map((t) => {
     let withoutParameters: string;
     try {
@@ -274,6 +288,10 @@ export function listCatalog(deps: MissionRegistryToolDeps): ToolResult {
       alwaysOnNote:
         'Every mission has the message tool, the delete tool and the file tools without listing them, with no gate. ' +
         'A gate on one of their actions still holds.',
+      librarySkills,
+      librarySkillsNote:
+        'The skills of the skill library: texts that a mission reads and follows when the task fits. A mission may use a skill only when its manifest lists the name in "skills". ' +
+        'List only the skills that the mission needs. A mission also has the skills in its own folder, which need no listing.',
       triggers,
       triggersNote:
         'withoutParameters is "valid" when the trigger needs no parameter. Otherwise it says which parameters the trigger needs. ' +

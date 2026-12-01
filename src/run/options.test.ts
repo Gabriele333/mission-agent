@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defaultConfig, DEFAULT_CORE_TEXT } from '../config/index.js';
 import { pathsFor } from '../paths.js';
@@ -153,14 +154,11 @@ describe('tool list', () => {
 });
 
 describe('folders, plugins, settings', () => {
-  it('uses the mission folder as working directory and plugin, with core as an extra folder and plugin', () => {
+  it('uses the mission folder as working directory and plugin, with core as an extra folder and no core plugin', () => {
     const o = buildRunOptions(input()).options;
     expect(o.cwd).toBe(paths.missionDir(ID));
     expect(o.additionalDirectories).toEqual([paths.coreDir]);
-    expect(o.plugins).toEqual([
-      { type: 'local', path: paths.missionDir(ID), skipMcpDiscovery: true },
-      { type: 'local', path: paths.coreDir, skipMcpDiscovery: true },
-    ]);
+    expect(o.plugins).toEqual([{ type: 'local', path: paths.missionDir(ID), skipMcpDiscovery: true }]);
     expect(o.settingSources).toEqual([]);
     expect(o.strictMcpConfig).toBe(true);
     expect(o.permissionMode).toBe('default');
@@ -170,6 +168,16 @@ describe('folders, plugins, settings', () => {
       autoDreamEnabled: false,
       permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true },
     });
+  });
+
+  it('passes the folder of the library skills as one more plugin and an extra folder that the run can read', () => {
+    const plugin = join(paths.runSkillsDir(ID), 'library');
+    const o = buildRunOptions({ ...input(), librarySkillsPlugin: plugin }).options;
+    expect(o.plugins).toEqual([
+      { type: 'local', path: paths.missionDir(ID), skipMcpDiscovery: true },
+      { type: 'local', path: plugin, skipMcpDiscovery: true },
+    ]);
+    expect(o.additionalDirectories).toEqual([paths.coreDir, plugin]);
   });
 
   it('wires the hook with onFailure block and the approval callback', () => {

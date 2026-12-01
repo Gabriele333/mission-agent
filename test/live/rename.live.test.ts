@@ -88,7 +88,8 @@ describe('a rename with the real model', () => {
     expect(existsSync(join(root, 'missions', 'word-keeper'))).toBe(false);
 
     const text = await run('What is the word that you were told to remember in the previous run? Answer only with the word. Do not read any file.');
+    // The session first, with the answer in the message: a new conversation would explain a missing word.
+    expect(harness.store.getSession(id), `the answer was: ${text}`).toBe(session);
     expect(text.toLowerCase()).toContain(WORD);
-    expect(harness.store.getSession(id)).toBe(session);
   });
 });

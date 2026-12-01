@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs';
+import { existsSync, readFileSync, rmSync, watch, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -102,6 +102,7 @@ import {
 } from '../types.js';
 import { approvalDetails } from './approval-details.js';
 import { moveToLibrary, type LibraryClash, type LibraryMove } from './library-move.js';
+import { oweSkillsToManifests, owedSkillsFile, validLibrarySkillNames } from '../skills/index.js';
 import {
   isTerminalOnlyCredential,
   missingCredentialText,
@@ -474,6 +475,18 @@ export function createHarness(options: HarnessOptions): Harness {
             : `Added ${added.map((g) => `${g.use === 'gate:allow' ? 'Allowed' : 'Ask'} for ${g.for}`).join(', ')}. `) +
           'Every operation keeps the access it had. The version did not change.',
       }),
+    librarySkills: () => validLibrarySkillNames(paths),
+    owedSkills: owedSkillsFile(paths),
+    onSkillsGranted: (m, source, added) =>
+      recordChange({
+        source: 'harness',
+        section: 'missions',
+        action: 'skills-moved',
+        target: m.id,
+        summary:
+          `Added the skills ${added.join(', ')} to ${source}. Before version 0.2.11 every mission had them in core/skills/. ` +
+          'They are now in the skill library, and the mission keeps them. The version did not change.',
+      }),
     log,
   });
 
@@ -583,6 +596,7 @@ export function createHarness(options: HarnessOptions): Harness {
           credentialIdsOf: (m) => missionCredentialIds(m, sources),
           hasSecret: async (id) => cache.get(id) !== undefined || (await secretStore.has(id)),
           operationsOf: (toolId) => toolCatalog.get(toolId)?.operations,
+          librarySkills: () => validLibrarySkillNames(paths),
         });
       } catch (err) {
         log(`The details of an approval request could not be built: ${errorText(err)}`);
@@ -904,6 +918,12 @@ export function createHarness(options: HarnessOptions): Harness {
     approvals.cancelForMission(id, 'the mission was deleted');
     store.deleteMissionState(id);
     for (const prefix of MISSION_STATE_PREFIXES) store.deleteState(prefix + id);
+    // The copies of the library skills that its runs got (§A.3).
+    try {
+      rmSync(paths.runSkillsDir(id), { recursive: true, force: true });
+    } catch {
+      // The folder in state/ stays. Nothing reads it.
+    }
     known.delete(id);
   }
 
@@ -913,11 +933,21 @@ export function createHarness(options: HarnessOptions): Harness {
     try {
       result = moveToLibrary(paths);
     } catch (err) {
-      result = { moved: [], clashes: [{ folder: 'tools', name: '', message: `The folders tools/ and mcp-servers/ could not be moved to library/: ${errorText(err)}` }] };
+      result = { moved: [], movedSkills: [], clashes: [{ folder: 'tools', name: '', message: `The folders tools/, mcp-servers/ and core/skills/ could not be moved to library/: ${errorText(err)}` }] };
     }
     for (const line of result.moved) log(line);
     for (const c of result.clashes) log(c.message);
     libraryClashes = result.clashes;
+    // Every mission had the skills of core/skills/. Each manifest file gets the names of the ones
+    // that moved, when the registry loads it (§E.2.3).
+    if (result.movedSkills.length > 0) {
+      try {
+        const count = oweSkillsToManifests(paths, result.movedSkills);
+        log(`The skills ${result.movedSkills.join(', ')} moved to library/skills/. ${count} mission(s) keep them: each manifest gets their names when it loads.`);
+      } catch (err) {
+        log(`The skills ${result.movedSkills.join(', ')} moved to library/skills/, but the missions could not be told: ${errorText(err)}. Give them to the missions in the Settings page.`);
+      }
+    }
   }
 
   /** Loads the user's own tools from `library/tools/` (chapter 7.6). A broken tool never stops the start. */

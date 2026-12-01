@@ -206,7 +206,7 @@ export function readZipBundle(kind: ShareKind, bytes: Buffer): Result<ReadBundle
   if (typeof version !== 'number' || !zipVersions(kind).includes(version)) {
     return {
       ok: false,
-      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${zipVersions(kind).join(' and ')} as a zip file. A newer program may read it.`,
+      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${versionWords(zipVersions(kind))} as a zip file. A newer program may read it.`,
     };
   }
   const head: Record<string, unknown> = { ...f };
@@ -262,6 +262,12 @@ function zipVersions(kind: ShareKind): number[] {
   return [...(kind.olderZipVersions ?? []), kind.zipVersion];
 }
 
+/** A list of versions in words: "3", "3 and 4", "3, 4 and 5". */
+function versionWords(list: readonly number[]): string {
+  if (list.length <= 1) return list.join('');
+  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+
 /** Why a path is inside another path that is a file, or undefined. A file and a folder of the same name cannot both be written. */
 function folderClash(paths: string[]): string | undefined {
   const keys = new Set(paths.map(nameKey));
@@ -313,10 +319,10 @@ export function readBundle(kind: ShareKind, raw: unknown): Result<ReadBundle> {
   if (f.format !== kind.format) return { ok: false, error: `The file is not ${kind.label}: its format is not ${kind.format}.` };
   const version = f.format_version;
   if (typeof version !== 'number' || !kind.jsonVersions.includes(version)) {
-    const known = kind.jsonVersions.join(' and ');
+    const known = versionWords(kind.jsonVersions);
     return {
       ok: false,
-      error: `The file has format version ${JSON.stringify(version)}. This program reads version ${known} of the JSON form, and version ${zipVersions(kind).join(' and ')} as a zip file. A newer program may read it.`,
+      error: `The file has format version ${JSON.stringify(version)}. This program reads ${known === '' ? 'no version' : `version ${known}`} of the JSON form, and version ${versionWords(zipVersions(kind))} as a zip file. A newer program may read it.`,
     };
   }
   const early: Record<string, unknown> = { ...f };
@@ -392,7 +398,7 @@ export function writeSharedFiles(dir: string, files: { path: string; content: Bu
  * Sends a built shared file as the answer. Its parts are sent one after the other, so no second
  * copy is made. The headers name the file and say what is in it. They hold ASCII only.
  */
-export function sendBuiltShare(r: ServerResponse, built: BuiltShare, kind: 'Mission' | 'Tool' | 'Memory'): void {
+export function sendBuiltShare(r: ServerResponse, built: BuiltShare, kind: 'Mission' | 'Tool' | 'Memory' | 'Skill'): void {
   r.statusCode = 200;
   r.setHeader('Content-Type', 'application/zip');
   r.setHeader('Content-Length', built.bytes);

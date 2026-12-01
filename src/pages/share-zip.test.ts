@@ -78,11 +78,12 @@ describe('the shared zip file of a mission', () => {
     const d = descriptorOf(bytes) as Record<string, any>;
     expect(d).toMatchObject({
       format: 'mission-agent.mission',
-      format_version: 4,
+      format_version: 5,
       program_version: '0.2.8',
       mission: { id: ID, name: 'daily', description: 'Writes the daily brief' },
-      contains: { manifest: true, skills: true, memory: true, data: true, tools: false },
+      contains: { manifest: true, skills: true, memory: true, data: true, tools: false, library_skills: false },
       tools: [],
+      library_skills: [],
     });
     expect(typeof d.created_at).toBe('string');
     for (const f of d.files as { path: string; size: number; sha256: string }[]) {
@@ -97,10 +98,10 @@ describe('the shared zip file of a mission', () => {
   it('holds only the layers that were chosen: the manifest alone, or the skills too', () => {
     const only = shared({ skills: false, memory: false, data: false });
     expect([...zipContents(only).keys()]).toEqual(['mission-agent.json', 'manifest.yaml', 'README.md']);
-    expect(descriptorOf(only).contains).toEqual({ manifest: true, skills: false, memory: false, data: false, tools: false });
+    expect(descriptorOf(only).contains).toEqual({ manifest: true, skills: false, memory: false, data: false, tools: false, library_skills: false });
     const read = readShareFile(only);
     if (!read.ok) throw new Error(read.error);
-    expect(read.value.contains).toEqual({ manifest: true, skills: false, memory: false, data: false, tools: false });
+    expect(read.value.contains).toEqual({ manifest: true, skills: false, librarySkills: false, memory: false, data: false, tools: false });
     expect(read.value.files.map((f) => f.path)).toEqual(['README.md']);
     const skills = shared({ memory: false, data: false });
     expect([...zipContents(skills).keys()]).toEqual(['mission-agent.json', 'manifest.yaml', 'README.md', 'skills/brief/SKILL.md']);
@@ -109,20 +110,21 @@ describe('the shared zip file of a mission', () => {
   });
 
   it('puts each path in its layer, with README.md in the manifest', () => {
-    expect(['manifest.yaml', 'README.md', 'skills/a/SKILL.md', 'memory/a.md', 'data/x', 'tools/word_count/tool.json'].map(layerOf)).toEqual([
+    expect(['manifest.yaml', 'README.md', 'skills/a/SKILL.md', 'memory/a.md', 'data/x', 'tools/word_count/tool.json', 'library-skills/tidy/SKILL.md'].map(layerOf)).toEqual([
       'manifest',
       'manifest',
       'skills',
       'memory',
       'data',
       'tools',
+      'library-skills',
     ]);
   });
 
   it('reads its own file back with the manifest as it is: the import decides the access', () => {
     const read = readShareFile(shared({ memory: true, data: false }));
     if (!read.ok) throw new Error(read.error);
-    expect(read.value.formatVersion).toBe(4);
+    expect(read.value.formatVersion).toBe(5);
     expect(read.value.manifestText).toBe(MANIFEST);
     expect(read.value).not.toHaveProperty('removedAllows');
   });
@@ -223,9 +225,9 @@ describe('the shared zip file of a mission', () => {
 
   it('refuses a newer format version, and a file that is neither a zip nor JSON', () => {
     const newer = withDescriptor(shared({ memory: false, data: false }), (d) => {
-      d.format_version = 5;
+      d.format_version = 6;
     });
-    expect(errorOf(newer)).toBe('The file has format version 5. This program reads version 3 and 4 as a zip file. A newer program may read it.');
+    expect(errorOf(newer)).toBe('The file has format version 6. This program reads version 3, 4 and 5 as a zip file. A newer program may read it.');
     expect(errorOf(Buffer.from('hello'))).toContain('neither a zip file nor JSON');
     expect(errorOf(handZip({ entries: [{ name: 'mission-agent.json', data: Buffer.from('{'), mode: 0o120777 }] }))).toContain('link');
   });

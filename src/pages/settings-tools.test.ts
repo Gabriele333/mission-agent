@@ -400,7 +400,7 @@ describe('a shared mission with its own tools (chapter 5.2)', () => {
     const res = await a.post(`/api/settings/missions/${m.id}/share`, { tools: true });
     const file = Buffer.from(await res.arrayBuffer());
     const parsed = descriptorOf(file) as Json;
-    expect(parsed).toMatchObject({ format_version: 4, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
+    expect(parsed).toMatchObject({ format_version: 5, contains: { tools: true }, tools: [{ id: 'tool:word_count' }] });
     expect(parsed.files.map((f: Json) => f.path)).toEqual(['manifest.yaml', 'tools/word_count/index.mjs', 'tools/word_count/tool.json']);
 
     const b = await rig();

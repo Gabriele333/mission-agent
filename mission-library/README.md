@@ -44,6 +44,7 @@ The rules:
 - The `id` is new: `m_` plus 12 characters from `0123456789abcdefghjkmnpqrstvwxyz`. No other mission in the library has it.
 - The manifest starts with `format: 2`. It gives each operation that the mission needs a gate, and every other operation stays off. See the [design](../docs/design.md), §D.3.
 - The manifest has no `gate:allow` for an operation that changes something. Such an operation has `gate:require_approval`. Whoever uses the mission decides which changing operations run with no approval. A `gate:allow` for an operation that only reads is allowed.
+- The manifest has no `skills` list. This repository publishes no skill of the library, so a published mission cannot name one. A skill that the mission needs goes in its own `skills/` folder.
 - The folder has no `memory/` and no `data/` folder, and no secret value. Your notes and your files stay with you.
 - The `README.md` says what the mission does, when it runs, what it needs, and the command that adds it.
 - The folder holds no link to another file or folder. A link is not copied.

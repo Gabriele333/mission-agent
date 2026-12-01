@@ -57,7 +57,11 @@ export interface Paths {
   noteParagraphFile: string;
   coreDir: string;
   coreMemoryFile: string;
-  coreSkillsDir: string;
+  /**
+   * Where the skills that every mission got were before version 0.2.11: `core/skills/`. The
+   * harness moves them to `library/skills/` at its start (§E.2.3).
+   */
+  legacyCoreSkillsDir: string;
   missionsDir: string;
   missionsIndexFile: string;
   backupsDir: string;
@@ -68,10 +72,21 @@ export interface Paths {
   /** The port and the token of the local connection (§J.3). */
   serverFile: string;
   /**
-   * What the agent owns and missions can be given: `library/` (§E.2.3). It holds `tools/` and
-   * `mcp-servers/`. No run can read it.
+   * What the agent owns and missions can be given: `library/` (§E.2.3). It holds `tools/`,
+   * `mcp-servers/` and `skills/`. No run can read it.
    */
   libraryDir: string;
+  /** The skills of the library, one folder per skill: `library/skills/` (§A.3). It may not exist. */
+  librarySkillsDir: string;
+  /** The folder of one skill of the library: `library/skills/<name>`. */
+  librarySkillDir(name: string): string;
+  /**
+   * The copies of the library skills that one mission may use, which the harness passes to its run
+   * as a plugin: `state/run-skills/<mission id>/` (§C). A run can read them and nothing else of `state/`.
+   */
+  runSkillsDir(id: MissionId): string;
+  /** The skill names that the move of version 0.2.11 still has to add to manifests: `state/skills-owed.json`. */
+  skillsOwedFile: string;
   /** The user's own tools, one folder per tool: `library/tools/` (chapter 7.6). It may not exist. */
   toolsDir: string;
   /** Where the own tools were before version 0.2.10: `tools/`. The harness moves it at its start. */
@@ -134,7 +149,7 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
     noteParagraphFile: join(r, 'note-paragraph.md'),
     coreDir,
     coreMemoryFile: join(coreDir, 'memory.md'),
-    coreSkillsDir: join(coreDir, 'skills'),
+    legacyCoreSkillsDir: join(coreDir, 'skills'),
     missionsDir,
     missionsIndexFile: join(missionsDir, 'INDEX.md'),
     backupsDir: join(r, 'backups'),
@@ -143,6 +158,10 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
     sdkConfigDir: join(stateDir, 'claude'),
     serverFile: join(stateDir, 'server'),
     libraryDir,
+    librarySkillsDir: join(libraryDir, 'skills'),
+    librarySkillDir: (name) => join(libraryDir, 'skills', name),
+    runSkillsDir: (id) => join(stateDir, 'run-skills', id),
+    skillsOwedFile: join(stateDir, 'skills-owed.json'),
     toolsDir,
     legacyToolsDir: join(r, 'tools'),
     archiveDir,

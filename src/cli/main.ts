@@ -65,7 +65,7 @@ import { GROUP_TITLES, openChecks, runSystemChecks, type CheckGroup, type System
 import { ChatClientError, runChatClient } from '../surfaces/terminal/index.js';
 import type { AgentConfig, SecretStore } from '../types.js';
 import { checkForRelease, type CommandRunner, type ReleaseCheck } from '../update/index.js';
-import { codeCatalog, readMissionsFromFiles, requiredFromFiles } from './offline.js';
+import { codeCatalog, librarySkillsFromFiles, readMissionsFromFiles, requiredFromFiles } from './offline.js';
 
 /** The `mission-agent` program (§A.5, §J.3). `main` returns the exit code. */
 
@@ -908,6 +908,7 @@ async function libraryCommand(
     out(`  Access:       ${line}`);
   }
   if (found.skills.length > 0) out(`  Its skills:   ${found.skills.join(', ')}`);
+  if ((m.skills ?? []).length > 0) out(`  Skills of the library it may use: ${(m.skills ?? []).join(', ')}`);
   out('  What the model is told on every run:');
   for (const line of m.context.instructions.trimEnd().split('\n')) out(`    ${line}`);
   out(`It is copied to ${paths.newMissionDir(m.name)}. After the copy it belongs to this agent.`);
@@ -927,6 +928,7 @@ async function libraryCommand(
     // A harness may run on this root. Only the harness moves a mission's folder (§A.4) or writes a converted manifest (§D.3).
     moveFolders: false,
     convertFiles: false,
+    librarySkills: () => librarySkillsFromFiles(paths),
   });
   const added = registry.install(found.dir);
   out(`Added the mission ${added.name}.`);

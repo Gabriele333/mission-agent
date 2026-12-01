@@ -23,6 +23,7 @@ import {
   readMission,
 } from './mission-registry.js';
 import { makeHarness, textOf, type Harness } from './test-helpers.js';
+import { librarySkillsForCatalog } from './builtin.js';
 
 type CreateInput = Parameters<typeof createMission>[1];
 type Draft = CreateInput['manifest'];
@@ -507,5 +508,31 @@ describe('the mission library', () => {
     expect(byName.get('mcp__mission_registry__add_library_mission')).toMatchObject({ action: 'action:registry.create', effect: 'change' });
     expect(byName.get('mcp__mission_registry__list_library')).toMatchObject({ action: 'action:library.list', effect: 'read' });
     expect(byName.get('mcp__mission_registry__read_library_mission')).toMatchObject({ action: 'action:library.read', effect: 'read' });
+  });
+});
+
+describe('the skills of the library in the mission admin (§A.3)', () => {
+  it('lists the skills of the library in the catalog, with their descriptions', () => {
+    const out = json(listCatalog({ ...h.deps, librarySkills: () => [{ name: 'tidy', description: 'Tidies the inbox.' }] }));
+    expect(out.librarySkills).toEqual([{ name: 'tidy', description: 'Tidies the inbox.' }]);
+    expect(out.librarySkillsNote).toContain('A mission may use a skill only when its manifest lists the name in "skills".');
+    expect(json(listCatalog(h.deps)).librarySkills).toEqual([]);
+  });
+
+  it('reads the library for the catalog of the tool that the harness builds, and leaves out a skill that is not valid', () => {
+    mkdirSync(h.paths.librarySkillDir('tidy'), { recursive: true });
+    writeFileSync(join(h.paths.librarySkillDir('tidy'), 'SKILL.md'), '---\nname: tidy\ndescription: Tidies the inbox.\n---\nSteps.\n');
+    mkdirSync(h.paths.librarySkillDir('broken'), { recursive: true });
+    expect(librarySkillsForCatalog(h.paths)).toEqual([{ name: 'tidy', description: 'Tidies the inbox.' }]);
+  });
+
+  it('creates and edits a mission with skills of the library, and the input shapes accept them', async () => {
+    expect(z.object(createMissionShape).safeParse({ manifest: draft({ skills: ['tidy'] }) }).success).toBe(true);
+    expect(z.object(editMissionShape).safeParse({ mission: 'x', changes: { skills: [] } }).success).toBe(true);
+    const m = await created({ skills: ['tidy'] });
+    expect(m.skills).toEqual(['tidy']);
+    const result = await editMission(ctx, { mission: m.id, changes: { skills: [] } });
+    expect(result.isError, textOf(result)).toBeUndefined();
+    expect(h.registry.get(m.id)?.skills).toBeUndefined();
   });
 });

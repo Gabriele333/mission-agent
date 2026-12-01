@@ -325,7 +325,7 @@ describe('the import preview with layers', () => {
     expect(page.byId('import-layer-memory').checked).toBe(true);
     const absent = page.app.all().filter((n) => n.tagName === 'LI' && typeof n.className === 'string' && n.className === 'absent').map((n) => n.textContent);
     // The file holds the skills layer, with no file in it, because the sharer left it ticked.
-    expect(absent).toEqual(['Datanot in this file', 'Own toolsnot in this file']);
+    expect(absent).toEqual(['Skills of the librarynot in this file', 'Datanot in this file', 'Own toolsnot in this file']);
     expect(page.byId('import-layer-skills').checked).toBe(true);
     expect(page.text()).toContain('The name alpha is taken by a mission here. Choose another name.');
     expect(page.text()).toContain('Read it before you add it.');

@@ -10,6 +10,7 @@ import { catalogWithConnections, readConnections } from '../tools/mcp/index.js';
 import { homedir } from 'node:os';
 import { chatTrigger, createTriggerCatalog, cronTrigger } from '../triggers/index.js';
 import type { AgentConfig, CodeCatalog, Manifest, ToolCatalog } from '../types.js';
+import { readLibrarySkill, validLibrarySkillNames } from '../skills/library.js';
 
 /**
  * What the command line program reads from the files when the harness is not running.
@@ -89,6 +90,24 @@ export function codeSources(paths: Paths, config: AgentConfig = defaultConfig('m
 export function codeCatalog(paths: Paths, config: AgentConfig): CodeCatalog {
   const { tools, triggers } = buildCatalogs(paths, config);
   return createCodeCatalog(tools, triggers);
+}
+
+/**
+ * The names of the valid skills of the library (§A.3). A command never moves a folder. Before the
+ * first start of version 0.2.11, the skills are still in core/skills/, so a command reads
+ * library/skills/ and then the names that only core/skills/ has (§E.2.3).
+ */
+export function librarySkillsFromFiles(paths: Paths): string[] {
+  const names = new Set(validLibrarySkillNames(paths));
+  try {
+    for (const e of readdirSync(paths.legacyCoreSkillsDir, { withFileTypes: true })) {
+      if (!e.isDirectory() || names.has(e.name)) continue;
+      if (readLibrarySkill(join(paths.legacyCoreSkillsDir, e.name), e.name).problems.length === 0) names.add(e.name);
+    }
+  } catch {
+    // No core/skills/: the skills are in the library.
+  }
+  return [...names].sort();
 }
 
 /** The required credentials, computed from agent.yaml and the manifest files (§A.5). */

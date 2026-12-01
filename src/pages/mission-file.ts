@@ -5,6 +5,8 @@ import type { Paths } from '../paths.js';
 import { isToolName, toolName } from '../tools/own/format.js';
 import { readToolFolder } from '../tools/own/folder.js';
 import type { Manifest } from '../types.js';
+import { isSkillName } from '../skills/names.js';
+import { readLibrarySkill } from '../skills/library.js';
 import {
   buildZipBundle,
   plainPathParts,
@@ -23,21 +25,24 @@ export { shareBytes, writeSharedFiles, type BuiltShare, type Result, type Shared
 
 /**
  * The shared file of one mission (§5.2): one zip file that holds the manifest and, when the user
- * ticks them, the skills, the memory, the data and the own tools that the mission lists. It never
+ * ticks them, the skills, the skills of the library that the manifest lists, the memory, the data
+ * and the own tools that the mission lists. It never
  * holds a secret value, the session or the logbook. It has the form of every shared file of the
  * Settings page (share-file.ts). The older JSON form, versions 1 and 2, is still read.
  */
 
 export const SHARE_FORMAT = 'mission-agent.mission';
 /**
+ * Version 5 (0.2.11) can hold the skills of the library that the manifest lists, in
+ * `library-skills/<name>/`, and names them in `library_skills`.
  * Version 4 (0.2.10) is a zip file whose manifest may have `format: 2`, the access rule of §D.3.
  * Version 3 is the same zip file from 0.2.8 and 0.2.9, with a legacy manifest. Version 2 can hold
- * own tools (0.2.5), and version 1 holds none. Both are JSON. Versions 1 to 3 are still read, and
- * the import converts their manifest first.
+ * own tools (0.2.5), and version 1 holds none. Both are JSON. Versions 1 to 4 are still read, and
+ * the import converts their manifest first. They hold no skill of the library.
  */
-export const SHARE_FORMAT_VERSION = 4;
+export const SHARE_FORMAT_VERSION = 5;
 /** The older versions of the zip form that are still read. */
-export const OLDER_SHARE_ZIP_VERSIONS = [3] as const;
+export const OLDER_SHARE_ZIP_VERSIONS = [3, 4] as const;
 /** The most bytes that the files in a shared file add up to: 64 MB. */
 export const MAX_SHARED_CONTENT_BYTES = 64 * 1024 * 1024;
 /**
@@ -50,12 +55,24 @@ export const MAX_SHARE_ZIP_BYTES = 70 * 1024 * 1024;
 export const MAX_SHARED_FILES = 2000;
 
 /** The parts of a mission that a shared file can hold. The manifest always goes in. */
-export const LAYERS = ['skills', 'memory', 'data', 'tools'] as const;
+export const LAYERS = ['skills', 'library-skills', 'memory', 'data', 'tools'] as const;
 export type Layer = (typeof LAYERS)[number];
+/** The words of each layer, for the messages and the record of changes. */
+export const LAYER_WORDS: Record<Layer, string> = {
+  skills: 'the skills',
+  'library-skills': 'the skills of the library',
+  memory: 'the memory',
+  data: 'the data',
+  tools: 'the own tools',
+};
+/** The folder of a shared mission that holds the skills of the library that its manifest lists (version 5). */
+export const LIBRARY_SKILLS_ROOT = 'library-skills';
 
 export interface ShareChoice {
   /** The skills. Default: in. */
   skills?: boolean;
+  /** The skills of the library that the manifest lists. Default: in. */
+  librarySkills?: boolean;
   memory: boolean;
   data: boolean;
   /** The own tools that the mission lists (chapter 7.6). */
@@ -84,7 +101,7 @@ export interface SharedTool {
 /** What the page shows before anything is written, and what the import writes. */
 export interface ReadShare {
   mission: { id: string; name: string; description: string };
-  contains: { manifest: true; skills: boolean; memory: boolean; data: boolean; tools: boolean };
+  contains: { manifest: true; skills: boolean; librarySkills: boolean; memory: boolean; data: boolean; tools: boolean };
   formatVersion: number;
   programVersion: string;
   createdAt: string;
@@ -94,6 +111,14 @@ export interface ReadShare {
   files: DecodedFile[];
   /** The own tools in the file. */
   tools: SharedTool[];
+  /** The skills of the library in the file (version 5), with their files relative to the skill's folder. */
+  librarySkills: SharedLibrarySkill[];
+}
+
+/** One skill of the library in a shared mission. */
+export interface SharedLibrarySkill {
+  name: string;
+  files: DecodedFile[];
 }
 
 /** The first part of a path that the file may hold, and whether it is a folder. */
@@ -104,6 +129,7 @@ const ROOTS: Record<string, 'file' | 'folder'> = {
   memory: 'folder',
   data: 'folder',
   tools: 'folder',
+  [LIBRARY_SKILLS_ROOT]: 'folder',
 };
 
 /**
@@ -113,8 +139,9 @@ const ROOTS: Record<string, 'file' | 'folder'> = {
  */
 export function pathProblem(
   path: unknown,
-  contains: { skills?: boolean; memory: boolean; data: boolean; tools?: boolean },
+  contains: { skills?: boolean; memory: boolean; data: boolean; tools?: boolean; librarySkills?: boolean },
   toolNames: readonly string[] = [],
+  librarySkillNames: readonly string[] = [],
 ): string | undefined {
   const plain = plainPathParts(path, "the mission's folder");
   if ('problem' in plain) return plain.problem;
@@ -122,7 +149,7 @@ export function pathProblem(
   const shown = JSON.stringify((path as string).slice(0, 80));
   const root = parts[0] as string;
   const kind = ROOTS[root];
-  if (kind === undefined) return `The path ${shown} is outside the parts a shared mission may hold: manifest.yaml, README.md, skills, memory, data and tools.`;
+  if (kind === undefined) return `The path ${shown} is outside the parts a shared mission may hold: manifest.yaml, README.md, skills, memory, data, tools and library-skills.`;
   if (kind === 'file' && parts.length !== 1) return `The path ${shown} must be the file ${root} itself.`;
   if (kind === 'folder' && parts.length < 2) return `The path ${shown} names the folder ${root}, not a file in it.`;
   if (root === 'skills' && contains.skills === false) return `The path ${shown} is in skills, but the file says that it holds no skills.`;
@@ -132,6 +159,12 @@ export function pathProblem(
     if (contains.tools !== true) return `The path ${shown} is in tools, but the file says that it holds no tools.`;
     if (parts.length < 3) return `The path ${shown} must be a file in the folder of a tool.`;
     if (!toolNames.includes(parts[1] as string)) return `The path ${shown} is in the folder of a tool that the file does not list.`;
+  }
+  if (root === LIBRARY_SKILLS_ROOT) {
+    if (contains.librarySkills !== true) return `The path ${shown} is in library-skills, but the file says that it holds no skills of the library.`;
+    if (parts.length < 3) return `The path ${shown} must be a file in the folder of a skill.`;
+    if (!librarySkillNames.includes(parts[1] as string)) return `The path ${shown} is in the folder of a skill that the file does not list.`;
+    if (parts.includes('.git')) return `The path ${shown} is inside a .git folder, which a shared skill does not hold.`;
   }
   return undefined;
 }
@@ -165,9 +198,9 @@ export function ownToolsOf(paths: Paths, manifest: Pick<Manifest, 'tools'>): { i
 /** The files of a mission that a shared file would hold, with their sizes and where they are. */
 export function shareSources(
   paths: Paths,
-  manifest: Pick<Manifest, 'id' | 'tools'>,
+  manifest: Pick<Manifest, 'id' | 'tools'> & Partial<Pick<Manifest, 'skills'>>,
   choice: ShareChoice,
-): Result<{ files: ShareSource[]; skipped: string[]; tools: { id: string; name: string }[] }> {
+): Result<{ files: ShareSource[]; skipped: string[]; tools: { id: string; name: string }[]; librarySkills: string[] }> {
   const dir = paths.missionDir(manifest.id);
   const found: string[] = [];
   const skipped: string[] = [];
@@ -195,12 +228,33 @@ export function shareSources(
     if (!read.ok) return { ok: false, error: `The own tool ${t.id} cannot be shared: ${read.problem}` };
     for (const f of read.files) files.push({ path: `tools/${t.name}/${f.path}`, size: f.size, source: join(paths.toolDir(t.name), ...f.path.split('/')) });
   }
-  return { ok: true, value: { files, skipped, tools } };
+  // The skills of the library that the manifest lists. One that is missing or not valid here is left out and named.
+  const librarySkills: string[] = [];
+  if (choice.librarySkills !== false) {
+    for (const name of [...new Set(manifest.skills ?? [])]) {
+      if (!isSkillName(name)) continue;
+      const dir = paths.librarySkillDir(name);
+      const skill = readLibrarySkill(dir, name);
+      if (!existsSync(dir) || skill.problems.length > 0) {
+        skipped.push(`${LIBRARY_SKILLS_ROOT}/${name} (${existsSync(dir) ? 'not a valid skill' : 'not in the library'})`);
+        continue;
+      }
+      librarySkills.push(name);
+      for (const f of skill.files) files.push({ path: `${LIBRARY_SKILLS_ROOT}/${name}/${f.path}`, size: f.size, source: join(dir, ...f.path.split('/')) });
+    }
+  }
+  return { ok: true, value: { files, skipped, tools, librarySkills } };
 }
 
 /** The files of a mission's folder that a shared file would hold, with their sizes. */
-export function shareList(paths: Paths, id: string, choice: ShareChoice, tools: readonly string[] = []): { files: { path: string; size: number }[]; skipped: string[] } {
-  const r = shareSources(paths, { id, tools: [...tools] }, choice);
+export function shareList(
+  paths: Paths,
+  id: string,
+  choice: ShareChoice,
+  tools: readonly string[] = [],
+  skills: readonly string[] = [],
+): { files: { path: string; size: number }[]; skipped: string[] } {
+  const r = shareSources(paths, { id, tools: [...tools], skills: [...skills] }, choice);
   if (!r.ok) return { files: [], skipped: [r.error] };
   return { files: r.value.files.map((f) => ({ path: f.path, size: f.size })), skipped: r.value.skipped };
 }
@@ -218,10 +272,15 @@ const MISSION_KIND: ShareKind = {
   pathProblem(path, head, version) {
     // The overview note of the mission is generated, so a file may hold it. The import ignores it (§E.2.3).
     if (typeof path === 'string' && path === overviewNotePath(head)) return undefined;
-    const c = head.contains as { skills?: boolean; memory: boolean; data: boolean; tools?: boolean };
+    const c = head.contains as { skills?: boolean; memory: boolean; data: boolean; tools?: boolean; library_skills?: boolean };
     const names = version >= 2 ? sharedToolNames(head) : [];
-    // Versions 1 and 2 always hold the skills.
-    return pathProblem(path, { skills: version < 3 || c.skills === true, memory: c.memory, data: c.data, tools: version >= 2 && c.tools === true }, names);
+    // Versions 1 and 2 always hold the skills. Only version 5 and later hold skills of the library.
+    return pathProblem(
+      path,
+      { skills: version < 3 || c.skills === true, memory: c.memory, data: c.data, tools: version >= 2 && c.tools === true, librarySkills: version >= 5 && c.library_skills === true },
+      names,
+      version >= 5 ? sharedLibrarySkillNames(head) : [],
+    );
   },
   headProblem: (head, version) => headProblem(head, version),
 };
@@ -230,6 +289,15 @@ const MISSION_KIND: ShareKind = {
 function overviewNotePath(head: Record<string, unknown>): string | undefined {
   const name = (head.mission as { name?: unknown } | null | undefined)?.name;
   return typeof name === 'string' && /^[a-z][a-z0-9-]*$/.test(name) ? `${name}.md` : undefined;
+}
+
+function sharedLibrarySkillNames(head: Record<string, unknown>): string[] {
+  const list = head.library_skills;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((t) => {
+    const name = (t as { name?: unknown } | null)?.name;
+    return isSkillName(name) ? [name] : [];
+  });
 }
 
 function sharedToolNames(head: Record<string, unknown>): string[] {
@@ -255,15 +323,16 @@ export function buildShareFile(
 ): Result<BuiltShare> {
   const sources = shareSources(paths, manifest, choice);
   if (!sources.ok) return sources;
-  const { files, skipped, tools } = sources.value;
+  const { files, skipped, tools, librarySkills } = sources.value;
   if (!files.some((f) => f.path === 'manifest.yaml')) return { ok: false, error: `The mission ${manifest.name} has no manifest file, so it cannot be shared.` };
   const withTools = choice.tools === true;
   const head: Record<string, unknown> = {
     created_at: now.toISOString(),
     program_version: programVersion,
     mission: { id: manifest.id, name: manifest.name, description: manifest.description },
-    contains: { manifest: true, skills: choice.skills !== false, memory: choice.memory, data: choice.data, tools: withTools },
+    contains: { manifest: true, skills: choice.skills !== false, memory: choice.memory, data: choice.data, tools: withTools, library_skills: librarySkills.length > 0 },
     tools: tools.map((t) => ({ id: t.id })),
+    library_skills: librarySkills.map((name) => ({ name })),
   };
   return buildZipBundle(MISSION_KIND, head, files, `${manifest.name}.mission.zip`, 'Leave out the data, or remove large files from it.', skipped, now);
 }
@@ -279,7 +348,7 @@ export function setManifestKeys(text: string, values: Record<string, string | nu
 /**
  * Reads a shared mission: the bytes of a zip file, or the text or the parsed value of the older
  * JSON form. The route that takes the file limits its body. Nothing is written. Versions 1 and 2
- * of the JSON form and versions 3 and 4, the zip file, are read.
+ * of the JSON form and versions 3 to 5, the zip file, are read.
  */
 export function readShareFile(input: unknown): Result<ReadShare> {
   if (typeof input === 'string' && Buffer.byteLength(input) <= MAX_SHARE_FILE_BYTES) {
@@ -303,6 +372,11 @@ export function readShareFile(input: unknown): Result<ReadShare> {
     return { id, name, files: files.filter((f) => f.path.startsWith(prefix)).map((f) => ({ ...f, path: f.path.slice(prefix.length) })) };
   });
   for (const t of tools) if (!t.files.some((f) => f.path === 'tool.json')) return { ok: false, error: `The tool ${t.id} in the file has no tool.json.` };
+  const withLibrarySkills = version >= 5 && (c as { library_skills?: boolean }).library_skills === true;
+  const librarySkills: SharedLibrarySkill[] = (withLibrarySkills ? sharedLibrarySkillNames(head) : []).map((name) => {
+    const prefix = `${LIBRARY_SKILLS_ROOT}/${name}/`;
+    return { name, files: files.filter((f) => f.path.startsWith(prefix)).map((f) => ({ ...f, path: f.path.slice(prefix.length) })) };
+  });
   const manifest = files.find((d) => d.path === 'manifest.yaml');
   if (manifest === undefined) return { ok: false, error: 'The file holds no manifest.yaml.' };
   const manifestText = manifest.content.toString('utf8');
@@ -313,14 +387,15 @@ export function readShareFile(input: unknown): Result<ReadShare> {
     ok: true,
     value: {
       mission: { id: m.id, name: m.name, description: m.description },
-      contains: { manifest: true, skills: version < 3 || c.skills === true, memory: c.memory, data: c.data, tools: withTools },
+      contains: { manifest: true, skills: version < 3 || c.skills === true, librarySkills: withLibrarySkills, memory: c.memory, data: c.data, tools: withTools },
       formatVersion: version,
       programVersion: typeof head.program_version === 'string' ? head.program_version : 'unknown',
       createdAt: typeof head.created_at === 'string' ? head.created_at : '',
       manifestText,
       // The overview note is not added: the harness writes the note of the new mission itself.
-      files: files.filter((d) => d.path !== 'manifest.yaml' && !d.path.startsWith('tools/') && d.path !== overviewNotePath(head)),
+      files: files.filter((d) => d.path !== 'manifest.yaml' && !d.path.startsWith('tools/') && !d.path.startsWith(`${LIBRARY_SKILLS_ROOT}/`) && d.path !== overviewNotePath(head)),
       tools,
+      librarySkills,
     },
   };
 }
@@ -328,7 +403,7 @@ export function readShareFile(input: unknown): Result<ReadShare> {
 /** The layer of a path of a mission's folder: README.md goes with the manifest. */
 export function layerOf(path: string): Layer | 'manifest' {
   const root = path.split('/')[0];
-  return root === 'skills' || root === 'memory' || root === 'data' || root === 'tools' ? root : 'manifest';
+  return root === 'skills' || root === 'memory' || root === 'data' || root === 'tools' || root === LIBRARY_SKILLS_ROOT ? root : 'manifest';
 }
 
 /** The checks of the fields that name the mission and what the file holds. */
@@ -339,6 +414,20 @@ function headProblem(f: Record<string, unknown>, version: number): string | unde
   }
   if (version >= 3 && (c.manifest !== true || typeof c.skills !== 'boolean' || typeof c.tools !== 'boolean')) {
     return 'The file does not say whether it holds the manifest, the skills and the tools.';
+  }
+  if (version >= 5) {
+    if (typeof c.library_skills !== 'boolean') return 'The file does not say whether it holds skills of the library.';
+    if (c.library_skills === true) {
+      const list = f.library_skills;
+      if (!Array.isArray(list) || list.length > 100) return 'The file does not list its skills of the library.';
+      const seen = new Set<string>();
+      for (const t of list) {
+        const name = (t as { name?: unknown } | null)?.name;
+        if (!isSkillName(name)) return `The file lists a skill of the library whose name is not valid: ${JSON.stringify(name).slice(0, 60)}.`;
+        if (seen.has(name)) return `The file lists the skill ${name} twice.`;
+        seen.add(name);
+      }
+    }
   }
   const m = f.mission as Record<string, unknown> | null | undefined;
   if (m === null || typeof m !== 'object' || typeof m.id !== 'string' || typeof m.name !== 'string' || typeof m.description !== 'string') {

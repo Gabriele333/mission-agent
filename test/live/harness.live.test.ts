@@ -142,10 +142,14 @@ describe('the harness with the real model', () => {
 
   it('(a3) back on the chat mission, a greeting gets its own answer, also after a hand-over', async () => {
     const from = events().length;
+    const logFrom = logs.length;
     await say('Hello again!');
     await next(from, (e) => e.event === 'message' && e.data.missionId === SYS_CHAT, 'the answer of the chat mission');
     await harness.settle();
     expect(events().slice(from).some((e) => isText(e) && (e.data.text ?? '').startsWith('Calling '))).toBe(false);
+    // The process kept ready still fits a run of the chat mission, which has no skill of the library (§3.3, §A.3).
+    const timing = logs.slice(logFrom).find((l) => l.startsWith('Timing of a chat message for chat'));
+    expect(timing, logs.slice(logFrom).join('\n')).toContain('ready process used');
   });
 
   it('(b) the mission admin creates a mission after an approval that shows the manifest', async () => {
@@ -165,6 +169,7 @@ describe('the harness with the real model', () => {
     expect(text).toContain(NEW_MISSION);
     expect(text).toContain('trigger:cron');
     expect(text).toContain('one short sentence');
+    expect(text).toContain('Skills of the library: none, so every skill of the library is off.');
     await answer(approval.data.id ?? '', 'approve');
     await waitFor(() => harness.registry.list().some((m) => m.name === NEW_MISSION), 'the new mission', WAIT_MS);
     newId = harness.registry.list().find((m) => m.name === NEW_MISSION)?.id ?? '';

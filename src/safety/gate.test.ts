@@ -132,7 +132,11 @@ beforeAll(() => {
   other = paths.missionDir(OTHER);
   write(paths.agentYaml, 'agent_name: Ada');
   write(paths.coreMemoryFile, 'The user is called Sam.');
-  write(join(paths.coreSkillsDir, 'tidy', 'SKILL.md'));
+  write(join(paths.librarySkillDir('tidy'), 'SKILL.md'));
+  // The copies that the run of ID gets of the library skills that its manifest lists (§A.3).
+  write(join(paths.runSkillsDir(ID), 'library', 'skills', 'tidy', 'SKILL.md'));
+  write(join(paths.runSkillsDir(ID), 'library', 'skills', 'tidy', 'extra', 'notes.txt'));
+  write(join(paths.runSkillsDir(ID), 'library', 'skills', 'other', 'SKILL.md'));
   write(paths.dbFile);
   mkdirSync(paths.backupsDir, { recursive: true });
   write(paths.missionsIndexFile);
@@ -175,7 +179,26 @@ describe('file tools: reading', () => {
     expectAllow(check('Read', { file_path: './data/file.txt' }));
     expectAllow(check('Read', { file_path: join(mission, 'skills', 's', 'SKILL.md') }));
     expectAllow(check('Read', { file_path: paths.coreMemoryFile }));
-    expectAllow(check('Read', { file_path: '../../core/skills/tidy/SKILL.md' }));
+    expectAllow(check('Read', { file_path: '../../core/memory.md' }));
+  });
+
+  it('allows the copy of a library skill that the manifest lists, and nothing else of state/ or library/', () => {
+    const copy = join(paths.runSkillsDir(ID), 'library', 'skills', 'tidy');
+    const m = manifest({ skills: ['tidy'] });
+    expectAllow(check('Read', { file_path: join(copy, 'SKILL.md') }, m));
+    expectAllow(check('Read', { file_path: join(copy, 'extra', 'notes.txt') }, m));
+    expectAllow(check('Glob', { pattern: '*.txt', path: join(copy, 'extra') }, m));
+    // Not listed: refused, also when the copy is still there from an earlier run.
+    expectDeny(check('Read', { file_path: join(copy, 'SKILL.md') }), /skills of the library that it may use/);
+    expectDeny(check('Read', { file_path: join(paths.runSkillsDir(ID), 'library', 'skills', 'other', 'SKILL.md') }, m));
+    // The library itself, the rest of state/, and the copies of another mission.
+    expectDeny(check('Read', { file_path: join(paths.librarySkillDir('tidy'), 'SKILL.md') }, m));
+    expectDeny(check('Read', { file_path: paths.dbFile }, m));
+    expectDeny(check('Read', { file_path: join(paths.runSkillsDir(OTHER), 'library', 'skills', 'tidy', 'SKILL.md') }, m));
+    expectDeny(check('Read', { file_path: join(copy, '..', '..', '..', '..', 'agent.db') }, m));
+    // Never a write.
+    expectDeny(check('Write', { file_path: join(copy, 'SKILL.md'), content: 'x' }, m), /only inside its own memory/);
+    expectDeny(check('Edit', { file_path: join(copy, 'SKILL.md'), old_string: 'a', new_string: 'b' }, m));
   });
 
   it('allows the real path of the root when the root was given through a link', () => {
@@ -444,15 +467,38 @@ describe('file tools: memory limits', () => {
 });
 
 describe('skills', () => {
-  it('allows the mission and core skills only', () => {
+  it('allows the mission skills, and the library skills that the manifest lists', () => {
     expectAllow(check('Skill', { skill: `${ID}:s` }));
-    expectAllow(check('Skill', { skill: 'core:tidy' }));
+    expectAllow(check('Skill', { skill: 'library:tidy' }, manifest({ skills: ['tidy'] })));
+    expectAllow(check('Skill', { skill: '/library:tidy' }, manifest({ skills: ['tidy'] })));
+    expectDeny(check('Skill', { skill: 'library:tidy' }), /no access to the skill tidy of the library\. The user can switch it on in the Settings page/);
+    expectDeny(check('Skill', { skill: 'library:other' }, manifest({ skills: ['tidy'] })), /no access/);
+    expectDeny(check('Skill', { skill: 'library' }, manifest({ skills: ['tidy'] })));
     expectDeny(check('Skill', { skill: 'deep-research' }), /only this mission's own skills/);
     expectDeny(check('Skill', { skill: 'code-review' }));
     expectDeny(check('Skill', { skill: `${OTHER}:s` }));
     expectDeny(check('Skill', { skill: 'm_ab:s' }));
     expectDeny(check('Skill', { skill: 'core' }));
     expectDeny(check('Skill', {}));
+  });
+
+  it('refuses a core skill with a message that says where the core skills went', () => {
+    expectDeny(check('Skill', { skill: 'core:tidy' }), /moved to the skill library in version 0\.2\.11/);
+    expectDeny(check('Skill', { skill: 'core:tidy' }, manifest({ skills: ['tidy'] })), /"library:<name>"/);
+  });
+
+  it('keeps the skills of a mission whose folder is named library apart from the library skills', () => {
+    paths.missionFolders.set(ID, 'library');
+    try {
+      // Its own skills keep their name, and gain nothing from the library.
+      expectAllow(check('Skill', { skill: 'library:s' }));
+      expectAllow(check('Skill', { skill: 'library:tidy' }));
+      // Its library skills have the plugin folder library-skills.
+      expectAllow(check('Skill', { skill: 'library-skills:tidy' }, manifest({ skills: ['tidy'] })));
+      expectDeny(check('Skill', { skill: 'library-skills:tidy' }), /no access/);
+    } finally {
+      paths.missionFolders.delete(ID);
+    }
   });
 
   it('allows the skills of a mission by the name of its folder, which follows the name of the mission', () => {
