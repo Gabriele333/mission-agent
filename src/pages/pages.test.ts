@@ -86,6 +86,7 @@ describe('the rules of both pages (§J.3)', () => {
         '/pages/settings-skills.js',
         '/pages/settings-mcp.js',
         '/pages/settings-google.js',
+        '/pages/settings-x.js',
         '/pages/settings-records.js',
         '/pages/settings-start.js',
         '/pages/style.css',
@@ -123,7 +124,7 @@ describe('the rules of both pages (§J.3)', () => {
     );
     for (const html of [SETTINGS_HTML, DASHBOARD_HTML, PROGRESS_HTML]) {
       const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-      expect(scripts.length).toBe(html === SETTINGS_HTML ? 10 : 2);
+      expect(scripts.length).toBe(html === SETTINGS_HTML ? 11 : 2);
       for (const s of scripts) {
         expect(s[1]).toMatch(/\bsrc="\/pages\/[a-z-]+\.js"/);
         expect(s[2]).toBe('');
@@ -423,7 +424,7 @@ describe('the dashboard routes (chapter 6)', () => {
     expect(search?.credentials).toEqual([]);
     expect(d.tools.find((t) => t.id === 'tool:mission_registry')?.reservedFor).toEqual(['sys-mission-admin']);
     expect(d.triggers.find((t) => t.id === 'trigger:cron')?.missions.map((m) => m.id)).toEqual([DAILY_ID]);
-    expect(d.triggers.map((t) => t.id).sort()).toEqual(['trigger:calendar.changed', 'trigger:calendar.starting', 'trigger:chat', 'trigger:cron', 'trigger:drive.changed', 'trigger:gmail.received']);
+    expect(d.triggers.map((t) => t.id).sort()).toEqual(['trigger:calendar.changed', 'trigger:calendar.starting', 'trigger:chat', 'trigger:cron', 'trigger:drive.changed', 'trigger:gmail.received', 'trigger:x.mention', 'trigger:x.post']);
   });
 
   it('changes nothing in the database when every dashboard route is read', async () => {

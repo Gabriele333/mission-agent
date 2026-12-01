@@ -5,7 +5,7 @@ import { EFFORTS } from '../config/index.js';
 import type { Harness } from '../harness/index.js';
 import { terminalClaudeCommand, type LoginCheck } from '../run/index.js';
 import { isCredentialId, MODEL_API_KEY, TELEGRAM_BOT_TOKEN } from '../secrets/index.js';
-import { clientSecretId, refreshTokenId } from '../integrations/google/accounts.js';
+import { integrationKeychainItems, type KeychainItem } from '../integrations/keychain-items.js';
 import type { RouteHandler } from '../server/index.js';
 import { installService, ServiceError, servicePlan, serviceStatus, type ServiceOptions } from '../service/index.js';
 import { StoppedError } from '../surfaces/telegram/index.js';
@@ -152,14 +152,10 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
    * client secret when there is one, with whether a value is present. The sign-in writes them, so
    * the page has no field to type one.
    */
-  async function googleCredentials(): Promise<{ id: string; account: string; present: boolean }[]> {
-    const out: { id: string; account: string; present: boolean }[] = [];
-    for (const s of h.google.integration.manager.list()) {
-      if (!s.ok) continue;
-      out.push({ id: refreshTokenId(s.name), account: s.name, present: await h.secrets.has(refreshTokenId(s.name)).catch(() => false) });
-      if (await h.secrets.has(clientSecretId(s.name)).catch(() => false)) out.push({ id: clientSecretId(s.name), account: s.name, present: true });
-    }
-    return out;
+  /** The Keychain items of the Google and X accounts, for the Credentials card (§A.6, §A.7). */
+  async function accountCredentials(): Promise<Record<'google' | 'x', KeychainItem[]>> {
+    const groups = await integrationKeychainItems(paths, (id) => h.secrets.has(id));
+    return { google: groups.find((g) => g.integration === 'google')?.items ?? [], x: groups.find((g) => g.integration === 'x')?.items ?? [] };
   }
 
   async function state() {
@@ -201,7 +197,7 @@ export function setupRoutes(h: Harness, options: SetupOptions): PageRoute[] {
         pairQr: link.qr,
       },
       credentials: await credentialList(required),
-      googleCredentials: await googleCredentials(),
+      ...(await accountCredentials().then((c) => ({ googleCredentials: c.google, xCredentials: c.x }))),
       commands: { chat: `mission-agent chat --root ${shellQuote(paths.root)}` },
     };
   }

@@ -59,7 +59,8 @@ import { manifestsOnDisk, toolEntryId } from './tool-missions.js';
 type SharedLibrarySkillFiles = { path: string; size: number; content: Buffer }[];
 import YAML from 'yaml';
 import { connectionNameOf } from '../tools/mcp/index.js';
-import { DRIVE_CHANGED_TRIGGER_ID, driveAccountOf, GOOGLE_TRIGGER_IDS, SERVICE_TOOLS, serviceActionOf, serviceOfTrigger, serviceToolOf, type ServiceTool } from '../integrations/google/index.js';
+import { DRIVE_CHANGED_TRIGGER_ID, driveAccountOf, SERVICE_TOOLS, serviceActionOf, serviceToolOf, type ServiceTool } from '../integrations/google/index.js';
+import { X_POSTS_TOOL } from '../integrations/x/index.js';
 import { installTool } from './tool-file.js';
 import { checkDeclaration, toolName } from '../tools/own/format.js';
 import { fingerprintOfContents } from '../tools/own/folder.js';
@@ -412,12 +413,17 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (h.builtinToolIds().includes(id)) return 'builtin';
     const google = serviceToolOf(id);
     if (google !== undefined && h.google.integration.manager.list().some((s) => s.name === google.account)) return 'integration';
+    const xAccount = X_POSTS_TOOL.accountOf(id);
+    if (xAccount !== undefined && h.x.integration.manager.list().some((s) => s.name === xAccount)) return 'integration';
     return connectionNameOf(id) !== undefined ? 'mcp' : 'own';
   }
 
   /** The address of the page of a tool in the library. */
   function linkOf(id: string, kind: ToolKind): string | null {
-    if (kind === 'integration') return `/settings/library/integrations/google/${serviceToolOf(id)?.account ?? ''}`;
+    if (kind === 'integration') {
+      const xAccount = X_POSTS_TOOL.accountOf(id);
+      return xAccount !== undefined ? `/settings/library/integrations/x/${xAccount}` : `/settings/library/integrations/google/${serviceToolOf(id)?.account ?? ''}`;
+    }
     const name = kind === 'mcp' ? connectionNameOf(id) : toolName(id);
     if (name === undefined) return null;
     return kind === 'mcp' ? `/settings/library/mcp/${name}` : `/settings/library/tools/${name}`;
@@ -804,25 +810,84 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   }
 
   /**
-   * The Google accounts that the shared mission uses, by their name in the file: from the tools of
-   * every Google service that it lists (Gmail, Google Calendar, Google Drive) and from its subscriptions to their
-   * triggers (§A.6). A shared file never carries an account. The user picks an account of this
+   * A family of account tools for the import of a shared mission: the services of the Google
+   * accounts (§A.6) or the posts tool of the X accounts (§A.7). Each family is mapped on its own,
+   * with its own field of the address: `accounts` for Google and `xAccounts` for X.
+   */
+  interface AccountFamily {
+    /** The word for the user: `Google` or `X`. */
+    word: string;
+    query: string;
+    tools: readonly FamilyTool[];
+    actionOf(action: string): { st: FamilyTool; account: string; op: string } | undefined;
+    /** The accounts of this agent that a shared mission can be given, with the tools that are in the catalog. */
+    here(): { name: string; address: string | null; services: { id: string; title: string; level: string }[] }[];
+  }
+  type FamilyTool = Pick<ServiceTool, 'toolId' | 'accountOf' | 'action' | 'triggerIds' | 'readOperation'> & { service: { id: string; title: string } };
+
+  const toolOfFamily = (f: AccountFamily, id: string): { st: FamilyTool; account: string } | undefined => {
+    for (const st of f.tools) {
+      const account = st.accountOf(id);
+      if (account !== undefined) return { st, account };
+    }
+    return undefined;
+  };
+  const triggerOfFamily = (f: AccountFamily, use: string): FamilyTool | undefined => f.tools.find((st) => st.triggerIds.includes(use));
+
+  /** The tool of a service of an account of this agent, when it is in the catalog. */
+  const toolHere = (st: FamilyTool, account: string) => h.catalogs.tools.get(st.toolId(account));
+
+  const GOOGLE_FAMILY: AccountFamily = {
+    word: 'Google',
+    query: 'accounts',
+    tools: SERVICE_TOOLS,
+    actionOf: serviceActionOf,
+    here: () =>
+      h.google.integration.manager.list().flatMap((s) => {
+        if (!s.ok) return [];
+        const services = SERVICE_TOOLS.filter((st) => (s.account.services[st.service.id] ?? 'off') !== 'off' && toolHere(st, s.name) !== undefined).map((st) => ({ id: st.service.id, title: st.service.title, level: s.account.services[st.service.id] ?? 'off' }));
+        return services.length === 0 ? [] : [{ name: s.name, address: s.account.address, services }];
+      }),
+  };
+
+  const X_FAMILY: AccountFamily = {
+    word: 'X',
+    query: 'xAccounts',
+    tools: [X_POSTS_TOOL],
+    actionOf: (action) => {
+      const found = X_POSTS_TOOL.actionOf(action);
+      return found === undefined ? undefined : { st: X_POSTS_TOOL, ...found };
+    },
+    here: () =>
+      h.x.integration.manager.list().flatMap((s) => {
+        if (!s.ok || s.account.level === 'off' || toolHere(X_POSTS_TOOL, s.name) === undefined) return [];
+        return [{ name: s.name, address: s.account.username !== null ? `@${s.account.username}` : null, services: [{ id: X_POSTS_TOOL.service.id, title: X_POSTS_TOOL.service.title, level: s.account.level }] }];
+      }),
+  };
+
+  const FAMILIES = [GOOGLE_FAMILY, X_FAMILY];
+
+  /**
+   * The accounts of a family that the shared mission uses, by their name in the file: from the tools
+   * that it lists (such as Gmail, Google Calendar and Google Drive) and from its subscriptions to their
+   * triggers (§A.6, §A.7). A shared file never carries an account. The user picks an account of this
    * agent for each one, or none, and the choice applies to every service of that account.
    */
-  function fileAccountsOf(read: ReadShare): { name: string; tools: string[]; triggers: number }[] {
+  function fileAccountsOf(read: ReadShare, f: AccountFamily = GOOGLE_FAMILY): { name: string; tools: string[]; triggers: number }[] {
     const obj = plainManifestOf(read);
     const out = new Map<string, { name: string; tools: string[]; triggers: number }>();
     for (const id of listedToolsOf(read)) {
-      const found = serviceToolOf(id);
+      const found = toolOfFamily(f, id);
       if (found === undefined) continue;
       const x = out.get(found.account) ?? { name: found.account, tools: [], triggers: 0 };
       x.tools.push(id);
       out.set(found.account, x);
     }
+    const triggerIds = f.tools.flatMap((st) => st.triggerIds);
     for (const t of Array.isArray(obj.triggers) ? obj.triggers : []) {
       if (t === null || typeof t !== 'object') continue;
       const sub = t as Record<string, unknown>;
-      if (typeof sub.use !== 'string' || !GOOGLE_TRIGGER_IDS.includes(sub.use) || typeof sub.account !== 'string') continue;
+      if (typeof sub.use !== 'string' || !triggerIds.includes(sub.use) || typeof sub.account !== 'string') continue;
       const x = out.get(sub.account) ?? { name: sub.account, tools: [], triggers: 0 };
       x.triggers++;
       out.set(sub.account, x);
@@ -830,53 +895,41 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     return [...out.values()];
   }
 
-  /** The tool of a service of an account of this agent, when it is in the catalog. */
-  const toolHere = (st: ServiceTool, account: string) => h.catalogs.tools.get(st.toolId(account));
-
-  /** The accounts of this agent that a shared mission can be given: valid, with the tool of at least one service in the catalog. */
-  function accountsHere(): { name: string; address: string | null; services: { id: string; title: string; level: string }[] }[] {
-    return h.google.integration.manager.list().flatMap((s) => {
-      if (!s.ok) return [];
-      const services = SERVICE_TOOLS.filter((st) => (s.account.services[st.service.id] ?? 'off') !== 'off' && toolHere(st, s.name) !== undefined).map((st) => ({ id: st.service.id, title: st.service.title, level: s.account.services[st.service.id] ?? 'off' }));
-      return services.length === 0 ? [] : [{ name: s.name, address: s.account.address, services }];
-    });
-  }
-
   /** The account picked for each account of the file, from the address: "work:mine,home:" means work to mine, home to none. None by default. */
-  function accountsAsked(req: RouteRequest, read: ReadShare): Map<string, string | null> | { error: string } {
-    const inFile = fileAccountsOf(read);
+  function accountsAsked(req: RouteRequest, read: ReadShare, f: AccountFamily = GOOGLE_FAMILY): Map<string, string | null> | { error: string } {
+    const inFile = fileAccountsOf(read, f);
     const out = new Map<string, string | null>(inFile.map((a) => [a.name, null]));
-    const here = new Set(accountsHere().map((a) => a.name));
-    const raw = req.query.get('accounts') ?? '';
+    const here = new Set(f.here().map((a) => a.name));
+    const raw = req.query.get(f.query) ?? '';
     for (const pair of raw.split(',').map((x) => x.trim()).filter((x) => x !== '')) {
       const [from, to] = pair.split(':');
-      if (from === undefined || !out.has(from)) return { error: `The mission in the file does not use a Google account named ${from ?? ''}.` };
+      if (from === undefined || !out.has(from)) return { error: `The mission in the file does not use a ${f.word} account named ${from ?? ''}.` };
       if (to === undefined || to === '') continue;
-      if (!here.has(to)) return { error: `There is no Google account named ${to} here that is signed in with a service on.` };
+      if (!here.has(to)) return { error: `There is no ${f.word} account named ${to} here that is signed in with a service on.` };
       out.set(from, to);
     }
     return out;
   }
 
   /**
-   * Writes the accounts that the user picked into the manifest text: the tool ids of every Google
-   * service, the action ids of the gates and the parameter "account" of the subscriptions. An
+   * Writes the accounts that the user picked into the manifest text: the tool ids of every service
+   * of the family, the action ids of the gates and the parameter "account" of the subscriptions. An
    * account mapped to none loses its tools, its gates and its subscriptions. A tool of a service
    * that the account here does not have goes too, with its gates and subscriptions, and so does a
    * gate of an operation that the account here lacks, such as send on a read-only account. Returns
    * the text and what was left out.
    */
-  function mapAccounts(text: string, mapping: ReadonlyMap<string, string | null>): { text: string; notes: string[] } {
+  function mapAccounts(text: string, mapping: ReadonlyMap<string, string | null>, f: AccountFamily = GOOGLE_FAMILY): { text: string; notes: string[] } {
     const notes: string[] = [];
     if (mapping.size === 0) return { text, notes };
     const doc = YAML.parseDocument(text);
     if (!YAML.isMap(doc.contents)) return { text, notes };
-    const actionsHere = (st: ServiceTool, to: string) => new Set((toolHere(st, to)?.operations ?? []).map((o) => o.action));
+    const actionsHere = (st: FamilyTool, to: string) => new Set((toolHere(st, to)?.operations ?? []).map((o) => o.action));
     const tools = doc.contents.get('tools', true);
     if (YAML.isSeq(tools)) {
       tools.items = tools.items.flatMap((item) => {
         const id = YAML.isScalar(item) && typeof item.value === 'string' ? item.value : YAML.isMap(item) && typeof item.get('use') === 'string' ? String(item.get('use')) : undefined;
-        const found = id !== undefined ? serviceToolOf(id) : undefined;
+        const found = id !== undefined ? toolOfFamily(f, id) : undefined;
         if (found === undefined || !mapping.has(found.account)) return [item];
         const { st, account: from } = found;
         const to = mapping.get(from) ?? null;
@@ -896,7 +949,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       gates.items = gates.items.filter((item) => {
         if (!YAML.isMap(item)) return true;
         const target = item.get('for');
-        const found = typeof target === 'string' ? serviceActionOf(target) : undefined;
+        const found = typeof target === 'string' ? f.actionOf(target) : undefined;
         if (found === undefined || !mapping.has(found.account)) return true;
         const to = mapping.get(found.account) ?? null;
         if (to === null) return false;
@@ -913,7 +966,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     if (YAML.isSeq(triggers)) {
       triggers.items = triggers.items.filter((item) => {
         if (!YAML.isMap(item)) return true;
-        const st = serviceOfTrigger(String(item.get('use')));
+        const st = triggerOfFamily(f, String(item.get('use')));
         if (st === undefined) return true;
         const from = item.get('account');
         if (typeof from !== 'string' || !mapping.has(from)) return true;
@@ -934,10 +987,11 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
   }
 
   /**
-   * Leaves out each subscription to a Google trigger whose tool the mission does not get, or gets
-   * with the operation that reads off (read_message for Gmail, get_event for Google Calendar, get_file
-   * for Google Drive): the registry refuses such a subscription (§A.6). A subscription to changed
-   * files of Google Drive always goes: it names a folder, and a mission arrives with no folder.
+   * Leaves out each subscription to a trigger of an account whose tool the mission does not get, or
+   * gets with the operation that reads off (read_message for Gmail, get_event for Google Calendar,
+   * get_file for Google Drive, get_post for X): the registry refuses such a subscription (§A.6, §A.7).
+   * A subscription to changed files of Google Drive always goes: it names a folder, and a mission
+   * arrives with no folder.
    */
   function dropUnreadyTriggers(text: string, ticked: readonly string[], ops: OperationsOf): { text: string; notes: string[] } {
     const notes: string[] = [];
@@ -951,7 +1005,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     triggers.items = triggers.items.filter((item) => {
       if (!YAML.isMap(item)) return true;
       const use = String(item.get('use'));
-      const st = serviceOfTrigger(use);
+      const st = FAMILIES.map((f) => triggerOfFamily(f, use)).find((x) => x !== undefined);
       if (st === undefined) return true;
       const account = String(item.get('account') ?? '');
       const toolId = st.toolId(account);
@@ -1097,7 +1151,9 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
       librarySkills: librarySkillsOf(read),
       missingServers: missingServersOf(read).map((x) => ({ id: x.id, name: x.name })),
       // The Google accounts that the mission uses, and the ones of this agent that can take their place (§A.6).
-      googleAccounts: { inFile: fileAccountsOf(read), here: accountsHere() },
+      googleAccounts: { inFile: fileAccountsOf(read), here: GOOGLE_FAMILY.here() },
+      // The X accounts, the same way (§A.7).
+      xAccounts: { inFile: fileAccountsOf(read, X_FAMILY), here: X_FAMILY.here() },
       // A Drive tool arrives with no folder, and a subscription to changed files does not arrive (§A.6).
       driveNote: listedToolsOf(read).some((id) => driveAccountOf(id) !== undefined)
         ? 'The mission lists a Google Drive tool. It arrives with no folder, so the tool reaches no file until you give it folders in the Access tab of the mission. A subscription to changed files of Drive does not arrive: add it in the manifest after that.'
@@ -1221,12 +1277,20 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     // The Google accounts: the file names its own, and the user picked one of this agent or none (§A.6).
     const accounts = accountsAsked(req, read.value);
     if ('error' in accounts) return fail(res, 400, accounts.error);
-    const mappedText = mapAccounts(read.value.manifestText, accounts);
+    // The X accounts, the same way, with their own field of the address (§A.7).
+    const xAccounts = accountsAsked(req, read.value, X_FAMILY);
+    if ('error' in xAccounts) return fail(res, 400, xAccounts.error);
+    const googleMapped = mapAccounts(read.value.manifestText, accounts);
+    const xMapped = mapAccounts(googleMapped.text, xAccounts, X_FAMILY);
+    const mappedText = { text: xMapped.text, notes: [...googleMapped.notes, ...xMapped.notes] };
     const ticked = tickedInFile.flatMap((id) => {
-      const found = serviceToolOf(id);
-      if (found === undefined || !accounts.has(found.account)) return [id];
-      const to = accounts.get(found.account) ?? null;
-      return to === null ? [] : [found.st.toolId(to)];
+      for (const [f, chosen] of [[GOOGLE_FAMILY, accounts], [X_FAMILY, xAccounts]] as const) {
+        const found = toolOfFamily(f, id);
+        if (found === undefined || !chosen.has(found.account)) continue;
+        const to = chosen.get(found.account) ?? null;
+        return to === null ? [] : [found.st.toolId(to)];
+      }
+      return [id];
     });
     const readyText = dropUnreadyTriggers(mappedText.text, ticked, importOperations({ ...read.value, manifestText: mappedText.text }, toolsOf(read.value)));
     read.value.manifestText = readyText.text;

@@ -841,15 +841,17 @@ window.MAS = window.MAS || { sections: {} };
       ? [el('p', { className: 'muted', text: 'No credential is required now.' })]
       : list.map(function (c) { return secretRow(c.id, c.present, c.id, 'credentials'); });
     const missing = list.filter(function (c) { return !c.present; }).length;
-    // The Keychain items of the Google accounts: the sign-in writes them, so there is no field to type one.
-    const google = data.googleCredentials || [];
-    const googleRows = google.length === 0 ? [] : [
-      el('h3', { text: 'Google accounts' }),
-      el('p', { className: 'help', text: 'The sign-in on the page of each account writes these items, and the disconnect deletes them. The client secret is set in the Edit tab of the account.' }),
-      el('ul', { className: 'facts' }, google.map(function (c) {
-        return el('li', { className: 'help meta' }, [el('code', { text: c.id }), ' ', el('span', { className: 'badge ' + (c.present ? 'ok' : 'bad'), text: c.present ? 'value present' : 'no value: sign in on the page of the account' })]);
-      })),
-    ];
+    // The Keychain items of the Google and X accounts: the sign-in writes them, so there is no field to type one.
+    const accountRows = function (title, items) {
+      return items.length === 0 ? [] : [
+        el('h3', { text: title }),
+        el('p', { className: 'help', text: 'The sign-in on the page of each account writes these items, and the disconnect deletes them. The client secret is set in the Edit tab of the account.' }),
+        el('ul', { className: 'facts' }, items.map(function (c) {
+          return el('li', { className: 'help meta' }, [el('code', { text: c.id }), ' ', el('span', { className: 'badge ' + (c.present ? 'ok' : 'bad'), text: c.present ? 'value present' : 'no value: sign in on the page of the account' })]);
+        })),
+      ];
+    };
+    const googleRows = accountRows('Google accounts', data.googleCredentials || []).concat(accountRows('X accounts', data.xCredentials || []));
     return card('part-credentials', 'Credentials', [
       noteNode('credentials'),
       el('p', { className: 'help', text: 'Each credential that the harness, the tools and the triggers of active missions need. Values are in the macOS Keychain. The page never shows a value.' }),
@@ -1859,11 +1861,11 @@ window.MAS = window.MAS || { sections: {} };
     // The Library group: the Integrations page. Tools and MCP servers are in their own files.
     'library/integrations': {
       title: 'Integrations',
-      description: 'The connections of the agent: the model login, Telegram, Google accounts and the credentials. A credential goes to the macOS Keychain, and the page never shows it. MCP servers have their own page in the Library.',
+      description: 'The connections of the agent: the model login, Telegram, Google accounts, X accounts and the credentials. A credential goes to the macOS Keychain, and the page never shows it. MCP servers have their own page in the Library.',
       draw: function () {
-        // The page of one Google account, or the form of a new one: /settings/library/integrations/google/<name>.
-        if (route.rest[0] === 'google' && route.rest.length > 1) return [googlePart('page', route.rest.slice(1))];
-        return [loginCard(), telegramPart(), googlePart('card', []), credentialsPart()];
+        // The page of one account, or the form of a new one: /settings/library/integrations/google/<name> or /x/<name>.
+        if ((route.rest[0] === 'google' || route.rest[0] === 'x') && route.rest.length > 1) return [integrationPart(route.rest[0], 'page', route.rest.slice(1))];
+        return [loginCard(), telegramPart(), integrationPart('google', 'card', []), integrationPart('x', 'card', []), credentialsPart()];
       },
     },
     // The Admin group: four pages (§5.8).
@@ -1930,22 +1932,23 @@ window.MAS = window.MAS || { sections: {} };
   }
 
   let route = { key: null, rest: [] };
-  // The node of the Google part of the Integrations page. It is kept while the address stays the
-  // same, so a reload of the state of the page does not load it again.
-  let googleMounted = null;
+  // The nodes of the Google part and the X part of the Integrations page. Each is kept while the
+  // address stays the same, so a reload of the state of the page does not load it again.
+  const integrationMounted = { google: null, x: null };
 
-  function googlePart(kind, rest) {
+  function integrationPart(which, kind, rest) {
     const id = kind + '/' + rest.join('/');
-    if (googleMounted === null || googleMounted.id !== id) {
+    const old = integrationMounted[which];
+    if (old === null || old.id !== id) {
       const node = el('div', { className: 'section-root' });
-      googleMounted = { id: id, node: node };
+      integrationMounted[which] = { id: id, node: node };
       try {
-        if (window.MAS.google) window.MAS.google[kind](node, rest, shell);
+        if (window.MAS[which]) window.MAS[which][kind](node, rest, shell);
       } catch (err) {
         MA.replace(node, el('p', { className: 'error', text: 'This part could not be drawn: ' + String(err && err.message ? err.message : err) }));
       }
     }
-    return googleMounted.node;
+    return integrationMounted[which].node;
   }
   // The node of a section from another file. It is kept while the address stays the same, so a
   // reload of the state of the page does not draw it again.
@@ -1968,7 +1971,8 @@ window.MAS = window.MAS || { sections: {} };
     if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', addressOf(route));
     // An address that is opened is drawn again, even when it is the same address.
     mounted = null;
-    googleMounted = null;
+    integrationMounted.google = null;
+    integrationMounted.x = null;
     if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
     render();
   }

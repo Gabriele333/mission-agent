@@ -10,6 +10,7 @@ import { serviceStatus, type ServiceOptions } from '../service/index.js';
 import { checkToolFolder, isToolName, toolFolderNames, toolName, type ToolDeclaration } from '../tools/own/index.js';
 import { mcpToolId } from '../tools/mcp/index.js';
 import { SERVICE_TOOLS, serviceToolOf } from '../integrations/google/index.js';
+import { X_POSTS_TOOL } from '../integrations/x/index.js';
 import { brokenSummary, connectionSummary } from './settings-mcp.js';
 import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile, unlistTool } from './tool-missions.js';
 import { AccessError, applyAccess, applyFolders, foldersFor, newChangingAllows, operationsFor, parseChanges, parseFolders } from './tool-access.js';
@@ -236,6 +237,28 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
         });
       }
     }
+    // The tools of the X accounts (§A.7). Their page is the page of the account, in Integrations.
+    for (const s of h.x.integration.manager.list()) {
+      if (!s.ok || s.account.level === 'off') continue;
+      const id = X_POSTS_TOOL.toolId(s.name);
+      const def = h.catalogs.tools.get(id);
+      const st2 = h.x.integration.manager.state(s.name);
+      const ops = def !== undefined ? def.operations.map((o) => ({ name: o.sdkToolName, action: o.action, effect: o.effect })) : X_POSTS_TOOL.operations(s.account.level).map((o) => ({ name: o.name, action: X_POSTS_TOOL.action(s.name, o.name), effect: o.effect }));
+      rows.push({
+        kind: 'integration' as const,
+        id,
+        name: id.slice('tool:'.length),
+        description: `Posts of the X account ${s.name}${s.account.username !== null ? `, @${s.account.username}` : ''}.`,
+        state: def === undefined ? 'not_signed_in' : def.blocked !== undefined ? 'blocked' : 'loaded',
+        reason: def === undefined ? st2.text : def.blocked ?? null,
+        operations: ops,
+        credentials: [],
+        reservedFor: null,
+        missions: missionsWithAccess(h, id),
+        listedBy: missionsListing(h, id),
+        link: `/settings/library/integrations/x/${s.name}`,
+      });
+    }
     return rows;
   }
 
@@ -409,7 +432,7 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
       return fail(res, 409, `With Allowed, ${displayName(m)} runs these operations without asking you, and each one changes something: ${allows.join(', ')}. Confirm to save.`, { needsConfirm: true, allows });
     }
     try {
-      const done = await applyAccess(h, m.id, id, changes, connection !== undefined || serviceToolOf(id) !== undefined ? 'integrations' : 'tools');
+      const done = await applyAccess(h, m.id, id, changes, connection !== undefined || serviceToolOf(id) !== undefined || X_POSTS_TOOL.accountOf(id) !== undefined ? 'integrations' : 'tools');
       const ops = h.catalogs.tools.get(id)?.operations ?? [];
       res.json({ ok: true, changes: done.changes, added: done.added, removed: done.removed, operations: operationsFor(h, done.manifest, id, ops), folders: foldersFor(h, done.manifest, id) });
     } catch (err) {

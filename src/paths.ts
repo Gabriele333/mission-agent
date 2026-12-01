@@ -107,6 +107,10 @@ export interface Paths {
   googleAccountsDir: string;
   /** The file of one Google account: `library/integrations/google/<name>.json`. It holds no secret. */
   googleAccountFile(name: string): string;
+  /** The X accounts that the user connected, one file each: `library/integrations/x/` (§A.7). It may not exist. */
+  xAccountsDir: string;
+  /** The file of one X account: `library/integrations/x/<name>.json`. It holds no secret. */
+  xAccountFile(name: string): string;
   /** Where each user mission's folder is, by id. The mission registry fills it (§A.4). */
   missionFolders: MissionFolders;
   /**
@@ -176,6 +180,8 @@ export function pathsFor(root: string, folders?: MissionFolders): Paths {
     mcpServerFile: (name) => join(mcpServersDir, `${name}.json`),
     googleAccountsDir: join(libraryDir, 'integrations', 'google'),
     googleAccountFile: (name) => join(libraryDir, 'integrations', 'google', `${name}.json`),
+    xAccountsDir: join(libraryDir, 'integrations', 'x'),
+    xAccountFile: (name) => join(libraryDir, 'integrations', 'x', `${name}.json`),
     missionFolders,
     missionFolderName: folderName,
     newMissionDir: (name) => join(missionsDir, name),

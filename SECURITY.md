@@ -46,6 +46,12 @@ Any way around a rule that the design states. For example:
 - The Google Drive tool runs an operation that its account's level does not give, deletes a file for good, or shares a file with "anyone with the link".
 - `trigger:drive.changed` gives a mission a file outside the folder of its subscription, or a file of a folder that the mission no longer has.
 - The harness sends a request for a Google account to a host other than the five Google hosts that it uses, to a path of `www.googleapis.com` outside `/calendar/v3/`, `/drive/v3/` and `/upload/drive/v3/`, or to a test address other than `http://127.0.0.1:<port>`.
+- A token or the client secret of an X account is written to a file, or appears in a log, the record of changes, a page or a text that the model reads.
+- A model, a mission or a page other than the Settings page in your own browser can connect, change, sign in or disconnect an X account.
+- A sign-in of an X account finishes without the page session of the Settings page, or with a state that this agent did not start for that account, that was used before, or that is older than 10 minutes. A state of an X sign-in finishes a Google sign-in, or the other way round.
+- The X posts tool runs an operation that its account's level does not give, deletes a post of another account, or posts without the approval when the operation is set to Ask.
+- The harness makes a call to X that costs when the estimate of the month would pass the spending limit of the account, or when the limit is 0. The sign-in's one call to read the user name is the only exception.
+- The harness sends a request for an X account to a host other than `api.x.com`, to a path outside `/2/`, or to a test address other than `http://127.0.0.1:<port>`.
 - Text that comes from outside, such as a web page, a message or the text of an MCP server, makes the harness itself skip one of these rules.
 
 ## What the harness does not protect against
@@ -67,6 +73,9 @@ These are limits of the design, not faults to report:
 - **Folders that move.** The agent reads the file itself from Google on each call, and keeps the folders above it in memory for 60 seconds. When someone moves a folder out of a folder that a mission has, the mission can still reach it for up to 60 seconds. A move done by the tool itself is seen at once. Also, the time that an answer takes can differ between a file outside the mission's folders and a file that does not exist.
 - **Files.** File names and file text can be written by anyone who can write in a folder: a shared folder, or a file that someone shared with you and that you moved in. The Google Drive tool and its trigger mark this text as data from a file. This lowers the risk and does not remove it. `share` gives a person access in Google Drive, outside this agent, until someone removes it there. Keep `share` on Ask, and keep the other changes on Ask unless you trust the mission with the folder.
 - **Your Google Cloud project.** The sign-in uses an OAuth client in your own project. Whoever can use that project can see its settings, and the client id is in the file of the account. Google does not treat the client secret of a Desktop app client as a secret, but the harness keeps it in the Keychain. With real-time push, the topic and the subscription in your project receive the ids of new mails, not their text.
+- **Posts.** Posts and profiles on X are written by anyone. The X posts tool and its two triggers mark this text as data from X. This lowers the risk and does not remove it. Keep `post`, `reply`, `like` and `repost` on Ask: each is public at once.
+- **The cost at X.** The spending limit is an estimate that the agent computes from its own counts and the price table on the page of the account. X sets the prices, may count differently, and bills your developer app. The developer console of X has the real amount. The developer console of X also has a spending limit per billing cycle, which X itself enforces: set it too.
+- **Your X developer app.** Whoever can use your X developer account can see the settings of the app and its client id, and can create new secrets for it.
 - **Automatic login.** With automatic login, the disk is not encrypted and the session is open to anyone at the computer. The `check` command says so, and the choice is yours.
 - **The services that the agent uses.** The Claude Agent SDK, the model, Telegram, Google and every outside system have their own security. Report a problem in one of them to its owner.
 

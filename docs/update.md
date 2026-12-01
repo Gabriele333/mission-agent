@@ -218,6 +218,18 @@ A shared mission now has format version 6. Its manifest never holds folders, nor
 
 To go back to version 0.2.13, use the copy of the root folder that the update made. Version 0.2.13 refuses a manifest with an entry of the form `use` and `folders`, and does not know the Drive tool or its trigger, so such a mission does not load there. Without the copy, first set Google Drive to Off on the page of each account, which removes the Drive tool, its folders and its trigger from your missions. Then, with the harness stopped, remove the entry `"drive"` from `services` and the list `"driveFolders"` from each file in `library/integrations/google/`, with the comma before each, so that the file stays valid JSON. Version 0.2.13 does not read a shared file of format version 6.
 
+## From version 0.2.14
+
+Version 0.2.15 adds X accounts, for posts only. Each account uses a developer app of your own at X, and gives the missions a tool, `tool:x_posts_<account>`, and two triggers, `trigger:x.mention` and `trigger:x.post`. No X account exists after the update, and every operation of the tool starts Off for every mission. See [Connect an X account](configure.md#connect-an-x-account).
+
+X bills your developer app for each call. Each account has a monthly spending limit, 5.00 dollars by default, and an editable price table. The agent counts what it reads and writes, and refuses a call that would pass the limit.
+
+The database does not change. The counts of the spending limit and the positions of the X triggers are rows of the existing `state` table. The manifests and the shared files do not change: a shared mission names the X accounts it uses, and the import asks which account here takes the place of each one, or none.
+
+The return address of the sign-in is the same for Google and X: the root of the local server. Google accounts work as before, and you do not need to do anything for them.
+
+To go back to version 0.2.14, use the copy of the root folder that the update made. Without it, first disconnect each X account on its page, with "Also remove it from these missions", because version 0.2.14 does not load a mission that lists an X tool or trigger. Version 0.2.14 ignores the folder `library/integrations/x/` and the `x_usage` rows of the database.
+
 ## Repair
 
 ```

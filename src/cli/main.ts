@@ -66,7 +66,7 @@ import { ChatClientError, runChatClient } from '../surfaces/terminal/index.js';
 import type { AgentConfig, SecretStore } from '../types.js';
 import { checkForRelease, type CommandRunner, type ReleaseCheck } from '../update/index.js';
 import { codeCatalog, librarySkillsFromFiles, readMissionsFromFiles, requiredFromFiles } from './offline.js';
-import { clientSecretId, readAccounts, refreshTokenId } from '../integrations/google/accounts.js';
+import { integrationKeychainItems } from '../integrations/keychain-items.js';
 
 /** The `mission-agent` program (§A.5, §J.3). `main` returns the exit code. */
 
@@ -592,18 +592,15 @@ function printMissions(
  * writes the refresh token and the page of the account writes the client secret, so the list names
  * the client secret only when there is one. It never prints a value.
  */
-async function googleSecretList(paths: Paths, store: SecretStore, print: (line: string) => void): Promise<void> {
-  const accounts = readAccounts(paths).filter((a) => a.ok);
-  if (accounts.length === 0) return;
-  const rows: [string, boolean][] = [];
-  for (const a of accounts) {
-    rows.push([refreshTokenId(a.name), await store.has(refreshTokenId(a.name))]);
-    if (await store.has(clientSecretId(a.name))) rows.push([clientSecretId(a.name), true]);
+/** The Keychain items of the connected accounts. The sign-in on the page of each account writes them (§A.6, §A.7). */
+async function accountSecretList(paths: Paths, store: SecretStore, print: (line: string) => void): Promise<void> {
+  for (const g of await integrationKeychainItems(paths, (id) => store.has(id))) {
+    if (g.items.length === 0) continue;
+    const width = Math.max(...g.items.map((i) => i.id.length));
+    print('');
+    print(`The Keychain items of the ${g.title}. The sign-in on the page of the account writes them:`);
+    for (const i of g.items) print(`${i.id.padEnd(width)}  ${i.present ? 'present' : 'missing: sign in on the page of the account'}`);
   }
-  const width = Math.max(...rows.map(([id]) => id.length));
-  print('');
-  print('The Keychain items of the Google accounts. The sign-in on the page of the account writes them:');
-  for (const [id, present] of rows) print(`${id.padEnd(width)}  ${present ? 'present' : 'missing: sign in on the page of the account'}`);
 }
 
 async function secretCommand(paths: Paths, positionals: string[], io: CliIo, out: (line: string) => void): Promise<number> {
@@ -627,7 +624,7 @@ async function secretCommand(paths: Paths, positionals: string[], io: CliIo, out
       ids = requiredFromFiles(paths, config);
     }
     await secretList(store, ids, secretIo);
-    await googleSecretList(paths, store, secretIo.print);
+    await accountSecretList(paths, store, secretIo.print);
     return 0;
   }
 

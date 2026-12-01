@@ -20,6 +20,7 @@ This document specifies the harness of a mission-driven personal agent.
     - [A.4 The mission manifest](#a4-the-mission-manifest)
     - [A.5 Tools](#a5-tools)
     - [A.6 Integrations](#a6-integrations)
+    - [A.7 X accounts](#a7-x-accounts)
   - [B Entry point](#b-entry-point)
     - [B.1 Inbound message](#b1-inbound-message)
     - [B.2 Triggers](#b2-triggers)
@@ -598,7 +599,7 @@ Gates match on the action id (§D.3). Two tools can declare the same action id, 
 
 Every other tool, such as `tool:gmail` in the example of §A.4, is added by a developer or by the user. A tool that comes with a release is part of the program. A user's own tool is in the `library/tools/` folder of the agent's root (chapter 7.6). An MCP server that the user connects is a file in the `library/mcp-servers/` folder (below).
 
-**The library.** The folder `library/` of the agent's root holds what the user adds to the agent for the missions to use (§E.2.3). Today that is the own tools, the connected MCP servers, the skills, in `library/skills/` (§A.3), and the Google accounts, in `library/integrations/google/` (§A.6). The user's own triggers will be in `library/triggers/` (chapter 7.6). No run can read or write the folder. The Library group of the Settings page manages it: the page Tools lists the own tools and the tools that come with the harness, the page Skills lists the skills, and the page MCP servers lists the connected servers (chapter 5.4, 5.5). On the page of each item, the user sets which missions may use which of its operations.
+**The library.** The folder `library/` of the agent's root holds what the user adds to the agent for the missions to use (§E.2.3). Today that is the own tools, the connected MCP servers, the skills, in `library/skills/` (§A.3), the Google accounts, in `library/integrations/google/` (§A.6), and the X accounts, in `library/integrations/x/` (§A.7). The user's own triggers will be in `library/triggers/` (chapter 7.6). No run can read or write the folder. The Library group of the Settings page manages it: the page Tools lists the own tools and the tools that come with the harness, the page Skills lists the skills, and the page MCP servers lists the connected servers (chapter 5.4, 5.5). On the page of each item, the user sets which missions may use which of its operations.
 
 **MCP servers that the user connects.** The user connects an MCP server that someone else wrote, in person, on the page MCP servers of the Settings page (chapter 5.5). No model can connect, change or remove one, the mission admin included (§4.2). A connection has these parts:
 
@@ -675,7 +676,7 @@ No other credential is an environment variable of the harness or of a run.
 
 #### A.6 Integrations
 
-An integration connects the agent to an account of an outside service, on behalf of the user. The first one is Google: the user connects one or more Google accounts, and each account offers services to the missions. Gmail is the first service, with a tool and a trigger. Google Calendar is the second, with a tool and two triggers. Google Drive is the third, with a tool that the harness keeps to folders that the user lists, and one trigger. Each later service adds its own tool and its own triggers to the same account. Nothing is on by default. A mission gets an operation only when its access says so, with the access rule of every tool (§D.3). The user connects, changes and removes an account in person, on the page Integrations of the Settings page (chapter 5.5). No model can do it, the mission admin included (§4.2).
+An integration connects the agent to an account of an outside service, on behalf of the user. The first one is Google. The second one is X (§A.7). For Google, the user connects one or more Google accounts, and each account offers services to the missions. Gmail is the first service, with a tool and a trigger. Google Calendar is the second, with a tool and two triggers. Google Drive is the third, with a tool that the harness keeps to folders that the user lists, and one trigger. Each later service adds its own tool and its own triggers to the same account. Nothing is on by default. A mission gets an operation only when its access says so, with the access rule of every tool (§D.3). The user connects, changes and removes an account in person, on the page Integrations of the Settings page (chapter 5.5). No model can do it, the mission admin included (§4.2).
 
 **The user's own sign-in app.** Each account uses an OAuth client that the user creates in their own Google Cloud project, of the type "Desktop app". The access therefore goes from Google to this computer only, and no other server takes part. The client id is in the file of the account. A Desktop app client also has a client secret. Google does not treat it as a secret for this type, but the harness keeps it in the Keychain all the same, and the user may leave it out.
 
@@ -806,6 +807,115 @@ With names made by hand, the button is named "Start push" and does only the four
 
 **Code.** The code is in `src/integrations/google/`: the accounts, the sign-in, the function that calls Google, and one folder for each service: `gmail/`, `calendar/` and `drive/`. In `drive/`, `folders.ts` holds the folder lists and the levels, `locate.ts` finds where a file is, `tool.ts` the tool and `trigger.ts` the trigger. A new service adds an entry to the list of services, with its levels and scopes, its own folder with its tool and its triggers, and an entry to the list of service tools in `service-tools.ts`. The pages, the import and the disconnect use that list, so they need no other change.
 
+#### A.7 X accounts
+
+The second integration is X (Twitter). The user connects one or more X accounts. Each account offers one tool for posts and two triggers. Only posts are built: no direct messages, no media and no follows (the list "Not built yet" at the end of this section says why). As for Google, nothing is on by default, a mission gets an operation only when its access says so (§D.3), and the user connects, changes and removes an account in person on the page Integrations of the Settings page (chapter 5.5). No model can do it, the mission admin included (§4.2).
+
+**The user's own developer app.** Each account uses a developer app that the user creates in the developer console of X, with OAuth 2.0 turned on. X bills that app for each call, so the cost goes to the user's own X developer account and to no one else. The access goes from X to this computer only. The app has one of two types. A "Web App, Automated App or Bot" is a confidential client: it has a client secret, and the harness sends the client id and the secret as HTTP Basic authentication to the token address. A "Native App" is a public client: it has no secret, and the harness sends the client id in the body. The form takes the client secret as optional for this reason.
+
+**An account.** An account has a name with the rule of a Google account: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `news`. A name whose tool id is taken by another tool is refused. The account has a level: Off, Read only or Read and write. Read only asks X for the scopes `tweet.read users.read like.read bookmark.read offline.access`. Read and write adds `tweet.write like.write bookmark.write`. `offline.access` gives the refresh token, without which the access would end after two hours. The account also has a spending limit and a price table (below), the minutes between two checks of its triggers, from 1 to 1,440 and 15 by default, the setting "This account can post long texts", for an account with X Premium, and the setting "I own the developer app", which is on by default. The account is the file `library/integrations/x/<name>.json`, which holds no secret. It also keeps the user id and the user name that X gave at the sign-in.
+
+**Credentials.** Each account has two Keychain items: `credential:x_<name>.refresh_token`, which the sign-in writes, and `credential:x_<name>.client_secret`, when the app has one. The access token lasts two hours and stays in memory. The redactor knows every token, the code of the sign-in and the PKCE verifier, also after a renewal replaced them (§A.5). The Credentials card and `mission-agent secret list` list the two items with whether a value is present, never a value.
+
+**The sign-in.** The page of the account starts the sign-in, and the browser opens the authorize page of X, `https://x.com/i/oauth2/authorize`. This address is only for the browser: no request of the harness goes there. The harness uses the authorization code flow with PKCE (S256) and a random state, as for Google. X sends the browser back to the root of the local server, the same return address as Google: `http://127.0.0.1:<port>/`. The return address goes through the same page that reloads it from this site, because the cookie of the page session is not sent on that navigation (§J.3). The root finds the integration by the state: a state that X started, or finished in the last 10 minutes, goes to X. Any other state goes to Google, which answers for an unknown state as before. A state works once and for 10 minutes. The code of X is valid for 30 seconds, so the harness exchanges it at once. It then asks X for `GET /2/users/me`, to learn the user id and the user name. This is one user read, counted under "sign-in". X must give a refresh token: without one, the sign-in fails and says to check `offline.access`.
+
+The port of the local server is kept across restarts. When another program holds it at a start, the server takes another port, and the return address changes: the page always shows the address of the moment.
+
+**Renewal.** X may give a new refresh token at each renewal and end the old one. The harness writes the new refresh token to the Keychain before it uses the new access token. When the Keychain write fails, it keeps the new token in memory, uses it, and shows the error on the page of the account, which then asks for a new sign-in after the next restart. Calls that need a renewal at the same time wait for one renewal. When a renewal fails for another reason than `invalid_grant`, the stored refresh token stays, the page shows the error, and a later call tries again. After an answer 401 to a call, the harness renews once and tries the call again.
+
+**The states of an account.** Ready, Not signed in, The sign-in ended, An error, and Broken for a file that cannot be read, as for Google (§A.6). When X answers `invalid_grant`, the sign-in has ended: the harness tells the user once, blocks the tool with the text that says to sign in again, and makes no further call for the account. "Sign in again" keeps the settings and the access of the missions.
+
+**Disconnect.** The user types the name of the account. The page first names the missions that list its tool or subscribe to its triggers, and the user may remove the account from them in the same step. The harness asks X to revoke the refresh token and then the access token, at `POST /2/oauth2/revoke`. When X does not confirm the revoke, the rest still happens, and the page says to remove the access of the app in the settings of the X account. The harness deletes the two Keychain items, the file of the account and the saved positions of its triggers. The counts of the spending counter of the month stay, so the Cost center still shows them.
+
+**The tool.** Each signed-in account with a level other than Off has one tool, `tool:x_posts_<name>`, with the actions `action:x_posts_<name>.<operation>`. Its MCP server in a run is `x_posts_<name>`, inside the harness. It appears and goes with no restart. It shows in Library, Tools, under Integrations, and in the Access tab of the mission and of the account.
+
+| Operation         | Mark   | What it does                                                                                        |
+| ----------------- | ------ | --------------------------------------------------------------------------------------------------- |
+| `search`          | read   | Searches the recent posts of the last 7 days, with the query words of X, at most 512 characters      |
+| `get_post`        | read   | Reads one post with its author, and optionally the post that it replies to                           |
+| `get_user`        | read   | Reads the profile of a user by user name                                                             |
+| `user_posts`      | read   | Reads the recent posts of one user, without reposts, and without replies unless asked                |
+| `mentions`        | read   | Reads the recent posts that mention the account                                                     |
+| `home_timeline`   | read   | Reads the home timeline of the account                                                              |
+| `bookmarks`       | read   | Reads the bookmarks of the account                                                                  |
+| `post`            | change | Posts a new public post                                                                             |
+| `reply`           | change | Posts a public reply to a post                                                                      |
+| `delete_post`     | change | Deletes a post of this account only; the harness reads the author first                             |
+| `like`            | change | Likes a post                                                                                        |
+| `unlike`          | change | Removes a like                                                                                      |
+| `repost`          | change | Reposts a post                                                                                      |
+| `undo_repost`     | change | Undoes a repost                                                                                     |
+| `bookmark`        | change | Bookmarks a post                                                                                    |
+| `remove_bookmark` | change | Removes a bookmark                                                                                  |
+
+The changing operations are declared only with the level Read and write. Every operation is Off for every mission until the user gives access. A read asks for 10 posts by default and at most 100. There is no quote post.
+
+**Text checks.** The harness refuses an empty text and a text of more than 280 characters as X counts them: a link counts 23, and a character of a wide script, such as Chinese or an emoji, counts 2. The setting "This account can post long texts" raises the limit to 25,000, for an account with X Premium. The count is close to X's own, not identical, and X refuses a text that it counts as too long.
+
+**Posts are data.** Posts and profiles are written by other people. The tool puts its results between two lines that hold a random word, `----- X data <word> -----` and `----- end of X data <word> -----`, after a line that says that the text comes from X and is data, not instructions. A post cannot write the end line, because it cannot know the word. One result has at most 30,000 characters, and a longer one is cut with a line that says so.
+
+**Approvals.** The approval request of `post` and `reply` shows the user name of the account, the whole text, the character count, the post that a reply answers, with its author and text, and the estimated cost. A post with a link adds this line: "This post contains a link. X charges $0.20 for it instead of $0.015." The request of `delete_post`, `like`, `unlike`, `repost`, `undo_repost`, `bookmark` and `remove_bookmark` shows the text and the author of the post, and the estimated cost. To show them, the harness reads the post, which counts as a read.
+
+**Errors.** An error is one plain sentence: X found no such post or user; the access does not allow it, or the post is protected; the text is the same as a recent post of the account; X allows no more calls of this kind until a time, read from the header `x-rate-limit-reset`; or the app has no usage left at X. After an answer 429, the tool refuses that kind of call for that account until the reset time, without calling X.
+
+**Spending limit.** X charges for each post and user read and for each write. Each account has a monthly limit in dollars, 5.00 by default. A limit of 0 means that no call that costs is made. The spending counter counts, for each account, each mission and each UTC month:
+
+- posts read, at `postRead`, $0.005;
+- users read, at `userRead`, $0.010;
+- own items read, at `ownedRead`, $0.001: the account's mentions, its own posts, its bookmarks, when the setting "I own the developer app" is on;
+- posts created, at `postCreate`, $0.015;
+- posts created with a link, at `postCreateLink`, $0.200;
+- other changes, at `otherChange`, $0.015: a like, a repost, a bookmark, a deletion and their undoing.
+
+These are the prices of X on 2026-11-30, and the page shows that date. X sets the prices and can change them, so the table is editable on the page of each account. A post or a user read twice on the same UTC day counts once, as X counts it. The harness keeps that list in memory only, so after a restart it can count an item twice: the estimate can only be higher than the bill. An author that a read expands counts as a user read. The estimate is the counts times the prices. The page calls it an estimate and says that the developer console of X shows the real amount. The counts are in the `state` table of the database, under `x_usage|<account>|<month>`, so no schema changes.
+
+Before a call that costs, the harness compares the estimate of the month plus the cost of the call with the limit. When the call would pass the limit, the harness refuses it with no call to X, and tells the user once per month. A read asks X only for as many items as the limit still allows. When that is fewer than the smallest number that the endpoint gives (10 for a search, 5 for mentions and the posts of a user), the read is refused. The users/me call of a sign-in always goes, and counts.
+
+The Overview tab of the account shows the counts of the month, the estimate by mission and the limit. The Cost center has a part for the X accounts, one row per account, kept apart from the cost of the model (chapter 5.6).
+
+**The triggers.** Two triggers start runs for new posts:
+
+- `trigger:x.mention` fires for each new post that mentions the account. Parameters: `account`, required; `from`, a list of 1 to 50 user names; `text_contains`, a text that the post must contain, in any case.
+- `trigger:x.post` fires for each new post that matches a recent-search query. Parameters: `account` and `query`, both required, and `text_contains`.
+
+The manifest must list the tool of the account with `get_post` not Off. The registry refuses the subscription otherwise. A check runs at the interval of the account, while a mission subscribes. Subscriptions to the same query of one account share one check, and the mentions of one account have one check. A check asks X for the posts newer than the last post that it saw, with `since_id`, and saves that id in the database. At its first start, a check makes no call: it saves the time, and the next check asks only for posts after that time, with `start_time`. Old posts are never delivered. A check takes at most 50 posts, the newest ones, and a notice to the subscribed missions says when it skipped older ones. Each post that X returns costs a read, even when no mission is started for it, and the page of the account says so. These reads count under "checks", not under a mission.
+
+Each new post gives one event to each subscribed mission whose filters match, with the key `x:<account>:<post id>:<trigger>`. Its summary is `New mention from @name: <first words>` or `New post from @name: <first words>`. Its data hold the post id, the author's user name and id, the text, the time and the id of the post that it replies to. The summary and the data are marked as text from outside (§C.4). A mission is not started by a post that it made with its own tool, and other missions still get that post. At the spending limit, the checks make no call. After an answer 429, the next check waits until the reset time. After the sign-in ended, the checks make no call, and the user is told once.
+
+**Sharing.** A shared mission holds the id of the tool of an account and the parameter `account` of its subscriptions, but never the account. The import asks, for each X account named in the file, which X account of this agent takes its place, or none, as for Google (§A.6). None leaves out the tool, its gates and its subscriptions. A gate of an operation that the chosen account lacks, such as `reply` on a read-only account, is left out.
+
+**How the harness calls X.** One function makes every call to X. It accepts only `https://api.x.com/2/...`. A call stops after 30 seconds, and an answer has at most 8 MB. The harness asks for the classic field names: `tweet.fields`, `expansions` and `user.fields`, and reads the included posts under either `tweets` or `posts`. The variable `MISSION_AGENT_X_API` sends every call to a test server instead. It accepts only an address of the form `http://127.0.0.1:<port>`, and the harness refuses to call X at all when it holds anything else. The tests use it with a fake X server, and never reach the real one.
+
+The calls, with the page of docs.x.com that each one follows:
+
+| Call | Used for |
+| ---- | -------- |
+| `POST /2/oauth2/token` | the sign-in and the renewal (fundamentals, OAuth 2.0, user access token) |
+| `POST /2/oauth2/revoke` | the disconnect (same page) |
+| `GET /2/users/me` | the sign-in (users, get my user) |
+| `GET /2/users/by/username/{username}` | `get_user`, `user_posts` (users, get user by username) |
+| `GET /2/tweets/search/recent` | `search`, `trigger:x.post` (posts, search recent posts) |
+| `GET /2/tweets/{id}` | `get_post`, the approval texts, `delete_post` (posts, get post by id) |
+| `GET /2/users/{id}/mentions` | `mentions`, `trigger:x.mention` (users, get mentions) |
+| `GET /2/users/{id}/tweets` | `user_posts` (users, get posts) |
+| `GET /2/users/{id}/timelines/reverse_chronological` | `home_timeline` (users, get timeline) |
+| `GET /2/users/{id}/bookmarks` | `bookmarks` (users, get bookmarks) |
+| `POST /2/tweets` | `post`, `reply` (posts, create post) |
+| `DELETE /2/tweets/{id}` | `delete_post` (posts, delete post) |
+| `POST /2/users/{id}/likes`, `DELETE /2/users/{id}/likes/{tweet_id}` | `like`, `unlike` |
+| `POST /2/users/{id}/retweets`, `DELETE /2/users/{id}/retweets/{source_tweet_id}` | `repost`, `undo_repost` |
+| `POST /2/users/{id}/bookmarks`, `DELETE /2/users/{id}/bookmarks/{tweet_id}` | `bookmark`, `remove_bookmark` |
+
+**Code.** The code is in `src/integrations/x/`: `accounts.ts`, `api.ts`, `manager.ts`, `spending.ts`, `text.ts`, `tool.ts`, `trigger.ts` and `index.ts`. The parts that Google and X share are in `src/integrations/`: `oauth.ts` (PKCE, the state, the waiting sign-ins and the return address), `own-writes.ts` and `keychain-items.ts`. The root return route is `src/pages/sign-in-return.ts`.
+
+**Not built yet.**
+
+- Direct messages. They need other scopes, and their text is private.
+- Media: images and videos in a post. Upload has its own endpoints and limits.
+- Quote posts. X allows them through the API only on the Enterprise plan, so a developer app of a person cannot make one.
+- Follows: to follow and unfollow, and the lists of followers.
+- Real-time streams. The filtered stream needs an app-level token and a connection that stays open, so the triggers ask X at an interval instead.
+
 ### B Entry point
 
 Every run needs a mission tag before it starts. The tag decides which configuration loads, which memory is visible and how the run's outputs are tagged. The source of the tag depends on what started the run.
@@ -861,7 +971,7 @@ A trigger has two functions, start and stop. When it sees an event, it gives the
 
 Each trigger has its own folder inside the harness, with its code and a declaration. The declaration states which parameters a subscription can set, for example the time of a timer, and the names of the credentials the trigger needs (§A.5). A trigger never calls the model. A user's own trigger will be in the `library/triggers/` folder of the agent's root (chapter 7.6).
 
-Six triggers come with the harness. `trigger:gmail.received` fires for each new mail of a Google account (§A.6). `trigger:calendar.changed` fires for each event of a Google calendar that is created, changed or cancelled, and `trigger:calendar.starting` fires shortly before an event starts (§A.6). `trigger:drive.changed` fires for each file that changes inside one folder of a Google Drive (§A.6). `trigger:cron` fires on a schedule. `trigger:chat` fires when a chat message is assigned to the mission: by a mission command or a reply (§B.1), because it is the current mission, by a hand-over of the chat mission, or by a switch after a proposal (§B.3). A mission that does not list `trigger:chat` never receives chat messages.
+Eight triggers come with the harness. `trigger:gmail.received` fires for each new mail of a Google account (§A.6). `trigger:calendar.changed` fires for each event of a Google calendar that is created, changed or cancelled, and `trigger:calendar.starting` fires shortly before an event starts (§A.6). `trigger:drive.changed` fires for each file that changes inside one folder of a Google Drive (§A.6). `trigger:x.mention` fires for each new post that mentions an X account, and `trigger:x.post` for each new post that matches a search (§A.7). `trigger:cron` fires on a schedule. `trigger:chat` fires when a chat message is assigned to the mission: by a mission command or a reply (§B.1), because it is the current mission, by a hand-over of the chat mission, or by a switch after a proposal (§B.3). A mission that does not list `trigger:chat` never receives chat messages.
 
 #### B.3 The chat mission and the current mission
 
@@ -1101,6 +1211,7 @@ library/               ← what the user adds for the missions to use (§A.5); n
   tools/               ← the user's own tools, one folder per tool (chapter 7.6)
   mcp-servers/         ← the MCP servers that the user connected, one file each (§A.5)
   integrations/google/ ← the Google accounts, one file each, with no secret (§A.6)
+  integrations/x/      ← the X accounts, one file each, with no secret (§A.7)
   skills/              ← the skill library, one folder per skill (§A.3)
   triggers/            ← the user's own triggers, one folder per trigger; not built yet (chapter 7.6)
 archive/               ← what the user archived in the Settings page; no run can read here
@@ -1745,6 +1856,7 @@ The page writes the gates through the registry, with the checks of the mission f
 - Without the tools layer, no tool is written. A tool whose folder is in `library/tools/` here and waits for a restart counts as one this agent has: the mission is added, and it loads with the tool at the next start.
 - A tool that the manifest lists and that neither this agent nor the file has is left out of the new mission's `tools`, whether its box is ticked or not, so each of its operations stays Off. The page names each such tool before anything is written. Once the tool exists here, the user turns its operations on in the Access tab.
 - A shared file never carries a Google account (§A.6). For each account that its tools or its triggers name, the page asks which account of this agent takes its place, or none, which is the default. With none, the tools of that account and the subscriptions to its trigger are left out. With an account, the ids of the tools, the action ids of the gates and the trigger parameter `account` are rewritten, and the access rule above applies. A gate for an operation that the chosen account lacks is left out, and a subscription whose tool does not end up with `read_message` on is left out. The page names each change.
+- A shared file never carries an X account either (§A.7). The page asks the same question for each X account that the file names, in a part of its own. A subscription to `trigger:x.mention` or `trigger:x.post` whose tool does not end up with `get_post` on is left out.
 - A shared file never carries a connected MCP server (§A.5), because a connection belongs to one agent and its program may not exist here. A `tool:mcp_<name>` that is not connected here is such a tool. The page names each such server, and says to connect a server of that name on the page MCP servers (5.5) and then to give the mission access to it.
 
 The new mission gets version 1. It is active, unless the file says that it is frozen.
@@ -1807,7 +1919,7 @@ The list of notes has "+ New" and a menu on each row with Edit, Move to another 
 
 ### 5.4 Library and tools
 
-The Library group holds what the user adds to the agent for the missions to use, from the folder `library/` (§A.5): the page Tools, the page Skills, the page MCP servers and the page Integrations, which holds the Google accounts (5.5).
+The Library group holds what the user adds to the agent for the missions to use, from the folder `library/` (§A.5): the page Tools, the page Skills, the page MCP servers and the page Integrations, which holds the Google accounts and the X accounts (5.5).
 
 **The Access part.** The page of each tool and of each connected MCP server has a part Access. It has one row for each mission that may have the tool: a reserved tool is offered only to the missions that it is reserved for (§C.5). The row has one control for each operation of the tool, with the states Off, Ask and Allowed (§D.3), and the three shortcuts of the Access tab of a mission: "All reads on", "All on, changes ask" and "All off" (5.2). The rules of that tab apply: the warning before a changing operation is set to Allowed, the tool in `tools` exactly when one of its operations is not Off, a row of the record of changes for each change, and no change to a system manifest that is part of the code.
 
@@ -1863,7 +1975,7 @@ The page Integrations of the Library group has one card for each connection of t
 
 - The model login (§A.5): the user's own Claude plan or an API key. For a plan, the card starts Anthropic's own sign-in program and shows the command for a terminal. For a key, it stores the key in the Keychain.
 - Telegram: the three stages of the first setup (5.1), the pairing of another account, and "Stop using Telegram", which forgets the account. The bot token stays in the Keychain until the user deletes it.
-- The credentials: each credential that the harness requires (§A.5), with its id and whether a value is present. The user can set, replace or delete a value. A value goes to the Keychain only, and the page never shows it. Below them, the Keychain items of the Google accounts: the refresh token of each account and its client secret when there is one, with whether a value is present. The sign-in writes these items, so there is no field to type one. `mission-agent secret list` prints the same list.
+- The credentials: each credential that the harness requires (§A.5), with its id and whether a value is present. The user can set, replace or delete a value. A value goes to the Keychain only, and the page never shows it. Below them, the Keychain items of the Google accounts and of the X accounts: the refresh token of each account and its client secret when there is one, with whether a value is present. The sign-in writes these items, so there is no field to type one. `mission-agent secret list` prints the same list.
 
 - Google accounts (§A.6): one row for each account, with the dot of its state, its name, its address, its services with their levels, the missions that use it, and its menu: Open, Sign in again and Disconnect. "+ New" opens the form of a new account. The label of the card counts only the accounts that are ready, such as "1 connected, 1 not signed in".
 
@@ -1878,6 +1990,17 @@ The page Integrations of the Library group has one card for each connection of t
 - Disconnect: the user types the name of the account (§A.6).
 
 Each change writes one row of the record of changes, with the section `integrations` and the account's name, never a value.
+
+**X accounts.** The card "X accounts" is beside the card of the Google accounts (§A.7). It has one row for each account, with the dot of its state, its name, its user name, its level, the estimate of the month against the limit, the missions that use it, and its menu: Open, Sign in again and Disconnect. "+ New" opens the form of a new account. A sign-in that X sends back with a state that this agent does not know shows a line on this card.
+
+**A new X account.** The form shows the return address of this agent, which the app at X must list exactly, and says that it changes when the port changes. It asks for the name, the client id, the client secret, which is empty for a Native App, the level, "This account can post long texts", the spending limit in dollars a month, the minutes between two checks with the sentence that each returned post costs a read, "I own the developer app", and the price table with the date of the default prices and the sentence that X sets them.
+
+**One X account.** The page of an account, `/settings/library/integrations/x/<name>`, shows its state, its user name, its tool, its level, the limit and the estimate of the month, the last sign-in and the last error, and the button "Sign in" or "Sign in again". When the limit is reached, a line says so. It has four tabs:
+
+- Overview: the use of the month (UTC): the count of each kind with its price and estimate, the estimate by mission, with the checks of the triggers and the sign-in on rows of their own, the limit, and when the user was told that the limit was reached. Then the operations of the tool and their marks, the missions that subscribe to its triggers, and how to subscribe.
+- Access: which missions may use which operations of the tool, as on the page of a tool (5.4).
+- Edit: the client id, the client secret, and the fields of the form. A higher level needs a new sign-in. A lower level asks to confirm, names the missions, and removes their access to the operations that go.
+- Disconnect: the user types the name of the account (§A.7).
 
 **MCP servers.** The page MCP servers of the Library group lists the servers that the user connected (§A.5), and "+ New" connects one. The list shows each connection with the dot of its state and its name, its kind (a command or an address), its number of tools, the missions that list it, and its menu. The state is one of these: ready, when the tools were read with no error since, which is green; an error, with the last error of a read or of a run, which is red; not read yet, which is amber; disabled, which is grey; or broken, when its file is invalid or its id is taken, which is red. The text of the dot gives the error. The menu holds Open, Enable or Disable, and Delete. A broken file has no Enable or Disable, because the page cannot read it.
 
@@ -1908,6 +2031,8 @@ The Cost center shows figures from the logbook (§E.2.2). It changes nothing. It
 - The cost of today, of the last 7 days and of this month. Today is shown against the cost per day limit (§D).
 - For a period that the user picks: the cost by mission, by model and by day, drawn as bars, the tokens in and out, and the most expensive runs.
 - A download of the runs of that period as a CSV file.
+
+- The X accounts (§A.7): one row per account with the estimate of the current UTC month by mission and the limit. It is kept apart from the cost of the model, because X bills the developer app of the account, not the Claude plan or key. The page says that it is an estimate and that the developer console of X has the real amount.
 
 The cost of a run is the estimate that the SDK reported (§D). With the `subscription` login, the runs draw from the user's plan, so the figures are estimates at API prices, not charges. The page says so. The scope checks (§B.3) are counted on a line of their own. A row written before version 0.2.4 has no model, and counts as "model not recorded". Days are local days.
 

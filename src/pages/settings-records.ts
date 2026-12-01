@@ -6,6 +6,7 @@ import { serviceLogPaths } from '../service/index.js';
 import type { MissionId, RunQuery, RunRow, RunStatus } from '../types.js';
 import { errorText, fail } from './http.js';
 import type { PageRoute } from './setup-routes.js';
+import { xUsageSummary } from './settings-x.js';
 
 /**
  * The routes of the Cost center and the Audit section of the Settings page (§5.6, §5.7). They
@@ -175,6 +176,13 @@ export function recordRoutes(h: Harness, options: RecordRoutesOptions = {}): Pag
       scopeChecks: scope,
       topRuns: [...runs].sort(desc).slice(0, 10).map(brief),
       oldRows: runs.filter((r) => r.model === undefined).length,
+      // The estimated cost of the calls to X of each account in the current UTC month (§A.7). It is
+      // kept apart from the cost of the model: X bills the developer app of the account, not the plan.
+      x: h.x.integration.manager.list().flatMap((s) => {
+        if (!s.ok) return [];
+        const u = xUsageSummary(h, s.account);
+        return [{ account: s.name, username: s.account.username, month: u.month, estimateUsd: u.estimateUsd, limitUsd: u.limitUsd, reached: u.reached, byUser: u.byUser.map((b) => ({ name: b.name, usd: b.usd })) }];
+      }),
     });
   };
 

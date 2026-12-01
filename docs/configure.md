@@ -313,6 +313,95 @@ Each account is a file in `library/integrations/google/` in the root folder. A m
 
 `mission-agent secret list` and the Credentials card on the page Integrations list the Keychain items of each account, its refresh token and its client secret, with whether a value is present. They never show a value. Only the sign-in writes the refresh token.
 
+## Connect an X account
+
+An X account gives your missions a tool for posts and two triggers: one for new mentions, and one for new posts that match a search. Only posts are built: no direct messages, no images or videos, no quote posts and no follows. You can connect several accounts. Only you can do this, in person, on the page Library, Integrations, in the Settings page. No model can connect, change or remove an account.
+
+The agent uses a developer app of your own at X. X bills that app for each call, so set a spending limit (below). These steps follow the documentation of X. They have not been tried with a real X account by the author of this version.
+
+### Create the developer app
+
+1. Sign in to the developer console of X with the X account that you want to connect, and buy credits if your plan needs them.
+2. Open the app, or create one. Open its "User authentication settings" and press "Set up".
+3. Choose the app permissions: "Read" for the level Read only, or "Read and write" for the level Read and write.
+4. Choose the type of app:
+   - "Web App, Automated App or Bot": X gives a client id and a client secret.
+   - "Native App": X gives a client id and no secret.
+5. In "Callback URI / Redirect URL", enter the return address of the agent exactly, with the slash at the end: `http://127.0.0.1:<port>/`. The Settings page shows this address, with its port, in the form of a new account. Fill "Website URL" with any address of yours; X needs one.
+6. Save. On the page "Keys and tokens" of the app, copy the "OAuth 2.0 Client ID", and the "Client Secret" when there is one. Do not use the API key and secret: they are for another kind of sign-in.
+
+The agent keeps its port across restarts. When another program holds that port at a start, the agent takes another one, and its return address changes. The form then shows the new address: add it to the app at X too.
+
+### Add the account
+
+1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`.
+2. On the page Library, Integrations, press "+ New" on the card X accounts.
+3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `news`. Its tool will be `tool:x_posts_news`.
+4. Paste the client id, and the client secret when the app has one. The secret goes to the macOS Keychain.
+5. Choose the level:
+   - Read only: search and read posts, profiles, the mentions, the home timeline and the bookmarks. It asks X for `tweet.read users.read like.read bookmark.read offline.access`.
+   - Read and write: also post, reply, delete a post of this account, like, repost and bookmark. It also asks for `tweet.write like.write bookmark.write`.
+6. Tick "This account can post long texts" only for an account with X Premium. Without it, the agent refuses a post of more than 280 characters.
+7. Set the spending limit in dollars a month. The default is 5.00. 0 means that no call that costs is made.
+8. Set the minutes between two checks of the triggers, from 1 to 1,440. The default is 15. Each post that a check returns costs a read.
+9. Leave "I own the developer app" on when the app belongs to this X account. X then charges less for reading its own mentions, posts and bookmarks.
+10. Save, then press "Sign in". The browser opens the sign-in page of X. Allow the access. X sends the browser back to the agent, and the page of the account opens with your user name.
+
+The sign-in stores a refresh token in the Keychain, as `credential:x_news.refresh_token`. No file holds a token. If the sign-in fails at its last step, check the client secret (a Web App or a bot needs it, a Native App has none) and the return address in the app at X.
+
+### The spending limit and the prices
+
+X charges for what the agent reads and writes. The agent counts it for each account, each mission and each month (UTC), and multiplies by a price table. The result is an estimate. The developer console of X shows the real amount. These are the default prices, the prices of X on 2026-11-30:
+
+| What                             | Price  |
+| -------------------------------- | ------ |
+| A post read                      | $0.005 |
+| A user read                      | $0.010 |
+| An own item read (mentions, own posts, bookmarks), when you own the app | $0.001 |
+| A post created                   | $0.015 |
+| A post created with a link       | $0.200 |
+| Another change (like, repost, bookmark, delete, and their undoing) | $0.015 |
+
+X sets these prices and can change them. You can change the table on the page of each account, in its tab Edit. X counts a post or a user read twice on the same day (UTC) once. The agent does the same while it runs, so after a restart its estimate can be a little higher than the bill. An author that comes with a post counts as a user read.
+
+The developer console of X has a spending limit of its own, per billing cycle, which X enforces. Set it too: the limit of the agent works from its own estimate, which can differ from the bill.
+
+When a call would pass the limit, the agent makes no call and tells you once in the month. A read near the limit asks X for fewer posts. The tab Overview of the account shows the counts of the month, the estimate by mission and the limit. The Cost center shows the same estimate, apart from the cost of the model.
+
+### Give a mission access
+
+The tool appears in the Tools list, under Integrations, and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+
+The tool reads with `search`, `get_post`, `get_user`, `user_posts`, `mentions`, `home_timeline` and `bookmarks`. With Read and write, it also has `post`, `reply`, `delete_post`, `like`, `unlike`, `repost`, `undo_repost`, `bookmark` and `remove_bookmark`. `delete_post` deletes only a post of this account.
+
+Posts are written by other people, and can try to mislead the model. The tool marks their text as data from X, but that does not make it safe. A post, a reply, a like and a repost are public at once. Keep them on Ask: the approval shows the account, the whole text, its length, the post that a reply answers, and the estimated cost. A post with a link says that X charges $0.20 for it instead of $0.015.
+
+### Start a mission when a post arrives
+
+```yaml
+triggers:
+  - use: trigger:x.mention        # a new post that mentions the account
+    account: news
+    from: [somebody, "@other"]    # optional, user names
+    text_contains: help           # optional
+  - use: trigger:x.post           # a new post that matches a recent search
+    account: news
+    query: "from:somebody -is:retweet"
+    text_contains: launch         # optional
+```
+
+The mission must have the tool of the account with `get_post` on. The run receives the post id, the author's user name and id, the text, the time, and the id of the post that it replies to. At its first start, a trigger delivers no post that was there before. After a restart it goes on from the last post that it saw. One check delivers at most 50 posts, and the mission gets a notice when it skipped some. Missions with the same query on one account share one check. A post that the mission made with its own tool does not start it. Other missions still get it.
+
+### Sign in again, change, disconnect
+
+- When the page says that the sign-in ended, press "Sign in again". The settings and the access of the missions stay. Until then, the tool refuses every call, and the triggers do not check. The agent tells you once.
+- A lower level removes the access of the missions to the operations that go. The page asks first. A higher level takes effect after you sign in again.
+- Disconnect asks you to type the name of the account. The page names the missions that use it, and can remove the account from them. The agent asks X to revoke its access, then deletes the token and the client secret from the Keychain and the file of the account. If X does not confirm the revoke, remove the access of the app in the settings of your X account, under connected apps.
+
+Each account is a file in `library/integrations/x/` in the root folder. A mission that you share names the X accounts it uses, but never holds one. When you add such a mission, the page asks which X account here takes the place of each one, or none.
+
+`mission-agent secret list` and the Credentials card list the Keychain items of each account, with whether a value is present, never a value.
+
 ## Missions
 
 A new agent has three missions: the chat mission, the general agent and the mission admin. You get more in three ways:

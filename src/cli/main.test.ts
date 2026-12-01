@@ -7,6 +7,8 @@ import { createHarness, type Harness, type HarnessOptions } from '../harness/ind
 import { scriptedQuery, simpleAnswers } from '../harness/test-helpers.js';
 import { clientSecretId, refreshTokenId, writeAccount } from '../integrations/google/accounts.js';
 import { accountOf } from '../integrations/google/test-helpers.js';
+import { writeXAccount, xClientSecretId, xRefreshTokenId } from '../integrations/x/accounts.js';
+import { xAccountOf } from '../integrations/x/test-helpers.js';
 import { pathsFor } from '../paths.js';
 import { createMemorySecretStore, MODEL_API_KEY, TELEGRAM_BOT_TOKEN } from '../secrets/index.js';
 import type { SecretStore } from '../types.js';
@@ -222,6 +224,22 @@ describe('secret', () => {
     expect(list.out).not.toContain(clientSecretId('home'));
     expect(list.out).not.toContain('refresh-token-value-123');
     expect(list.out).not.toContain('client-secret-value-456');
+  });
+
+  it('lists the Keychain items of the X accounts the same way (§A.7)', async () => {
+    await run(['init', '--name', 'Ada', '--login', 'api_key', '--root', root]);
+    writeXAccount(pathsFor(root), xAccountOf('news'));
+    writeXAccount(pathsFor(root), xAccountOf('bot', { clientId: 'web-client' }));
+    await secrets.set(xRefreshTokenId('news'), 'x-refresh-token-value-123');
+    await secrets.set(xClientSecretId('bot'), 'x-client-secret-value-456');
+    const list = await run(['secret', 'list', '--root', root]);
+    expect(list.code).toBe(0);
+    expect(list.out).toContain('The Keychain items of the X accounts.');
+    expect(list.out).toMatch(/credential:x_news\.refresh_token +present/);
+    expect(list.out).toMatch(/credential:x_bot\.refresh_token +missing: sign in on the page of the account/);
+    expect(list.out).toMatch(/credential:x_bot\.client_secret +present/);
+    expect(list.out).not.toContain('x-refresh-token-value-123');
+    expect(list.out).not.toContain('x-client-secret-value-456');
   });
 
   it('refuses a wrong id with a plain message', async () => {

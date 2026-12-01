@@ -164,6 +164,20 @@ export const SETTINGS_RECORDS_JS = `'use strict';
         ]);
       })),
     ]));
+    // The X accounts (§A.7): an estimate of what X bills the developer app of each account, apart from the model cost.
+    if (d.x && d.x.length > 0) {
+      out.push(card('cost-x', 'X accounts, this month (UTC)', [
+        el('p', { className: 'help', text: 'What X bills the developer app of each account is not part of the figures above. The agent counts the posts and users it reads and the posts it creates, and multiplies by the prices on the page of the account: this is an estimate. The developer console of X shows the real amount.' }),
+        table([{ text: 'Account' }, { text: 'By mission' }, { text: 'Limit', num: true }, { text: 'Estimate', num: true }], d.x.map(function (a) {
+          return el('tr', null, [
+            td(shell.link('/settings/library/integrations/x/' + a.account, a.account + (a.username ? ' (@' + a.username + ')' : ''))),
+            td(a.byUser.length === 0 ? 'nothing yet' : a.byUser.map(function (b) { return b.name + ' ' + MA.usd(b.usd); }).join(', ')),
+            td(MA.usd(a.limitUsd), 'num'),
+            td(MA.usd(a.estimateUsd) + (a.reached ? ' (limit reached)' : ''), 'num'),
+          ]);
+        })),
+      ]));
+    }
     out.push(card('cost-not-counted', 'What these figures leave out', [
       el('ul', { className: 'facts' }, [
         el('li', { text: 'A model call that ends before its result arrives has no cost from the SDK, so it counts as 0. This happens when you stop a run, at the time limit, and when a scope check takes too long.' }),

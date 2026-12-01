@@ -537,6 +537,35 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     };
   }
 
+  /**
+   * The X accounts of a shared mission (§A.7), the same way as the Google accounts: for each account
+   * that the mission names, the user picks an X account of this agent, or none.
+   */
+  function importXAccounts(p) {
+    const g = p.xAccounts || { inFile: [], here: [] };
+    if (g.inFile.length === 0) return { node: null, chosen: function () { return ''; } };
+    const selects = g.inFile.map(function (a, i) {
+      const select = el('select', { id: 'import-x-account-' + i }, [el('option', { value: '', text: 'None: leave out its tool and its subscriptions', selected: true })].concat(g.here.map(function (x) {
+        const level = (x.services || []).map(function (s) { return s.level === 'read' ? 'read only' : 'read and write'; }).join(', ');
+        return el('option', { value: x.name, text: x.name + (x.address ? ' (' + x.address + ')' : '') + (level ? ': ' + level : '') });
+      })));
+      const tools = (a.tools || []).length > 0 ? 'the tool ' + a.tools.join(', ') : null;
+      const uses = [tools, a.triggers > 0 ? a.triggers + ' subscription(s) to its triggers' : null].filter(function (x) { return x !== null; }).join(' and ');
+      return { name: a.name, select: select, node: el('div', { className: 'field' }, [
+        el('label', { htmlFor: select.id, text: 'The X account ' + a.name + ' of the file, used by ' + uses }),
+        select,
+      ]) };
+    });
+    return {
+      node: el('div', null, [
+        el('h3', { text: 'X accounts' }),
+        el('p', { className: 'help', text: 'The mission uses X accounts by their name on the agent it came from. Pick an X account of this agent for each one, or none. A gate of an operation that the chosen account does not have, such as post on a read-only account, is left out.' }),
+        g.here.length === 0 ? el('p', { className: 'muted', text: 'This agent has no signed-in X account with a level other than Off. Connect one in Library, Integrations, then add the mission again, or add it without.' }) : null,
+      ].concat(selects.map(function (x) { return x.node; }))),
+      chosen: function () { return selects.map(function (x) { return x.name + ':' + x.select.value; }).join(','); },
+    };
+  }
+
   /** Add a mission from a shared file. The page shows what is in it before anything is written. */
   function importCard(limits) {
     const input = el('input', { id: 'import-file', type: 'file' });
@@ -570,6 +599,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       const toolsBox = el('div');
       const access = importAccess(p, function () { return !!(layers.boxes.tools && layers.boxes.tools.checked); });
       const accounts = importAccounts(p);
+      const xAccounts = importXAccounts(p);
       const skillAccess = importSkills(p, function () { return !!(layers.boxes['library-skills'] && layers.boxes['library-skills'].checked); });
       if (layers.boxes['library-skills']) layers.boxes['library-skills'].addEventListener('change', skillAccess.draw);
       function drawToolsPart() {
@@ -583,7 +613,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         add.disabled = true;
         const take = layers.chosen();
         const confirmTools = take.indexOf('tools') === -1 ? '' : toolInputs.map(function (t) { return t.input.value.trim(); }).join(',');
-        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools) + '&access=' + encodeURIComponent(access.ticked().join(',')) + '&skills=' + encodeURIComponent(skillAccess.ticked().join(',')) + '&accounts=' + encodeURIComponent(accounts.chosen());
+        const q = '?name=' + encodeURIComponent(name.value.trim()) + '&layers=' + encodeURIComponent(take.join(',')) + '&confirmTools=' + encodeURIComponent(confirmTools) + '&access=' + encodeURIComponent(access.ticked().join(',')) + '&skills=' + encodeURIComponent(skillAccess.ticked().join(',')) + '&accounts=' + encodeURIComponent(accounts.chosen()) + '&xAccounts=' + encodeURIComponent(xAccounts.chosen());
         const r = await MA.sendFile('/api/settings/missions/import' + q, file);
         add.disabled = false;
         if (!r.ok) {
@@ -615,6 +645,7 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         el('h3', { text: 'What to add' }),
         layers.node,
         accounts.node,
+        xAccounts.node,
         access.node,
         skillAccess.node,
         p.idTaken ? el('p', { className: 'help', text: 'This agent already has a mission with the id of the file, so the new mission gets a new id. Nothing is replaced.' }) : null,

@@ -94,7 +94,7 @@ function subscribers(h: Harness, name: string, sts: readonly ServiceTool[] = SER
 }
 
 /** Removes the subscriptions of one account to these triggers from a manifest file that does not load. */
-function removeTriggersFromFile(file: string, account: string, triggerIds: readonly string[]): boolean {
+export function removeTriggersFromFile(file: string, account: string, triggerIds: readonly string[]): boolean {
   const doc = YAML.parseDocument(readFileSync(file, 'utf8'));
   const triggers = YAML.isMap(doc.contents) ? doc.contents.get('triggers', true) : undefined;
   if (!YAML.isSeq(triggers)) return false;
@@ -246,6 +246,26 @@ async function dropChangeAccess(h: Harness, a: GoogleAccount, st: ServiceTool): 
   }
   if (done.length > 0) await h.missions.changed().catch(() => undefined);
   return { done, problems };
+}
+
+/**
+ * Finishes a sign-in with Google that came back to the root of this server (§A.6). The shared
+ * route at the root (sign-in-return.ts) calls it for a state that no other integration knows.
+ */
+export async function finishGoogleSignIn(h: Harness, req: RouteRequest, location: (to: string) => void): Promise<void> {
+  const r = await h.google.integration.manager.finishSignIn(req.query);
+  if (r.account !== undefined) {
+    h.recordChange({
+      source: 'settings',
+      section: 'integrations',
+      action: r.ok ? 'google-sign-in' : 'google-sign-in-failed',
+      target: accountTarget(r.account),
+      summary: r.ok ? `Signed in the Google account ${r.account}.` : `The sign-in of the Google account ${r.account} failed: ${h.redact(r.text)}`,
+    });
+    return location(accountPagePath(r.account));
+  }
+  // A sign-in that is not known here. The page of the accounts says why.
+  location(`/settings/library/integrations?google=${encodeURIComponent('unknown')}`);
 }
 
 export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): PageRoute[] {
@@ -439,23 +459,6 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
     } catch (err) {
       fail(res, 409, errorText(err));
     }
-  };
-
-  /** The return address of the sign-in: the root of this server. Google sends the browser here. */
-  const getRoot: RouteHandler = async (req, res) => {
-    const location = (to: string) => {
-      res.raw.setHeader('Location', to);
-      res.raw.writeHead(303, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.raw.end('See other');
-    };
-    if (!req.query.has('state') && !req.query.has('code') && !req.query.has('error')) return location('/settings');
-    const r = await g().finishSignIn(req.query);
-    if (r.account !== undefined) {
-      record(r.ok ? 'google-sign-in' : 'google-sign-in-failed', accountTarget(r.account), r.ok ? `Signed in the Google account ${r.account}.` : `The sign-in of the Google account ${r.account} failed: ${h.redact(r.text)}`);
-      return location(accountPagePath(r.account));
-    }
-    // A sign-in that is not known here. The page of the accounts says why.
-    location(`/settings/library/integrations?google=${encodeURIComponent('unknown')}`);
   };
 
   const postEdit: RouteHandler = async (req, res) => {
@@ -693,7 +696,6 @@ export function googleRoutes(h: Harness, options: GoogleRoutesOptions = {}): Pag
   };
 
   return [
-    { method: 'GET', path: '/', handler: getRoot },
     { method: 'GET', path: '/api/settings/google', handler: getList },
     { method: 'POST', path: '/api/settings/google/new', handler: postNew },
     { method: 'GET', path: '/api/settings/google/:name', handler: getOne },

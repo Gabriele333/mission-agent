@@ -101,6 +101,7 @@ import {
   type TriggerEvent,
 } from '../types.js';
 import { calendarPositionKey, CALENDAR_CHANGED_TRIGGER_ID, createGoogleCall, createGoogleIntegration, DRIVE_CHANGED_TRIGGER_ID, drivePositionKey, GMAIL_TRIGGER_ID, positionKey, type GoogleIntegration } from '../integrations/google/index.js';
+import { createXCall, createXIntegration, xPositionKey, X_MENTION_TRIGGER_ID, X_POST_TRIGGER_ID, type XIntegration } from '../integrations/x/index.js';
 import { approvalDetails } from './approval-details.js';
 import { moveToLibrary, type LibraryClash, type LibraryMove } from './library-move.js';
 import { oweSkillsToManifests, owedSkillsFile, validLibrarySkillNames } from '../skills/index.js';
@@ -158,6 +159,8 @@ export interface HarnessOptions {
   telegramFetch?: FetchFn;
   /** Replaces `fetch` for every request to Google (§A.6). For tests. */
   googleFetch?: FetchFn;
+  /** Replaces `fetch` for every request to X (§A.7). For tests. */
+  xFetch?: FetchFn;
   /**
    * Looks for a newer release (chapter 7.4). Without it the harness never looks. The command
    * line program sets it, so a harness built in a test contacts nothing.
@@ -296,6 +299,16 @@ export interface Harness {
     /** Forgets the saved positions of the triggers of an account (mailbox and calendars), after it was disconnected. */
     forget(name: string): void;
   };
+  /** The X accounts that the user connected, with their tool, triggers and spending counter (§A.7). Only the Settings page changes them. */
+  x: {
+    integration: XIntegration;
+    /** Reads the account files again and applies them at once, as `google.reload` does. */
+    reload(): Promise<void>;
+    /** The port of the local server now, for the return address of a sign-in. */
+    port(): number | undefined;
+    /** Forgets the saved positions of the triggers of an account, with the queries of its post subscriptions, after it was disconnected. */
+    forget(name: string, queries: readonly string[]): void;
+  };
   /** The MCP servers that the user connected (§A.5). Only the Settings page changes them. */
   mcp: {
     /** The connections in the catalog, and the files that are not, as the harness last read them. */
@@ -427,10 +440,14 @@ export function createHarness(options: HarnessOptions): Harness {
   const cache = createSecretCache(secretStore);
   /** Set below. Its tokens are in memory only, and the redactor knows each of them (§A.6). */
   let google: GoogleIntegration | undefined;
+  /** Set below, like the Google accounts (§A.7). */
+  let xAccounts: XIntegration | undefined;
   const redactor = createRedactor(() => {
     const values = cache.valuesForRedaction();
-    if (google === undefined) return values;
-    for (const [value, id] of google.manager.forRedaction()) if (!values.has(value)) values.set(value, id);
+    for (const source of [google?.manager, xAccounts?.manager]) {
+      if (source === undefined) continue;
+      for (const [value, id] of source.forRedaction()) if (!values.has(value)) values.set(value, id);
+    }
     return values;
   });
   /** The redacted text. If the redactor fails, nothing of the text is kept. */
@@ -479,10 +496,44 @@ export function createHarness(options: HarnessOptions): Harness {
     settingsOf: (missionId, toolId) => registry.get(missionId)?.toolSettings?.[toolId],
   });
   const googleIntegration: GoogleIntegration = google;
+
+  // ------------------------------------------------------------ X accounts (§A.7)
+
+  xAccounts = createXIntegration({
+    paths,
+    secrets: {
+      // Through the cache, so the redactor knows each value that was read.
+      async get(id) {
+        await cache.refresh(id);
+        return cache.get(id);
+      },
+      async set(id, value) {
+        await secretStore.set(id, value);
+        await cache.refresh(id);
+      },
+      async delete(id) {
+        const had = await secretStore.delete(id);
+        await cache.refresh(id);
+        return had;
+      },
+    },
+    // The counts of the spending counter are in the `state` table: no change of the database schema.
+    usage: { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v) },
+    call: createXCall({ redact: (t) => safeRedact(t), ...(options.xFetch !== undefined ? { fetchFn: options.xFetch } : {}) }),
+    now,
+    log,
+    notifyUser: (text) => {
+      log(text);
+      tellUser?.(text);
+    },
+    changed: () => reloadX(),
+    redact: (t) => safeRedact(t),
+  });
+  const xIntegration: XIntegration = xAccounts;
   /** The saved values of a trigger are in the `state` table under this prefix (§B.2). */
   const TRIGGER_POSITION_PREFIX = 'trigger_position|';
 
-  const triggerDefs = [cronTrigger, chatTrigger, ...googleIntegration.triggers];
+  const triggerDefs = [cronTrigger, chatTrigger, ...googleIntegration.triggers, ...xIntegration.triggers];
   // `catalog` is read only when a tool runs, after the catalog below exists.
   let tools: ToolCatalog | undefined;
   const builtinDefs = builtinTools({
@@ -507,7 +558,7 @@ export function createHarness(options: HarnessOptions): Harness {
   const codeCatalog = createCodeCatalog(
     toolCatalog,
     triggerCatalog,
-    (id) => ownToolProblem(paths, ownTools, id) ?? googleIntegration.toolProblem(id) ?? connectionProblem(mcpState.broken, id),
+    (id) => ownToolProblem(paths, ownTools, id) ?? googleIntegration.toolProblem(id) ?? xIntegration.toolProblem(id) ?? connectionProblem(mcpState.broken, id),
   );
   const sources: CredentialSources = { tools: toolCatalog, triggers: triggerCatalog };
   /** The dispatcher, once it exists. Its order decides when a mission's folder may move (§A.4). */
@@ -660,7 +711,7 @@ export function createHarness(options: HarnessOptions): Harness {
           hasSecret: async (id) => cache.get(id) !== undefined || (await secretStore.has(id)),
           operationsOf: (toolId) => toolCatalog.get(toolId)?.operations,
           librarySkills: () => validLibrarySkillNames(paths),
-          toolDetails: (r) => googleIntegration.approvalDetails(r),
+          toolDetails: async (r) => (await googleIntegration.approvalDetails(r)) ?? (await xIntegration.approvalDetails(r)),
           settingsSpec: (toolId) => toolCatalog.get(toolId)?.settings,
         });
       } catch (err) {
@@ -1069,6 +1120,13 @@ export function createHarness(options: HarnessOptions): Harness {
       log(`The tools of the Google accounts could not be built: ${errorText(err)}`);
     }
     try {
+      const xs = xIntegration.toolDefinitions(new Set(base.flatMap((d) => (d.id === undefined ? [] : [d.id]))));
+      for (const [id, reason] of xs.clashes) log(`Left out the X tool ${id}: ${reason}`);
+      base = [...base, ...xs.defs];
+    } catch (err) {
+      log(`The tools of the X accounts could not be built: ${errorText(err)}`);
+    }
+    try {
       const result = catalogWithConnections(base, readConnections(paths), mcpOptions);
       toolCatalog.replace(result.catalog);
       mcpState = { connections: result.connections, broken: result.broken };
@@ -1081,6 +1139,13 @@ export function createHarness(options: HarnessOptions): Harness {
   /** Reads the Google accounts again and applies them, as a change of a connection does (§A.6). */
   async function reloadGoogle(): Promise<void> {
     await googleIntegration.manager.reload();
+    await reloadMcp();
+    await scheduler?.refresh();
+  }
+
+  /** Reads the X accounts again and applies them, as a change of a connection does (§A.7). */
+  async function reloadX(): Promise<void> {
+    await xIntegration.manager.reload();
     await reloadMcp();
     await scheduler?.refresh();
   }
@@ -1472,6 +1537,7 @@ export function createHarness(options: HarnessOptions): Harness {
     // The folders of an earlier version move to library/ before the own tools and the connections are read (§E.2.3).
     moveLibrary();
     await googleIntegration.manager.reload().catch((err: unknown) => log(`The Google accounts could not be read: ${errorText(err)}`));
+    await xIntegration.manager.reload().catch((err: unknown) => log(`The X accounts could not be read: ${errorText(err)}`));
     await loadOwn();
     registry.reload();
     known = snapshot(registry.list());
@@ -1868,6 +1934,19 @@ export function createHarness(options: HarnessOptions): Harness {
           googleIntegration.forgetFolders(name);
         } catch (err) {
           log(`The saved point of the Google account ${name} could not be removed: ${errorText(err)}`);
+        }
+      },
+    },
+    x: {
+      integration: xIntegration,
+      reload: () => reloadX(),
+      port: () => server.port,
+      forget: (name, queries) => {
+        try {
+          store.deleteState(`${TRIGGER_POSITION_PREFIX}${X_MENTION_TRIGGER_ID}|${xPositionKey('mention', name)}`);
+          for (const q of queries) store.deleteState(`${TRIGGER_POSITION_PREFIX}${X_POST_TRIGGER_ID}|${xPositionKey('post', name, q)}`);
+        } catch (err) {
+          log(`The saved positions of the X account ${name} could not be removed: ${errorText(err)}`);
         }
       },
     },

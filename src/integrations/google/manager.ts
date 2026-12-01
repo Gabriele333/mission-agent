@@ -13,7 +13,8 @@ import {
 } from './accounts.js';
 import { CALENDAR_BASE, DRIVE_BASE, GMAIL_BASE, GoogleError, REVOKE_URL, TOKEN_URL, type GoogleCall, type GoogleRequest } from './api.js';
 import { CALENDAR_READONLY_SCOPE, CALENDAR_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, missingScopes, scopeName, scopesFor, SERVICES } from './services.js';
-import { authorizationUrl, createPkce, createState, SIGN_IN_WINDOW_MS } from './signin.js';
+import { createPendingSignIns } from '../oauth.js';
+import { authorizationUrl, SIGN_IN_WINDOW_MS } from './signin.js';
 
 /**
  * The Google accounts of the harness while it runs (§A.6): the account files, the sign-in, the
@@ -102,14 +103,8 @@ export interface GoogleManager {
   disconnect(name: string): Promise<{ revokeError: string | null }>;
   /** Every token value that this module holds or held, by the label that the redactor writes. */
   forRedaction(): Map<string, string>;
-}
-
-interface Pending {
-  account: string;
-  verifier: string;
-  redirectUri: string;
-  scopes: string[];
-  createdAt: number;
+  /** Whether a state of the return address belongs to a sign-in that this manager started (§A.7). */
+  knowsState(state: string): boolean;
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -123,7 +118,7 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
   const access = new Map<string, { token: string; expiresAt: number }>();
   /** Token values that are no longer used, kept for the redactor: a run may still print one. */
   const retired = new Map<string, string>();
-  const pending = new Map<string, Pending>();
+  const pending = createPendingSignIns<{ scopes: string[] }>(bytes);
   const renewing = new Map<string, Promise<string>>();
   const results = new Map<string, SignInResult>();
 
@@ -259,10 +254,7 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
     const scopes = scopesFor(a.services, a.push.enabled);
     if (scopes.length === 0) throw new Error('Every service of the account is off, so there is nothing to sign in for.');
     // Old sign-ins of this account end: only the newest one can be finished.
-    for (const [k, p] of pending) if (p.account === name || now().getTime() - p.createdAt > SIGN_IN_WINDOW_MS) pending.delete(k);
-    const pkce = createPkce(bytes);
-    const st = createState(bytes);
-    pending.set(st, { account: name, verifier: pkce.verifier, redirectUri, scopes, createdAt: now().getTime() });
+    const { state: st, pkce } = pending.begin(name, redirectUri, { scopes }, now().getTime());
     const url = authorizationUrl({ clientId: a.clientId, redirectUri, scopes, state: st, challenge: pkce.challenge, ...(a.address !== null ? { loginHint: a.address } : {}) });
     return { url, scopes };
   }
@@ -275,14 +267,14 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
 
   async function finishSignIn(query: URLSearchParams): Promise<SignInResult> {
     const st = query.get('state') ?? '';
-    const p = pending.get(st);
-    if (p === undefined) {
+    // A started sign-in can be finished once, whatever happens next.
+    const taken = pending.take(st, now().getTime());
+    if (taken.kind === 'unknown') {
       return result(undefined, false, 'This sign-in is not known here: it was used already, it was replaced by a newer one, or it was not started on this agent. Start the sign-in again on the page of the account.');
     }
-    // A started sign-in can be finished once, whatever happens next.
-    pending.delete(st);
+    const p = { ...taken.entry, scopes: taken.entry.data.scopes };
     const name = p.account;
-    if (now().getTime() - p.createdAt > SIGN_IN_WINDOW_MS) {
+    if (taken.kind === 'expired') {
       return result(name, false, `The sign-in is older than ${SIGN_IN_WINDOW_MS / 60_000} minutes. Start it again.`);
     }
     const error = query.get('error');
@@ -393,7 +385,7 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
     retire(access.get(name)?.token, accessTokenLabel(name));
     access.delete(name);
     refreshTokens.delete(name);
-    for (const [k, p] of pending) if (p.account === name) pending.delete(k);
+    pending.dropAccount(name);
     results.delete(name);
     for (const id of [refreshTokenId(name), clientSecretId(name)]) {
       try {
@@ -410,7 +402,7 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
     const map = new Map(retired);
     for (const [name, v] of refreshTokens) map.set(v, refreshTokenId(name));
     for (const [name, v] of access) map.set(v.token, accessTokenLabel(name));
-    for (const p of pending.values()) map.set(p.verifier, `credential:google_${p.account}.sign_in_verifier`);
+    for (const p of pending.verifiers()) map.set(p.verifier, `credential:google_${p.account}.sign_in_verifier`);
     return map;
   }
 
@@ -427,5 +419,6 @@ export function createGoogleManager(deps: GoogleManagerDeps): GoogleManager {
     lastSignIn: (name) => (isAccountName(name) ? results.get(name) : undefined),
     disconnect,
     forRedaction,
+    knowsState: (state) => pending.knows(state, now().getTime()),
   };
 }
