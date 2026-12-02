@@ -35,10 +35,10 @@ import type { RouteHandler, RouteRequest, RouteResponse } from '../server/index.
 import { isToolName, toolFolderNames } from '../tools/own/index.js';
 import type { ToolOperation } from '../types.js';
 import { bodyObject, errorText, fail } from './http.js';
-import { removeTriggersFromFile } from './settings-google.js';
 import type { PageRoute } from './setup-routes.js';
 import { operationsOf } from './tool-access.js';
-import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile } from './tool-missions.js';
+import { accessListing, missionsListing, missionsWithAccess } from './tool-missions.js';
+import { unlistXAccount } from './access-holders.js';
 
 /**
  * The routes of the X (Twitter) accounts in Library, Integrations of the Settings page (§A.7). The
@@ -89,6 +89,7 @@ function queriesOf(h: Harness, name: string): string[] {
  * from every manifest that has them. With `onlyChanging`, only the gates of the changing operations go.
  */
 async function unlistAccount(h: Harness, a: XAccount, onlyChanging = false): Promise<{ done: string[]; problems: string[] }> {
+  if (!onlyChanging) return unlistXAccount(h, a);
   const id = X_POSTS_TOOL.toolId(a.name);
   const own = opsOfTool(h, a);
   const catalog = operationsOf(h);
@@ -96,50 +97,22 @@ async function unlistAccount(h: Harness, a: XAccount, onlyChanging = false): Pro
   const changing = X_POSTS_TOOL.changeOperations.map((op) => X_POSTS_TOOL.action(a.name, op));
   const done: string[] = [];
   const problems: string[] = [];
-  const loadedIds = new Set<string>();
   for (const v of h.registry.list()) {
-    const listed = v.tools.includes(id);
-    const subscribed = v.triggers.some((t) => subscribesTo(t, a.name));
-    if (onlyChanging ? !(listed && v.gates.some((g) => changing.includes(g.for))) : !listed && !subscribed) continue;
-    loadedIds.add(v.id);
+    if (!(v.tools.includes(id) && v.gates.some((g) => changing.includes(g.for)))) continue;
     if (CODE_ONLY_SYSTEM_IDS.includes(v.id)) {
       problems.push(`${displayName(v)}: its manifest is part of the program.`);
       continue;
     }
     try {
       const base = convertLegacy(v, opsOf).manifest;
-      if (onlyChanging) {
-        const next = setToolAccess(base, id, opsOf, changing.filter((x) => own.some((o) => o.action === x)).map((action) => ({ action, state: 'off' as const })));
-        h.registry.edit(v.id, { tools: next.tools, gates: next.gates.filter((g) => !changing.includes(g.for)) }, { systemFile: true });
-        h.recordChange({ source: 'settings', section: 'integrations', action: 'access', target: v.id, summary: `Removed the access of ${displayName(v)} to the operations of ${id} that change something: the X account ${a.name} is now read only.` });
-      } else {
-        const next = listed ? setToolAccess(base, id, opsOf, actionsOf(own).map((action) => ({ action, state: 'off' as const }))) : base;
-        h.registry.edit(v.id, { tools: next.tools, gates: next.gates, triggers: v.triggers.filter((t) => !subscribesTo(t, a.name)) }, { systemFile: true });
-        h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: v.id, summary: `Removed ${listed ? id : 'no tool'}, the gates of its operations and the subscriptions to the X triggers of ${a.name} from ${displayName(v)}.` });
-      }
+      const next = setToolAccess(base, id, opsOf, changing.filter((x) => own.some((o) => o.action === x)).map((action) => ({ action, state: 'off' as const })));
+      h.registry.edit(v.id, { tools: next.tools, gates: next.gates.filter((g) => !changing.includes(g.for)) }, { systemFile: true });
+      h.recordChange({ source: 'settings', section: 'integrations', action: 'access', target: v.id, summary: `Removed the access of ${displayName(v)} to the operations of ${id} that change something: the X account ${a.name} is now read only.` });
       done.push(displayName(v));
     } catch (err) {
       const detail = (err as { problems?: string[] }).problems;
       problems.push(`${displayName(v)}: ${detail !== undefined ? detail.join(' ') : errorText(err)}`);
     }
-  }
-  if (!onlyChanging) {
-    // A manifest that does not load is edited as a file.
-    for (const m of manifestsOnDisk(h.paths)) {
-      if (loadedIds.has(m.id)) continue;
-      try {
-        let changed = false;
-        if (m.tools.includes(id) && removeToolFromFile(m.file, id, actionsOf(own), catalog)) changed = true;
-        if (existsSync(m.file) && removeTriggersFromFile(m.file, a.name, X_POSTS_TOOL.triggerIds)) changed = true;
-        if (changed) {
-          done.push(m.name);
-          h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: m.id, summary: `Removed the X tool of ${a.name} and the subscriptions to its triggers from the file of ${m.name}.` });
-        }
-      } catch (err) {
-        problems.push(`${m.name}: ${errorText(err)}`);
-      }
-    }
-    h.registry.reload();
   }
   if (done.length > 0) await h.missions.changed().catch(() => undefined);
   return { done, problems };

@@ -354,7 +354,7 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
       add.disabled = true;
       const x = await send('add', { folder: link.value.trim(), key: key.value.trim(), level: level.value }, function () { return null; });
       add.disabled = false;
-      if (x && x.data) { say('ok', 'The folder ' + x.data.folder.key + ' (' + x.data.folder.name + ') is added. No mission has it yet: give it to a mission in Access.'); redraw('edit'); }
+      if (x && x.data) { say('ok', 'The folder ' + x.data.folder.key + ' (' + x.data.folder.name + ') is added. No mission has it yet. Give it to a mission in the Access tab of that mission.'); redraw('edit'); }
     } } });
     return shell.card('google-folders', 'Folders of Google Drive', [
       rows.length === 0 ? el('p', { className: 'muted', text: 'No folder yet.' }) : ui().listTable([{ text: 'Key' }, { text: 'Folder in Drive' }, { text: 'Level' }, { menu: true }], rows),
@@ -388,26 +388,15 @@ export const SETTINGS_GOOGLE_JS = `'use strict';
         ]),
         t.service === 'drive' ? el('h3', { text: 'Folders' }) : null,
         t.service === 'drive' ? folderFacts(a) : null,
-      ], { info: 'The operations of the tool ' + t.id + '. Each one is Off for every mission until you set its access in Access. ' + help.ops });
+      ], { info: 'The operations of the tool ' + t.id + '. Each one is Off for every mission until you set it in the Access tab of a mission. ' + help.ops });
     }));
   }
 
-  function drawAccess(body, a, access, redraw) {
-    const on = a.tools.filter(function (t) { return t.level !== 'off'; });
-    if (on.length === 0) { MA.replace(body, shell.card('google-access', 'Access', [el('p', { className: 'muted', text: 'Every service is off for this account.' })])); return; }
-    MA.replace(body, on.map(function (t) {
-      if (!t.inCatalog) {
-        return shell.card('google-access-' + t.service, t.title, [el('p', { className: 'muted', text: 'The tool ' + t.id + ' exists after the first sign-in with ' + t.title + ' on. Sign in first.' })]);
-      }
-      return shell.card('google-access-' + t.service, t.title + ': ' + t.id, ui().accessPart({
-        prefix: 'google-access-' + t.service + '-',
-        tool: t.id.replace(/^tool:/, ''),
-        access: access[t.id],
-        done: function (kind, text, list) {
-          say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
-          redraw('access');
-        },
-      }), { info: ui().accessPartHelp(access[t.id]) });
+  function drawAccess(body, a) {
+    MA.replace(body, ui().holdersPart({
+      kind: 'google',
+      name: a.name,
+      prefix: 'google-access-',
     }));
   }
 

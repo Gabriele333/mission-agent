@@ -2154,162 +2154,155 @@ window.MAS = window.MAS || { sections: {} };
     return el('td', { className: 'menu-cell' }, menu || null);
   }
 
-  // ------------------------------------------------------------ the access of the missions to a tool (§D.3)
+  // ------------------------------------------------------------ missions with access and revoke (chapter 5.4, 5.5)
 
-  const ACCESS_WORDS = { off: 'Off', ask: 'Ask', allowed: 'Allowed' };
-
-  // The three shortcuts of a mission. Each gives the state of one operation.
-  const ACCESS_SHORTCUTS = [
-    ['All reads on', function (op) { return op.effect === 'read' ? 'allowed' : 'off'; }],
-    ['All on, changes ask', function (op) { return op.effect === 'read' ? 'allowed' : 'ask'; }],
-    ['All off', function () { return 'off'; }],
-  ];
+  const HOLDERS_INFO = 'Missions that hold any access to this item. Revoke removes every operation, folder and subscription for this item at once. Access is edited in the Access tab of each mission.';
 
   /**
-   * The Access part of the page of a tool or an MCP server (chapter 5.4, 5.5). One block for each
-   * mission, with Off, Ask or Allowed for each operation of the tool, and three shortcuts. An
-   * operation that always asks, such as a shell command, offers Off and Ask only. A block that the
-   * page cannot change is shown with the reason, and nothing in it can be chosen. "Save the access"
-   * sends one request for each mission that changed. Allowed for an operation that changes something
-   * asks first, in a dialog.
-   * o: { prefix, tool (the name in the address of the tool), access, done(kind, text, list) }.
+   * The "Missions with access" card for every Library page: Google account, X account, MCP server,
+   * own tool, built-in tool and skill. Lists every mission holding access, offers Revoke and Revoke
+   * all, and links to a mission's Access tab to give access.
+   * o: { kind, name, prefix }.
    */
-  const FOLDER_WORDS = { off: 'Off', read: 'Read', write: 'Read and write' };
+  function holdersPart(o) {
+    const host = el('div', { id: o.prefix + 'host' });
 
-  function accessPart(o) {
-    const a = o.access;
-    const result = el('div');
-    const blocks = a.missions.map(function (m, mi) {
-      const fixed = !a.ready || m.locked !== null;
-      const selects = m.operations.map(function (op, oi) {
-        const states = op.alwaysAsks ? ['off', 'ask'] : ['off', 'ask', 'allowed'];
-        const select = el('select', { id: o.prefix + mi + '-' + oi, disabled: fixed, attrs: { 'aria-label': 'Access of ' + m.name + ' to ' + op.label } },
-          states.map(function (st) { return el('option', { value: st, text: ACCESS_WORDS[st], selected: op.state === st }); }));
-        return { op: op, select: select };
-      });
-      const rows = selects.map(function (x) {
-        const op = x.op;
-        return el('tr', null, [
-          td(el('div', null, [el('strong', { text: op.label }), el('div', { className: 'muted small' }, el('code', { text: op.action }))])),
-          td(el('span', { className: 'badge' + (op.effect === 'change' ? ' warn' : ''), text: op.effect })),
-          td(el('div', null, [
-            x.select,
-            op.alwaysAsks ? el('div', { className: 'muted small', text: 'It always asks when it is on.' }) : null,
-            op.note ? el('div', { className: 'muted small cell-text', text: 'Note: ' + op.note }) : null,
-          ])),
-        ]);
-      });
-      const shortcuts = fixed ? null : el('div', { className: 'actions-quiet' }, ACCESS_SHORTCUTS.map(function (sc) {
-        return el('button', { type: 'button', className: 'secondary', text: sc[0], attrs: { 'aria-label': sc[0] + ' for ' + m.name }, on: { click: function () {
-          selects.forEach(function (x) {
-            const st = sc[1](x.op);
-            x.select.value = st === 'allowed' && x.op.alwaysAsks ? 'ask' : st;
-          });
-        } } });
-      }));
-      // The Folders block of a Drive tool (§A.6): Read and write only where the account allows it.
-      const folders = (m.folders || []).map(function (f, fi) {
-        const levels = f.allowed === 'write' ? ['off', 'read', 'write'] : f.allowed === 'read' ? ['off', 'read'] : ['off'];
-        if (levels.indexOf(f.mission) < 0) levels.push(f.mission);
-        const select = el('select', { id: o.prefix + mi + '-folder-' + fi, disabled: fixed, attrs: { 'aria-label': 'Level of ' + m.name + ' on the folder ' + f.key } },
-          levels.map(function (l) { return el('option', { value: l, text: FOLDER_WORDS[l], selected: f.mission === l }); }));
-        return { f: f, select: select };
-      });
-      const folderRows = folders.map(function (x) {
-        const f = x.f;
-        const note = f.allowed === 'off' ? 'The account no longer has this folder.' : f.why ? 'Now ' + FOLDER_WORDS[f.applies] + ': ' + f.why + '.' : '';
-        return el('tr', null, [
-          td(el('div', null, [el('strong', { text: f.key }), f.name ? el('div', { className: 'muted small cell-text', text: f.name }) : null])),
-          td(el('span', { className: 'cell-text', text: 'The account allows ' + FOLDER_WORDS[f.allowed] + '.' + (note ? ' ' + note : '') })),
-          td(x.select),
-        ]);
-      });
-      return {
-        m: m,
-        selects: selects,
-        folders: folders,
-        node: el('div', { className: 'gate-row', id: o.prefix + 'mission-' + mi }, [
-          el('div', { className: 'card-head' }, [el('h3', { text: m.name }), shortcuts]),
-          m.locked ? el('p', { className: 'help', text: m.locked + ' The page cannot change its access.' }) : null,
-          listTable([{ text: 'Operation' }, { text: 'Kind' }, { text: 'Access' }], rows),
-          m.folders ? el('div', { className: 'access-folders' }, [
-            el('h4', { text: 'Folders' }),
-            folderRows.length === 0 ? el('p', { className: 'muted', text: 'The account lists no folder. Add folders in Edit.' })
-              : listTable([{ text: 'Folder' }, { text: 'The account' }, { text: 'This mission' }], folderRows),
-          ]) : null,
-        ]),
-      };
-    });
-    const save = el('button', { type: 'button', text: 'Save the access', on: { click: async function () {
-      const lines = [];
-      const problems = [];
-      save.disabled = true;
-      for (const b of blocks) {
-        const changes = b.selects.filter(function (x) { return x.select.value !== x.op.state; }).map(function (x) { return { action: x.op.action, state: x.select.value }; });
-        if (changes.length === 0) continue;
-        const url = '/api/settings/tools/' + encodeURIComponent(o.tool) + '/access';
-        let r = await MA.api('POST', url, { missionId: b.m.id, changes: changes });
-        if (!r.ok && r.status === 409 && r.data && r.data.needsConfirm) {
-          const yes = await confirmDialog('Allow without asking?', [
-            el('p', { text: MA.errorText(r) }),
-            el('p', { className: 'help', text: 'Ask keeps your approval for each call. Choose Allowed only for a mission that you trust with these changes.' }),
-          ], 'Allow', true);
-          if (!yes) {
-            problems.push(b.m.name + ': not saved.');
-            continue;
-          }
-          r = await MA.api('POST', url, { missionId: b.m.id, changes: changes, confirmAllow: true });
-        }
-        if (!r.ok) {
-          const list = r.data && Array.isArray(r.data.problems) ? r.data.problems : [];
-          problems.push(MA.errorText(r) + (list.length > 0 ? ' ' + list.join(' ') : ''));
-          continue;
-        }
-        if (r.data.changes.length > 0) lines.push(b.m.name + ': ' + r.data.changes.join(', '));
-      }
-      // The folders after the operations: a mission has to have the tool before it gets folders.
-      for (const b of blocks) {
-        const wanted = {};
-        b.folders.forEach(function (x) { if (x.select.value !== x.f.mission) wanted[x.f.key] = x.select.value; });
-        if (Object.keys(wanted).length === 0) continue;
-        const r = await MA.api('POST', '/api/settings/tools/' + encodeURIComponent(o.tool) + '/folders', { missionId: b.m.id, folders: wanted });
-        if (!r.ok) {
-          const list = r.data && Array.isArray(r.data.problems) ? r.data.problems : [];
-          problems.push(MA.errorText(r) + (list.length > 0 ? ' ' + list.join(' ') : ''));
-          continue;
-        }
-        if (r.data.changes.length > 0) lines.push(b.m.name + ': ' + r.data.changes.join(', '));
-      }
-      save.disabled = false;
-      if (problems.length > 0) {
-        MA.replace(result, el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [
-          el('span', { text: lines.length > 0 ? 'Some access was saved, and some was not.' : 'The access was not saved.' }),
-          el('ul', null, problems.concat(lines.map(function (l) { return 'Saved. ' + l; })).map(function (t) { return el('li', { text: t }); })),
-        ]));
+    async function load(result) {
+      const r = await MA.api('GET', '/api/settings/access/holders/' + encodeURIComponent(o.kind) + '/' + encodeURIComponent(o.name));
+      if (!r.ok) {
+        MA.replace(host, card(o.prefix + 'card', 'Missions with access', [
+          el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }),
+        ], { info: HOLDERS_INFO }));
         return;
       }
-      o.done('ok', lines.length === 0 ? 'Nothing changed.' : 'The access is saved.', lines);
-    } } });
-    const anyOpen = a.ready && blocks.some(function (b) { return b.m.locked === null; });
-    return [
-      a.note ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, el('span', { text: a.note })) : null,
-      blocks.length === 0 ? el('p', { className: 'muted', text: 'No mission can be given this tool.' }) : blocks.map(function (b) { return b.node; }),
-      a.notLoaded.length > 0 ? el('p', { className: 'help', text: 'These missions list the tool, but they do not load, so their access is not shown here: ' + a.notLoaded.map(function (m) { return m.name; }).join(', ') + '.' }) : null,
-      result,
-      anyOpen ? el('div', { className: 'actions' }, save) : null,
-    ];
-  }
-
-  /** The explanation of accessPart, placed in the info control of the Access card head. */
-  function accessPartHelp(a) {
-    const items = [
-      el('p', { text: 'Each operation of the tool is Off, Ask or Allowed for each mission. Off: the mission cannot use it. Ask: each call waits for your approval. Allowed: it runs without asking. A mission has the tool when at least one operation is not Off. Every operation of a new tool starts Off.' }),
-      el('p', { text: 'Switching an operation off applies to its next call, also in a run in progress. A tool that a mission gets is there from its next run.' }),
-    ];
-    if (a && Array.isArray(a.missions) && a.missions.some(function (m) { return m.folders; })) {
-      items.push(el('p', { text: 'Folders: the tool reaches only the folders given to the mission, and what is inside them. Google gives the account access to the whole Drive: this limit is kept by this agent, on every call, not by Google. A change applies to the next call, also in a run in progress.' }));
+      renderHolders(r.data, result);
     }
-    return items;
+
+    async function runRevoke(body) {
+      const r = await MA.api('POST', '/api/settings/access/revoke', body);
+      if (!r.ok) {
+        return load({ kind: 'bad', text: MA.errorText(r), list: [] });
+      }
+      const done = Array.isArray(r.data.done) ? r.data.done : [];
+      const problems = Array.isArray(r.data.problems) ? r.data.problems : [];
+      const doneLines = done.map(function (d) { return d.summary || (d.name + ': revoked.'); });
+      if (problems.length > 0) {
+        const text = done.length > 0 ? 'Revoked for some missions, with problems.' : 'Access was not revoked.';
+        return load({ kind: 'bad', text: text, list: problems.concat(doneLines) });
+      }
+      if (done.length === 0) {
+        return load({ kind: 'ok', text: 'Nothing to revoke.', list: [] });
+      }
+      const text = done.length === 1 ? doneLines[0] : 'Revoked access for ' + done.length + ' missions.';
+      return load({ kind: 'ok', text: text, list: done.length === 1 ? [] : doneLines });
+    }
+
+    function missionAccessPath(missionId, openParam) {
+      return '/settings/missions/' + encodeURIComponent(missionId) + '/access?open=' + encodeURIComponent(openParam);
+    }
+
+    function renderHolders(data, result) {
+      const revocable = data.holders.filter(function (h) { return h.canRevoke; });
+      const revokeAllBtn = !data.canRevokeAll ? null : el('div', { className: 'holders-actions' }, el('button', {
+        id: o.prefix + 'revoke-all',
+        type: 'button',
+        className: 'secondary',
+        text: 'Revoke all',
+        on: { click: async function () {
+          const items = revocable.map(function (h) {
+            return el('li', { text: h.name + ': ' + (h.revokeDetails.length > 0 ? h.revokeDetails.join(', ') : h.lines.join(' ')) });
+          });
+          const yes = await confirmDialog('Revoke access for all missions?', [
+            el('p', { text: 'This removes access from these missions at once, including for runs in progress:' }),
+            el('ul', { className: 'facts' }, items),
+          ], 'Revoke all', true);
+          if (!yes) return;
+          await runRevoke({ kind: o.kind, name: o.name, all: true });
+        } },
+      }));
+
+      const rows = data.holders.map(function (h, idx) {
+        const link = navLink(missionAccessPath(h.id, data.openParam), h.name, 'strong-link');
+        const linesNode = el('div', { className: 'holders-lines' }, h.lines.map(function (line) {
+          return el('div', { className: h.loaded ? '' : 'muted', text: line });
+        }));
+        const actionNode = h.canRevoke
+          ? el('button', {
+              id: o.prefix + 'revoke-' + idx,
+              type: 'button',
+              className: 'secondary',
+              text: 'Revoke',
+              attrs: { 'aria-label': 'Revoke access of ' + h.name },
+              on: { click: async function () {
+                const details = h.revokeDetails.length > 0 ? h.revokeDetails : h.lines;
+                const yes = await confirmDialog('Revoke access of ' + h.name + '?', [
+                  el('p', { text: 'This removes the following from ' + h.name + '. It applies at once, including to a run in progress:' }),
+                  el('ul', { className: 'facts' }, details.map(function (d) { return el('li', { text: d }); })),
+                ], 'Revoke', true);
+                if (!yes) return;
+                await runRevoke({ kind: o.kind, name: o.name, missionId: h.id });
+              } },
+            })
+          : el('span', { className: 'muted small', text: h.lockedReason || 'Cannot be revoked here.' });
+        return el('tr', { id: o.prefix + 'row-' + idx }, [
+          td(link),
+          td(linesNode),
+          td(actionNode),
+        ]);
+      });
+
+      const listNode = rows.length === 0
+        ? el('p', { className: 'muted', text: 'No mission holds access.' })
+        : listTable([{ text: 'Mission' }, { text: 'Access' }, { text: 'Action' }], rows);
+
+      let giveControls;
+      if (data.candidates.length === 0) {
+        giveControls = el('p', { className: 'muted', text: 'No mission can be given this item.' });
+      } else {
+        const select = el('select', { id: o.prefix + 'give-mission', attrs: { 'aria-label': 'Mission to give access' } },
+          data.candidates.map(function (c, i) { return el('option', { value: c.id, text: c.name, selected: i === 0 }); }));
+        const openLink = el('a', {
+          id: o.prefix + 'give-open',
+          className: 'button secondary',
+          href: missionAccessPath(data.candidates[0].id, data.openParam),
+          text: 'Open its Access tab',
+          on: { click: function (ev) {
+            ev.preventDefault();
+            go(missionAccessPath(select.value, data.openParam));
+          } },
+        });
+        select.addEventListener('change', function () {
+          openLink.setAttribute('href', missionAccessPath(select.value, data.openParam));
+        });
+        giveControls = el('div', { className: 'holders-give-row' }, [select, openLink]);
+      }
+
+      const giveBlock = el('div', { className: 'holders-give' }, [
+        el('h3', { text: 'Give a mission access' }),
+        el('p', { className: 'help', text: 'Access is set in the Access tab of each mission.' }),
+        giveControls,
+      ]);
+
+      const resultNode = result
+        ? el('div', { className: 'banner ' + result.kind, attrs: { role: result.kind === 'bad' ? 'alert' : 'status' } }, [
+            el('span', { text: result.text }),
+            result.list && result.list.length > 0 ? el('ul', null, result.list.map(function (x) { return el('li', { text: x }); })) : null,
+          ])
+        : null;
+
+      MA.replace(host, card(o.prefix + 'card', 'Missions with access', [
+        resultNode,
+        revokeAllBtn,
+        listNode,
+        giveBlock,
+      ], { info: HOLDERS_INFO }));
+    }
+
+    MA.replace(host, card(o.prefix + 'card', 'Missions with access', [
+      el('p', { className: 'muted', text: 'Loading...' }),
+    ], { info: HOLDERS_INFO }));
+    load(null);
+    return host;
   }
 
   const ui = {
@@ -2335,8 +2328,7 @@ window.MAS = window.MAS || { sections: {} };
     td: td,
     nameCell: nameCell,
     menuCell: menuCell,
-    accessPart: accessPart,
-    accessPartHelp: accessPartHelp,
+    holdersPart: holdersPart,
   };
 
   // The Integrations grid loads Google and X accounts once per visit.
@@ -2523,8 +2515,15 @@ window.MAS = window.MAS || { sections: {} };
    * earlier, which still open their page: /settings/tools, /settings/integrations and
    * /settings/integrations/mcp, which was the form that connects a server.
    */
+  function splitQuery(raw) {
+    const s = String(raw || '');
+    const q = s.indexOf('?');
+    return q === -1 ? { path: s, search: '' } : { path: s.slice(0, q), search: s.slice(q) };
+  }
+
   function routeOf(pathname) {
-    const parts = String(pathname || '').split('/').filter(function (p) { return p !== ''; });
+    const clean = splitQuery(pathname).path;
+    const parts = clean.split('/').filter(function (p) { return p !== ''; });
     if (parts[0] !== 'settings' || parts.length < 2) return { key: null, rest: [] };
     if (parts[1] === 'admin') return { key: 'admin/' + (parts[2] || 'agent'), rest: parts.slice(3) };
     if (parts[1] === 'library') return { key: 'library/' + (parts[2] || 'tools'), rest: parts.slice(3), old: !parts[2] };
@@ -2636,12 +2635,13 @@ window.MAS = window.MAS || { sections: {} };
   /** Opens an address of the Settings page without loading the page again. */
   function go(path) {
     MA.closeInfo(false);
-    route = routeOf(path);
+    const parsed = splitQuery(path);
+    route = routeOf(parsed.path);
     if (!knownKey(route.key)) route = { key: 'missions', rest: [] };
     route = { key: route.key, rest: route.rest };
     customCrumbs = null;
     customCrumbsFor = '';
-    if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', addressOf(route));
+    if (window.history && typeof window.history.pushState === 'function') window.history.pushState(null, '', addressOf(route) + parsed.search);
     // An address that is opened is drawn again, even when it is the same address.
     mounted = null;
     integrationsGridNode = null;

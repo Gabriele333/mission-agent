@@ -51,11 +51,6 @@ export const SETTINGS_SKILLS_JS = `'use strict';
     return LIST + '/' + name;
   }
 
-  function missionsNode(missions) {
-    if (missions.length === 0) return el('span', { className: 'muted', text: 'none' });
-    return el('span', { text: missions.map(function (m) { return m.name + (m.loaded ? '' : ' (not loaded)'); }).join(', ') });
-  }
-
   function skillDotInfo(s) {
     return ui.libraryDotInfo(Object.assign({ kind: 'skill' }, s));
   }
@@ -158,7 +153,7 @@ export const SETTINGS_SKILLS_JS = `'use strict';
         MA.replace(result, errorNode(res));
         return;
       }
-      say('ok', 'The skill ' + res.data.name + ' is in the library. No mission has it yet: switch it on below for the missions that may use it.');
+      say('ok', 'The skill ' + res.data.name + ' is in the library. No mission has it yet. Give a mission access in the Access tab of that mission.');
       shell.go(pageOf(res.data.name) + '/access');
     } } });
     const input = el('input', { id: 'skill-file', type: 'file' });
@@ -204,7 +199,7 @@ export const SETTINGS_SKILLS_JS = `'use strict';
         MA.replace(result, errorNode(res));
         return;
       }
-      say('ok', 'The skill ' + res.data.name + ' is added from the shared file. No mission has it yet: switch it on below for the missions that may use it.');
+      say('ok', 'The skill ' + res.data.name + ' is added from the shared file. No mission has it yet. Give a mission access in the Access tab of that mission.');
       shell.go(pageOf(res.data.name) + '/access');
     } } });
     const fileRows = p.files.map(function (f) { return el('tr', null, [td(el('code', { text: f.path })), td(MA.bytes(f.size), 'num')]); });
@@ -258,8 +253,6 @@ export const SETTINGS_SKILLS_JS = `'use strict';
         s.description ? el('p', { text: s.description }) : null,
         el('p', null, ['A skill of the library, in ', el('code', { text: 'library/skills/' + s.name + '/' }), ', with ' + s.files + ' file(s), ' + MA.bytes(s.bytes) + '.']),
         s.problems.length > 0 ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, [el('span', { text: 'No run gets the skill until this is corrected:' }), el('ul', null, s.problems.map(function (x) { return el('li', { text: x }); }))]) : null,
-        el('h3', { text: 'Missions with access' }),
-        missionsNode(s.missions),
       ]),
       el('nav', { className: 'tabs', attrs: { 'aria-label': 'Parts of the skill' } }, tabs.map(function (x) {
         return shell.link(pageOf(s.name) + '/' + x[0], x[1], 'tab' + (x[0] === current ? ' current' : ''));
@@ -307,31 +300,13 @@ export const SETTINGS_SKILLS_JS = `'use strict';
     ], { info: 'The files of the folder. A mission that has the skill can read them, and cannot change them. Add or change a file other than SKILL.md in the folder itself.' }));
   }
 
-  function drawAccess(body, d, redraw) {
+  function drawAccess(body, d) {
     const s = d.skill;
-    const rows = d.access.map(function (m, i) {
-      const select = el('select', { id: 'skill-access-' + i, disabled: m.locked !== null || (s.problems.length > 0 && !m.on), attrs: { 'aria-label': 'Access of ' + m.name + ' to the skill ' + s.name } }, [
-        el('option', { value: 'off', text: 'Off', selected: !m.on }),
-        el('option', { value: 'on', text: 'On', selected: m.on }),
-      ]);
-      select.addEventListener('change', async function () {
-        select.disabled = true;
-        const r = await MA.api('POST', '/api/settings/skills/' + s.name + '/access', { missionId: m.id, on: select.value === 'on' });
-        if (!r.ok) say('bad', MA.errorText(r), problemsOf(r));
-        else if (!r.data.changed) say('ok', 'Nothing changed for ' + m.name + '.');
-        else say('ok', 'The skill ' + s.name + ' is ' + (select.value === 'on' ? 'on' : 'off') + ' for ' + m.name + '. The mission is now version ' + r.data.mission.version + '. It applies at once, also to a run in progress.');
-        redraw();
-      });
-      return el('tr', null, [
-        td([el('label', { htmlFor: 'skill-access-' + i }, el('strong', { text: m.name })), m.locked ? el('div', { className: 'muted small', text: m.locked }) : null]),
-        td(select),
-      ]);
-    });
-    MA.replace(body, shell.card('skill-access', 'Access', [
-      s.problems.length > 0 ? el('p', { className: 'help', text: 'The skill is not valid, so it cannot be switched on. It can be switched off.' }) : null,
-      rows.length === 0 ? el('p', { className: 'muted', text: 'No mission is loaded.' }) : ui.listTable([{ text: 'Mission' }, { text: 'Access' }], rows),
-      d.notLoaded.length > 0 ? el('p', { className: 'help', text: 'These manifests list the skill, and do not load now: ' + d.notLoaded.map(function (m) { return m.name; }).join(', ') + '.' }) : null,
-    ], { info: 'On: the mission may use the skill. Off: it cannot, and its runs do not see it. Each change is saved at once, and a run in progress follows it.' }));
+    MA.replace(body, ui.holdersPart({
+      kind: 'skill',
+      name: s.name,
+      prefix: 'skill-access-',
+    }));
   }
 
   function drawShare(body, d) {

@@ -208,7 +208,7 @@ describe('managing a server', () => {
     expect(changes(r).at(-1)?.summary).toContain('every mark went back to change');
   });
 
-  it('gives the server to a mission with the access route of the tools, disables and enables it', async () => {
+  it('gives the server to a mission with the mission access route, disables and enables it', async () => {
     const r = await rig();
     await connectCommand(r);
     const m = counter(r);
@@ -224,13 +224,13 @@ describe('managing a server', () => {
         { action: 'action:mcp_notes.write_note', label: 'write_note', effect: 'change', state: 'off' },
       ],
     });
-    const assign = await post(r, '/api/settings/tools/mcp_notes/access', { missionId: m.id, changes: [{ action: 'action:mcp_notes.read_note', state: 'allowed' }, { action: 'action:mcp_notes.write_note', state: 'ask' }] });
+    const assign = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:mcp_notes', changes: [{ action: 'action:mcp_notes.read_note', state: 'allowed' }, { action: 'action:mcp_notes.write_note', state: 'ask' }] });
     expect(assign).toMatchObject({ status: 200, data: { changes: ['read_note: Off to Allowed', 'write_note: Off to Ask'], added: true } });
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:mcp_notes']);
-    expect(changes(r).at(-1)).toMatchObject({ section: 'integrations', action: 'access' });
+    expect(changes(r).at(-1)).toMatchObject({ section: 'missions', action: 'access' });
     expect((await get(r, '/api/settings/mcp')).data.servers[0].missions).toEqual([{ id: m.id, name: 'counter', loaded: true }]);
     // Allowed for a tool marked change asks first.
-    const ask = await post(r, '/api/settings/tools/mcp_notes/access', { missionId: m.id, changes: [{ action: 'action:mcp_notes.write_note', state: 'allowed' }] });
+    const ask = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:mcp_notes', changes: [{ action: 'action:mcp_notes.write_note', state: 'allowed' }] });
     expect(ask).toMatchObject({ status: 409, data: { needsConfirm: true, allows: ['action:mcp_notes.write_note'] } });
 
     expect((await post(r, '/api/settings/mcp/notes/enabled', { enabled: false })).data).toEqual({ ok: true, enabled: false });

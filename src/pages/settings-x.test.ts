@@ -167,10 +167,10 @@ describe('the X accounts of the Settings page (§A.7)', () => {
     const r = await rig();
     await connect(r);
     const m = mission(r, 'social', [], []);
-    const read = await post(r, '/api/settings/tools/x_posts_news/access', { missionId: m.id, changes: [{ action: 'action:x_posts_news.mentions', state: 'allowed' }, { action: 'action:x_posts_news.reply', state: 'ask' }] });
+    const read = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:x_posts_news', changes: [{ action: 'action:x_posts_news.mentions', state: 'allowed' }, { action: 'action:x_posts_news.reply', state: 'ask' }] });
     expect(read.status).toBe(200);
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:x_posts_news']);
-    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'integrations' });
+    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'missions' });
     const page = (await get(r, '/api/settings/x/news')).data;
     expect(page.access['tool:x_posts_news'].missions.find((x: Json) => x.id === m.id)?.operations.filter((o: Json) => o.state !== 'off').map((o: Json) => [o.action, o.state])).toEqual([
       ['action:x_posts_news.mentions', 'allowed'],
@@ -392,8 +392,9 @@ describe('the Settings page script for X (§A.7)', () => {
     expect(overview.text()).toContain('action:x_posts_news.reply');
     for (const tab of ['Overview', 'Access', 'Edit', 'Disconnect']) expect(overview.find((n) => n.tagName === 'A' && n.textContent === tab)).toBeDefined();
     const access = await settingsPage(r, '/settings/library/integrations/x/news/access');
-    await access.waitForText('X posts: tool:x_posts_news');
-    await until(() => access.text().includes(m.name), 'the access of the mission');
+    await access.waitForText('Missions with access');
+    await until(() => access.text().includes('X posts: Read.'), 'the access of the mission');
+    expect(access.text()).toContain(m.name);
     const edit = await settingsPage(r, '/settings/library/integrations/x/news/edit');
     await edit.waitForText('This account can post long texts');
     expect(edit.byId('x-edit-level').value).toBe('write');
@@ -410,7 +411,7 @@ describe('the Settings page script for X (§A.7)', () => {
     expect(tile?.textContent).toContain('news');
     const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await access.waitForText('tool:x_posts_news');
-    const groups = access.app.all().filter((n) => n.className === 'access-group').map((n) => n.all().find((x) => x.tagName === 'H3')?.textContent);
+    const groups = access.app.all().filter((n) => typeof n.className === 'string' && n.className.split(' ').includes('access-tree-top')).map((n) => n.all().find((x) => x.className === 'access-title')?.textContent);
     expect(groups).toContain('Integrations');
   });
 

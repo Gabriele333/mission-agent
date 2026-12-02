@@ -169,12 +169,12 @@ describe('the Google accounts of the Settings page (§A.6)', () => {
     const r = await rig();
     await connect(r);
     const m = mission(r, 'mail', [], []);
-    const read = await post(r, '/api/settings/tools/gmail_work/access', { missionId: m.id, changes: [{ action: 'action:gmail_work.read_message', state: 'allowed' }, { action: 'action:gmail_work.send', state: 'ask' }] });
+    const read = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:gmail_work', changes: [{ action: 'action:gmail_work.read_message', state: 'allowed' }, { action: 'action:gmail_work.send', state: 'ask' }] });
     expect(read.status).toBe(200);
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:gmail_work']);
-    const allow = await post(r, '/api/settings/tools/gmail_work/access', { missionId: m.id, changes: [{ action: 'action:gmail_work.send', state: 'allowed' }] });
+    const allow = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:gmail_work', changes: [{ action: 'action:gmail_work.send', state: 'allowed' }] });
     expect(allow).toMatchObject({ status: 409, data: { needsConfirm: true, allows: ['action:gmail_work.send'] } });
-    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'integrations' });
+    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'missions' });
     const page = (await get(r, '/api/settings/google/work')).data;
     expect(page.access['tool:gmail_work'].missions.find((x: Json) => x.id === m.id)?.operations.filter((o: Json) => o.state !== 'off').map((o: Json) => [o.action, o.state])).toEqual([
       ['action:gmail_work.read_message', 'allowed'],
@@ -432,10 +432,10 @@ describe('the Settings page script for Google (§A.6)', () => {
     expect(await infoText(page, 'About Google Calendar triggers')).toContain('all-day events are not given');
     expect(page.text()).toContain('Missions that subscribe to its triggers: diary');
     const access = await settingsPage(r, '/settings/library/integrations/google/work/access');
-    await access.waitForText('Google Calendar: tool:calendar_work');
+    await access.waitForText('Missions with access');
     await until(() => access.text().includes('diary'), 'the access of the mission');
-    expect(access.byId('google-access-calendar-0-0')).toBeDefined();
-    expect(access.byId('google-access-gmail-0-0')).toBeDefined();
+    expect(access.text()).toContain('Google Calendar: Read.');
+    expect(access.text()).toContain('Subscribes to calendar changes.');
     const edit = await settingsPage(r, '/settings/library/integrations/google/work/edit');
     await edit.waitForText('Seconds between two checks for new mail, calendar changes and Drive changes');
     expect(edit.byId('google-edit-level-calendar').value).toBe('write');
@@ -479,7 +479,8 @@ describe('the Settings page script for Google (§A.6)', () => {
     expect(page.button('Sign in again')).toBeDefined();
     for (const tab of ['Overview', 'Access', 'Edit', 'Disconnect']) expect(page.find((n) => n.tagName === 'A' && n.textContent === tab)).toBeDefined();
     await until(() => page.text().includes(m.name), 'the access of the mission');
-    expect(page.text()).toContain('read_message');
+    expect(page.text()).toContain('Gmail: Read.');
+    expect(page.button('Revoke')).toBeDefined();
   });
 
   it('lists the Gmail tool as a tile in the Tools grid and under Integrations in the Access tab of a mission', async () => {
@@ -494,7 +495,7 @@ describe('the Settings page script for Google (§A.6)', () => {
     expect(tools.text()).not.toContain('Google Calendar');
     const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await access.waitForText('tool:gmail_work');
-    const groups = access.app.all().filter((n) => n.className === 'access-group').map((n) => n.all().find((x) => x.tagName === 'H3')?.textContent);
+    const groups = access.app.all().filter((n) => typeof n.className === 'string' && n.className.split(' ').includes('access-tree-top')).map((n) => n.all().find((x) => x.className === 'access-title')?.textContent);
     expect(groups).toContain('Integrations');
   });
 
@@ -521,9 +522,9 @@ describe('the Calendar tool in the lists of the Settings page (§A.6)', () => {
     expect(tools.text()).not.toContain('Gmail');
     const access = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await access.waitForText('tool:calendar_work');
-    const set = await post(r, '/api/settings/tools/calendar_work/access', { missionId: m.id, changes: [{ action: 'action:calendar_work.list_events', state: 'allowed' }] });
+    const set = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:calendar_work', changes: [{ action: 'action:calendar_work.list_events', state: 'allowed' }] });
     expect(set.status).toBe(200);
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:calendar_work']);
-    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'integrations' });
+    expect(changes(r).filter((c) => c.target === m.id).at(-1)).toMatchObject({ section: 'missions' });
   });
 });

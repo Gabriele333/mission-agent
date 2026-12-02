@@ -18,8 +18,8 @@ mission-agent settings --root ~/agents/ada
 - Operate, Memory: view a map of what every mission knows, inspect what the model sees, search notes, and edit core memory and mission notes.
 - Operate, Cost center: view cost by mission, by model and by day, and download runs as CSV.
 - Operate, Audit: inspect runs, approvals, the record of changes, harness logs, and mission answer times and failure rates.
-- Library, Tools: view built-in, own, and integration tools as an icon grid, plus a Triggers table. Add, set access, share, transfer, archive, restore, or delete own tools. See [Own tools](tools.md).
-- Library, Skills: view library skills as an icon grid. Write or import skills, edit their text, set mission access, and share or delete them. See [Skills](#skills).
+- Library, Tools: view built-in, own, and integration tools as an icon grid, plus a Triggers table. Add, inspect who holds access and revoke, share, transfer, archive, restore, or delete own tools. See [Own tools](tools.md).
+- Library, Skills: view library skills as an icon grid. Write or import skills, edit their text, inspect who holds access and revoke, and share or delete them. See [Skills](#skills).
 - Library, MCP servers: connect and manage MCP servers from an icon grid. See [MCP servers](#mcp-servers).
 - Library, Integrations: view and open Model login, Telegram, Google accounts, X accounts, and Credentials from an icon grid. See [Connect a Google account](#connect-a-google-account).
 - Admin (tabs at the top of the page):
@@ -152,7 +152,7 @@ When no credential is missing, the agent starts the server once and reads its to
 
 - Tools: the stored list. Every tool starts marked `change`. Mark a tool `read` when it changes nothing. The mark does not decide whether a call runs: the access of each mission does (see [Access](#access)). The shortcut "All reads on" uses the mark, and the page warns you before you let a `change` tool run with no approval. The page shows when the server says that a tool only reads, but the agent never applies that by itself. A tool that the server adds later can be called only after you read the tools again.
 - Credentials: whether each value is present. Set, replace or delete it.
-- Access: which missions may use which tools of the server, and how. See [Access](#access).
+- Access: lists the missions that hold access to the server, with Revoke and Revoke all, and a link to open a mission's Access tab. See [Access](#access).
 - Edit: change the command, its arguments and its variables, or the address and its headers. A change of the command, its arguments or the address sets every mark back to `change`.
 - Delete: type the name of the server. The page refuses while a mission lists it, unless you choose to remove it from those missions too.
 
@@ -214,7 +214,7 @@ A folder covers everything below it, sub-folders included. A file with two paren
 
 ### Give a mission access
 
-The Gmail tool, the Google Calendar tool and the Google Drive tool appear as tiles in the Tools grid and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+The Gmail tool, the Google Calendar tool and the Google Drive tool appear as tiles in the Tools grid and under Integrations in the Access tab of each mission. Each operation is off for every mission. Open the Access tab of a mission to turn operations on. "Give a mission access", in the Access tab of the account, opens that tab with the account already open. See [Access](#access).
 
 The tool reads mail with these operations: `search`, `read_message`, `read_thread`, `list_labels` and `save_attachment`, which saves an attachment in the mission's `data/` folder. With Read and write, it also has `create_draft`, `send`, `modify_labels`, `trash` and `untrash`. A mail that the tool sends can attach files of the mission's `data/` folder, at most 3 MB in all.
 
@@ -224,7 +224,7 @@ The Google Calendar tool reads with `list_calendars`, `list_events`, `get_event`
 
 An invitation is written by other people, like a mail. The tool marks the title, the description and the place of each event as data. An event with attendees can make Google send mail from your account. The tool sends none unless the mission asks for it, and the approval of `create_event`, `update_event`, `delete_event` and `respond` says in one line whether Google will send mail. Keep these operations on Ask.
 
-The Google Drive tool needs two things for a mission: its operations, as for any tool, and its folders. In the tab Access of the account, or in the Access tab of the mission, each mission has a block Folders under the Drive tool. Give it each folder at Off, Read, or Read and write. A mission never gets more than the folder has on the account. The mission's manifest then holds the tool in this form:
+The Google Drive tool needs two things for a mission: its operations, as for any tool, and its folders. In the Access tab of the mission, under the Google Drive block, open the Folders section. Give the mission each folder at Off, Read, or Read and write. A mission never gets more than the folder has on the account. The mission's manifest then holds the tool in this form:
 
 ```yaml
 tools:
@@ -371,7 +371,7 @@ When a call would pass the limit, the agent makes no call and tells you once in 
 
 ### Give a mission access
 
-The tool appears as a tile in the Tools grid and in the Access tab of each mission. Each operation is off for every mission. Set it on the page of the account, in its tab Access, or in the Access tab of a mission. See [Access](#access).
+The tool appears as a tile in the Tools grid and under Integrations in the Access tab of each mission. Each operation is off for every mission. Open the Access tab of a mission to turn operations on. "Give a mission access", in the Access tab of the account, opens that tab with the account already open. See [Access](#access).
 
 The tool reads with `search`, `get_post`, `get_user`, `user_posts`, `mentions`, `home_timeline` and `bookmarks`. With Read and write, it also has `post`, `reply`, `delete_post`, `like`, `unlike`, `repost`, `undo_repost`, `bookmark` and `remove_bookmark`. `delete_post` deletes only a post of this account.
 
@@ -430,7 +430,13 @@ Each operation of a tool, such as sending a mail or reading a calendar, has one 
 - Ask: each call waits for your approval in the chat.
 - Allowed: it runs with no approval.
 
-You set the access in two places in the Settings page. The Access tab of a mission lists every tool, grouped by kind, with a control for each operation. The page of a tool or of an MCP server has an Access part, with one row for each mission. Each tool has three shortcuts: "All reads on" lets the operations that only read run and turns the others off, "All on, changes ask" also turns on the operations that change something and makes them ask, and "All off" turns every operation off. An operation in Ask can have a note, which the approval request shows. The page warns you before you let an operation that changes something run with no approval.
+You edit access in one place: the Access tab of each mission. The tab shows a closed tree of groups: Integrations (by integration, account and product), MCP servers, Tools, Built-in tools and Skills. Each summary line shows how many operations are on.
+
+Inside a tool block, a matrix puts features in rows and levels in columns: Read, Write, Send and Delete. Send covers operations that reach other people, such as a mail, a share, a public post or an answer to an invitation. A cell with operations that disagree shows "Mixed" until you pick one state for all of them. A cell that the account does not offer at its current level is disabled and links to the account page.
+
+Each block keeps three shortcuts: "All reads on" sets read operations to Allowed and others to Off, "All on, changes ask" sets reads to Allowed and changes to Ask, and "All off" turns every operation Off. Below the matrix sits a closed "Each operation" table for per-operation control and Ask notes. For Google Drive, the Folders block sits under the matrix. Under an account's products, any trigger subscriptions of that account are shown read-only. The page warns you before you let a changing operation run with no approval.
+
+Each page in the Library (Google account, X account, MCP server, tool and skill) keeps an Access tab with one card, "Missions with access". It lists every mission that holds operations, folders, trigger subscriptions or the skill, with a "Revoke" button for each mission and "Revoke all" when two or more missions can be revoked. Revoke removes all access of that mission to the item at once, including for runs in progress. Below the list, "Give a mission access" picks a mission and opens its Access tab straight to that item.
 
 A shell command and a change of a mission through the mission admin always ask when they are on. A change of access applies at once, also to the next action of a run in progress. When the model tries an operation that is off, it is told that the mission has no access, and that you can switch it on in the Settings page.
 
@@ -445,7 +451,7 @@ A skill is a folder with a `SKILL.md` file, and optionally other files, that tel
 
 You manage the library on the page Library, Skills. "+ New" writes a skill from a name, a description and its text. "Add from a file" adds a skill that another agent shared, `<name>.skill.zip`. The page first shows the whole `SKILL.md` and the list of files. Read them: a skill is text that the model follows, and its files may hold scripts. A skill whose name your library has already is refused, and nothing is replaced. A new skill reaches no mission until you switch it on.
 
-You switch a skill on or off in two places: the Access part of the page of the skill, with one row for each mission, and the group Skills of the Access tab of a mission. The group also lists the mission's own skills, each with a button "Copy to the library". The copy goes to the library under the same name, and no mission gets it until you switch it on. The mission keeps its own copy. You can also ask the mission admin to give a mission a skill of the library. It asks for your approval like any other change, and the request names each skill that changes.
+You switch a library skill on or off in the Skills group of the Access tab of a mission. That group also lists the mission's own skills, each with a button "Copy to the library". The copy goes to the library under the same name, and no mission gets it until you switch it on. The mission keeps its own copy. On the page of a skill in Library, Skills, the Access tab lists the missions that hold the skill, with Revoke and a link to open a mission's Access tab. You can also ask the mission admin to give a mission a skill of the library. It asks for your approval like any other change, and the request names each skill that changes.
 
 In `manifest.yaml`, the skills of the library are the optional list `skills`, with one name per line:
 

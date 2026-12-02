@@ -46,7 +46,9 @@ import type { Manifest, ToolOperation } from '../types.js';
 import { bodyObject, errorText, fail } from './http.js';
 import type { PageRoute } from './setup-routes.js';
 import { operationsOf } from './tool-access.js';
-import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile } from './tool-missions.js';
+import { accessListing, missionsListing, missionsWithAccess, removeTriggersFromFile } from './tool-missions.js';
+import { unlistGoogleAccount } from './access-holders.js';
+export { removeTriggersFromFile };
 
 /**
  * The routes of the Google accounts in Library, Integrations of the Settings page (§A.6). The user
@@ -93,74 +95,9 @@ function subscribers(h: Harness, name: string, sts: readonly ServiceTool[] = SER
     .map((m) => ({ id: m.id, name: displayName(m) }));
 }
 
-/** Removes the subscriptions of one account to these triggers from a manifest file that does not load. */
-export function removeTriggersFromFile(file: string, account: string, triggerIds: readonly string[]): boolean {
-  const doc = YAML.parseDocument(readFileSync(file, 'utf8'));
-  const triggers = YAML.isMap(doc.contents) ? doc.contents.get('triggers', true) : undefined;
-  if (!YAML.isSeq(triggers)) return false;
-  const before = triggers.items.length;
-  triggers.items = triggers.items.filter((item) => !(YAML.isMap(item) && triggerIds.includes(String(item.get('use'))) && item.get('account') === account));
-  if (triggers.items.length === before) return false;
-  const tmp = `${file}.tmp-${process.pid}`;
-  writeFileSync(tmp, doc.toString());
-  renameSync(tmp, file);
-  return true;
-}
-
-/**
- * Removes the tools of some services of an account, with the gates of their operations and the
- * subscriptions to their triggers, from every manifest that has them. Returns the names of the
- * missions that changed.
- */
-async function unlistAccount(h: Harness, a: GoogleAccount, sts: readonly ServiceTool[] = SERVICE_TOOLS): Promise<{ done: string[]; problems: string[] }> {
-  const own = new Map(sts.map((st) => [st.toolId(a.name), opsOfTool(h, a, st)] as const));
-  const ids = [...own.keys()];
-  const triggerIds = sts.flatMap((st) => st.triggerIds);
-  const catalog = operationsOf(h);
-  const opsOf: OperationsOf = (t) => own.get(t) ?? catalog(t);
-  const what = sts.map((st) => st.service.title).join(' and ');
-  const done: string[] = [];
-  const problems: string[] = [];
-  const loadedIds = new Set<string>();
-  for (const v of h.registry.list()) {
-    const listed = ids.filter((id) => v.tools.includes(id));
-    const subscribed = v.triggers.some((t) => subscribesTo(t, a.name, sts));
-    if (listed.length === 0 && !subscribed) continue;
-    loadedIds.add(v.id);
-    if (CODE_ONLY_SYSTEM_IDS.includes(v.id)) {
-      problems.push(`${displayName(v)}: its manifest is part of the program.`);
-      continue;
-    }
-    try {
-      let next = convertLegacy(v, opsOf).manifest;
-      for (const id of listed) next = setToolAccess(next, id, opsOf, actionsOf(own.get(id) ?? []).map((action) => ({ action, state: 'off' as const })));
-      const triggers = v.triggers.filter((t) => !subscribesTo(t, a.name, sts));
-      h.registry.edit(v.id, { tools: next.tools, gates: next.gates, triggers }, { systemFile: true });
-      done.push(displayName(v));
-      h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: v.id, summary: `Removed ${listed.length > 0 ? listed.join(', ') : 'no tool'}, the gates of its operations and the subscriptions to the ${what} triggers of ${a.name} from ${displayName(v)}.` });
-    } catch (err) {
-      const detail = (err as { problems?: string[] }).problems;
-      problems.push(`${displayName(v)}: ${detail !== undefined ? detail.join(' ') : errorText(err)}`);
-    }
-  }
-  // A manifest that does not load is edited as a file.
-  for (const m of manifestsOnDisk(h.paths)) {
-    if (loadedIds.has(m.id)) continue;
-    try {
-      let changed = false;
-      for (const id of ids) if (m.tools.includes(id) && removeToolFromFile(m.file, id, actionsOf(own.get(id) ?? []), catalog)) changed = true;
-      if (existsSync(m.file) && removeTriggersFromFile(m.file, a.name, triggerIds)) changed = true;
-      if (changed) {
-        done.push(m.name);
-        h.recordChange({ source: 'settings', section: 'integrations', action: 'unassign', target: m.id, summary: `Removed the ${what} tools of ${a.name} and the subscriptions to their triggers from the file of ${m.name}.` });
-      }
-    } catch (err) {
-      problems.push(`${m.name}: ${errorText(err)}`);
-    }
-  }
-  h.registry.reload();
-  if (done.length > 0) await h.missions.changed().catch(() => undefined);
-  return { done, problems };
+/** Removes the tools of some services of an account, their gates, folders and trigger subscriptions. */
+function unlistAccount(h: Harness, a: GoogleAccount, sts: readonly ServiceTool[] = SERVICE_TOOLS): Promise<{ done: string[]; problems: string[] }> {
+  return unlistGoogleAccount(h, a, sts);
 }
 
 /**

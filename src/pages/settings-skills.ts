@@ -22,7 +22,7 @@ import {
 import { bodyObject, errorText, fail } from './http.js';
 import { sendBuiltShare } from './share-file.js';
 import type { PageRoute } from './setup-routes.js';
-import { missionsWithSkill, setSkillAccess, SkillAccessError, skillAccessRows, unlistSkill } from './skill-access.js';
+import { missionsWithSkill, skillAccessRows, unlistSkill } from './skill-access.js';
 import { buildSkillFile, MAX_SKILL_SHARE_ZIP_BYTES, readSkillFile } from './skill-file.js';
 
 /**
@@ -146,20 +146,6 @@ export function skillRoutes(h: Harness, options: SkillRoutesOptions = {}): PageR
     res.json({ ok: true, bytes: done.value.bytes });
   };
 
-  const postAccess: RouteHandler = async (req, res) => {
-    const name = req.params.name ?? '';
-    if (!isSkillName(name)) return fail(res, 404, `The library has no skill named ${name}.`);
-    const body = bodyObject(req.body);
-    if (typeof body?.missionId !== 'string' || typeof body.on !== 'boolean') return fail(res, 400, 'The body must be {"missionId": "...", "on": true or false}.');
-    try {
-      const done = await setSkillAccess(h, body.missionId, name, body.on, 'skills');
-      res.json({ ok: true, changed: done.changed, mission: { id: done.manifest.id, name: displayName(done.manifest), version: done.manifest.version }, access: skillAccessRows(h, name) });
-    } catch (err) {
-      const problems = (err as { problems?: string[] }).problems ?? [];
-      return fail(res, err instanceof SkillAccessError ? 409 : 400, err instanceof SkillAccessError ? err.message : `The access was not changed: ${errorText(err)}`, { problems });
-    }
-  };
-
   const postShare: RouteHandler = (req, res) => {
     const s = skillOf(req, res);
     if (s === undefined) return;
@@ -188,7 +174,6 @@ export function skillRoutes(h: Harness, options: SkillRoutesOptions = {}): PageR
     { method: 'POST', path: '/api/settings/skills/import', handler: postImport, maxBodyBytes: MAX_SKILL_SHARE_ZIP_BYTES, rawBody: SKILL_IMPORT_RAW_BODY },
     { method: 'GET', path: '/api/settings/skills/:name', handler: getOne },
     { method: 'POST', path: '/api/settings/skills/:name/text', handler: postText },
-    { method: 'POST', path: '/api/settings/skills/:name/access', handler: postAccess },
     { method: 'POST', path: '/api/settings/skills/:name/share', handler: postShare },
     { method: 'POST', path: '/api/settings/skills/:name/delete', handler: postDelete },
   ];

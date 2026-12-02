@@ -296,6 +296,11 @@ export class FakeNode {
   focus(): void {
     focused = this;
   }
+  /** No-op scroll target in fake DOM; records that scrollIntoView was called. */
+  scrolled = false;
+  scrollIntoView(): void {
+    this.scrolled = true;
+  }
   /** Every node below this one, depth first. */
   all(): FakeNode[] {
     return this.children.flatMap((c) => [c, ...c.all()]);
@@ -358,7 +363,7 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
       return new FakeNode(tag.toLowerCase());
     },
     createTextNode: textNode,
-    getElementById: (id: string) => (id === 'app' ? app : id === 'crumbs' ? crumbs : null),
+    getElementById: (id: string) => (id === 'app' ? app : id === 'crumbs' ? crumbs : app.all().find((n) => n.id === id) ?? null),
     addEventListener(type: string, fn: Listener) {
       docListeners.set(type, [...(docListeners.get(type) ?? []), fn]);
     },
@@ -368,7 +373,13 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
   };
   focused = null;
   // The Settings page reads its section from the address, and opens another one with pushState.
-  const location = { assign: () => undefined, href: '', pathname: '/settings' };
+  const location = { assign: () => undefined, href: '', pathname: '/settings', search: '' };
+  const setLocationPath = (raw: string) => {
+    const q = raw.indexOf('?');
+    const loc = ctx.location as { pathname: string; search: string };
+    loc.pathname = q === -1 ? raw : raw.slice(0, q);
+    loc.search = q === -1 ? '' : raw.slice(q);
+  };
   const downloads: Download[] = [];
   const ctx: Record<string, unknown> = {
     document,
@@ -382,11 +393,15 @@ export async function runPageScript(r: Pick<PagesRig, 'base' | 'token'>, scripts
     fetch: (path: string, init: RequestInit = {}) =>
       fetch(`${r.base}${path}`, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${r.token}` } }),
     URL,
+    URLSearchParams,
     Blob,
     location,
     history: {
       pushState(_state: unknown, _title: string, path: string) {
-        (ctx.location as { pathname: string }).pathname = path;
+        setLocationPath(path);
+      },
+      replaceState(_state: unknown, _title: string, path: string) {
+        setLocationPath(path);
       },
     },
     addEventListener() {},

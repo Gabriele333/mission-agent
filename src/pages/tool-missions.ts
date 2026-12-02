@@ -91,6 +91,20 @@ export function removeToolFromFile(file: string, toolId: string, actions: readon
   return true;
 }
 
+/** Removes the subscriptions of one account to these triggers from a manifest file that does not load. */
+export function removeTriggersFromFile(file: string, account: string, triggerIds: readonly string[]): boolean {
+  const doc = YAML.parseDocument(readFileSync(file, 'utf8'));
+  const triggers = YAML.isMap(doc.contents) ? doc.contents.get('triggers', true) : undefined;
+  if (!YAML.isSeq(triggers)) return false;
+  const before = triggers.items.length;
+  triggers.items = triggers.items.filter((item) => !(YAML.isMap(item) && triggerIds.includes(String(item.get('use'))) && item.get('account') === account));
+  if (triggers.items.length === before) return false;
+  const tmp = `${file}.tmp-${process.pid}`;
+  writeFileSync(tmp, doc.toString());
+  renameSync(tmp, file);
+  return true;
+}
+
 /** The missions whose manifest file lists a tool, loaded or not. */
 export function missionsListing(h: Harness, id: string): { id: string; name: string; loaded: boolean }[] {
   const valid = new Map(h.registry.list().map((m) => [m.id, m]));

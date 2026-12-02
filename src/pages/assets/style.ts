@@ -160,6 +160,8 @@ section.card {
   box-shadow: var(--shadow);
   padding: var(--s5);
   margin: 0 0 var(--s4);
+  min-width: 0;
+  max-width: 100%;
 }
 section.card > h2:first-child { margin-bottom: var(--s4); }
 .wizard section.card.step { padding: var(--s6); }
@@ -865,7 +867,7 @@ button.info-button:hover, button.info-button[aria-expanded="true"] {
 }
 .info-panel p:last-child { margin-bottom: 0; }
 
-.table-wrap { overflow-x: auto; }
+.table-wrap { display: block; position: relative; max-width: 100%; overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
 th, td { text-align: left; padding: var(--s2) var(--s2); border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-weight: 600; white-space: nowrap; color: var(--muted); font-size: 0.8rem; }
@@ -1216,12 +1218,127 @@ td.id-cell code {
 .name-line .muted { white-space: normal; }
 table.list td { vertical-align: middle; }
 table.list td.name-cell { min-width: 10rem; }
-/* The tables of the Access tab and of the Access part of a tool: the same columns for every tool. */
-@media (min-width: 761px) {
-  .access-tool table.list, .access-mission table.list { table-layout: fixed; }
-  .access-tool table.list th:nth-child(1), .access-mission table.list th:nth-child(1) { width: 40%; }
-  .access-tool table.list th:nth-child(2), .access-mission table.list th:nth-child(2) { width: 28%; }
+/* The Access tab tree and permission matrix (chapter 5.2). */
+.access-tree { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; max-width: 100%; }
+.access-tree-top {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
 }
+.access-tree-top > .access-summary { font-size: 1rem; font-weight: 600; background: var(--panel); border-radius: var(--radius-sm); }
+.access-tree-top[open] > .access-summary { border-radius: var(--radius-sm) var(--radius-sm) 0 0; border-bottom: 1px solid var(--line); }
+.access-tree-top > .access-body { padding: var(--s3); min-width: 0; max-width: 100%; }
+.access-tree-integration,
+.access-tree-account,
+.access-tree-block {
+  border: none;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding-left: 12px;
+  padding-right: 0;
+  margin-top: var(--s2);
+  min-width: 0;
+  max-width: 100%;
+}
+.access-tree-integration > .access-summary,
+.access-tree-account > .access-summary,
+.access-tree-block > .access-summary { padding: 6px 0; }
+.access-tree-integration > .access-body,
+.access-tree-account > .access-body,
+.access-tree-block > .access-body { padding: var(--s2) 0 var(--s1); min-width: 0; max-width: 100%; }
+.access-each-op {
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  margin-top: var(--s2);
+  padding-top: var(--s1);
+  min-width: 0;
+  max-width: 100%;
+}
+.access-each-op > .access-summary { padding: 6px 0; font-size: 0.9rem; color: var(--muted); }
+.access-each-op > .access-body { padding: var(--s2) 0 0; min-width: 0; max-width: 100%; }
+.access-each-op table.list { width: 100%; min-width: 36rem; table-layout: auto; }
+.access-each-op table.list th,
+.access-each-op table.list td,
+.access-each-op table.list .cell-text {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+.access-each-op table.list td:first-child,
+.access-each-op table.list td:first-child code {
+  white-space: nowrap;
+}
+.access-each-op table.list td:nth-child(2) { min-width: 10rem; }
+.access-each-op .input-row input { flex: 1 1 12rem; min-width: 10rem; max-width: 100%; }
+.access-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  cursor: pointer;
+  list-style: none;
+  color: var(--fg);
+  min-width: 0;
+}
+.access-summary::-webkit-details-marker { display: none; }
+.access-summary::before {
+  content: "+";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1rem;
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--muted);
+  flex: none;
+}
+details[open] > .access-summary::before { content: "-"; }
+.access-summary:focus-visible { outline: 3px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-sm); }
+.access-icon { width: 18px; height: 18px; flex: none; }
+.access-title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.access-tool-id { font-size: 0.82rem; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.access-count { margin-left: auto; font-size: 0.85rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; }
+.access-count.muted { color: var(--muted); font-weight: 500; }
+.access-blocked { margin-left: var(--s1); }
+.access-item-link { margin: 0 0 var(--s2); }
+.access-level-notice { margin: 0 0 var(--s3); overflow-wrap: break-word; }
+.access-shortcuts { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s3); }
+.access-shortcuts button { margin: 0; max-width: 100%; }
+.access-matrix-wrap { overflow-x: auto; max-width: 100%; margin: 0 0 var(--s3); }
+table.access-matrix { width: 100%; table-layout: fixed; }
+table.access-matrix.access-matrix-cols-1 { min-width: 18rem; }
+table.access-matrix.access-matrix-cols-2 { min-width: 22rem; }
+table.access-matrix.access-matrix-cols-3 { min-width: 27rem; }
+table.access-matrix.access-matrix-cols-4 { min-width: 34rem; }
+table.access-matrix th, table.access-matrix td { vertical-align: top; padding: var(--s2) 6px; }
+table.access-matrix th:first-child, table.access-matrix td:first-child { padding-left: 0; }
+table.access-matrix th:last-child, table.access-matrix td:last-child { padding-right: 0; }
+table.access-matrix thead th:first-child { width: 22%; }
+.access-col-head { display: inline-flex; align-items: center; gap: 4px; }
+th.access-feature-cell { color: var(--fg); font-weight: 600; font-size: 0.9rem; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; width: 22%; }
+td.access-matrix-cell { min-width: 0; }
+td.access-matrix-empty { position: relative; }
+td.access-matrix-cell select { width: 100%; min-width: 5.5rem; padding: 6px 8px; }
+.access-cell-ops { margin-top: 4px; overflow-wrap: normal; word-break: normal; hyphens: none; white-space: normal; line-height: 1.35; }
+.access-cell-why { margin-top: 4px; white-space: normal; line-height: 1.35; }
+.access-folders { min-width: 0; max-width: 100%; }
+.access-subscriptions { margin-top: var(--s3); padding-top: var(--s2); border-top: 1px solid var(--line); min-width: 0; max-width: 100%; }
+.access-subscriptions li { overflow-wrap: anywhere; }
+.access-subscriptions-head { display: flex; align-items: center; gap: 6px; margin-bottom: var(--s1); }
+/* Library "Missions with access" card (chapter 5.4, 5.5). */
+.holders-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s3); }
+.holders-lines > div + div { margin-top: 2px; }
+.holders-give { margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.holders-give h3 { margin: 0 0 var(--s2); }
+.holders-give-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2); }
+.holders-give-row select { flex: 0 1 18rem; min-width: 12rem; }
+.holders-give-row a.button { margin: 0; }
 th.menu-cell, td.menu-cell { width: 1%; text-align: right; white-space: nowrap; padding-top: 2px; padding-bottom: 2px; }
 .card-head-end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .card-head a.button.new-button, .card-head button.new-button { margin: 0; min-height: 36px; padding: 6px 14px; }
@@ -1312,6 +1429,12 @@ ul.layers > li.absent label { color: var(--muted); font-weight: 500; }
   .step-title { font-size: 1.3rem; }
   .choice-panel { padding-left: 0; }
   th, td { padding: var(--s1) 6px; }
+  .access-tree-top > .access-summary { padding: var(--s2); }
+  .access-tree-top > .access-body { padding: var(--s2); }
+  .access-tree-integration,
+  .access-tree-account,
+  .access-tree-block { padding-left: 6px; }
+  .access-shortcuts button { white-space: normal; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

@@ -290,22 +290,16 @@ export const SETTINGS_X_JS = `'use strict';
           el('p', null, ['Missions that subscribe to its triggers: ', a.subscribers.length > 0 ? a.subscribers.map(function (m) { return m.name + ' (' + m.triggers.join(', ') + ')'; }).join('; ') : el('span', { className: 'muted', text: 'none' })]),
           MA.info('A mission subscribes with trigger:x.mention (parameters account: ' + a.name + ', and optionally from and text_contains) or trigger:x.post (parameters account: ' + a.name + ' and query, and optionally text_contains). It also needs the operation get_post set to Ask or Allowed. ' + INTERVAL_NOTE, { label: 'About X triggers' }),
         ]),
-      ], a.level === 'off' ? null : { info: 'The operations of the tool ' + a.tool.id + '. Each one is Off for every mission until you set its access in Access. Posts are written by other people: the tool marks their text as data from X. A post, a reply, a like or a repost is public at once, so these operations should stay on Ask. The approval request shows the whole text and the estimated cost.' }),
+      ], a.level === 'off' ? null : { info: 'The operations of the tool ' + a.tool.id + '. Each one is Off for every mission until you set it in the Access tab of a mission. Posts are written by other people: the tool marks their text as data from X. A post, a reply, a like or a repost is public at once, so these operations should stay on Ask. The approval request shows the whole text and the estimated cost.' }),
     ]);
   }
 
-  function drawAccess(body, a, access, redraw) {
-    if (a.level === 'off') { MA.replace(body, shell.card('x-access', 'Access', [el('p', { className: 'muted', text: 'The level is Off for this account.' })])); return; }
-    if (!a.tool.inCatalog) { MA.replace(body, shell.card('x-access', 'Access', [el('p', { className: 'muted', text: 'The tool ' + a.tool.id + ' exists after the first sign-in. Sign in first.' })])); return; }
-    MA.replace(body, shell.card('x-access-posts', 'X posts: ' + a.tool.id, ui().accessPart({
+  function drawAccess(body, a) {
+    MA.replace(body, ui().holdersPart({
+      kind: 'x',
+      name: a.name,
       prefix: 'x-access-',
-      tool: a.tool.id.replace(/^tool:/, ''),
-      access: access[a.tool.id],
-      done: function (kind, text, list) {
-        say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
-        redraw('access');
-      },
-    }), { info: ui().accessPartHelp(access[a.tool.id]) }));
+    }));
   }
 
   async function drawEdit(body, a, redraw) {

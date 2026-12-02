@@ -69,6 +69,7 @@ import { sendBuiltShare } from './share-file.js';
 import { missionSkills, ownSkillNames, setSkillAccess, SkillAccessError } from './skill-access.js';
 import { checkSkillText, installSkill, isSkillName, MAX_SKILL_BYTES, MAX_SKILL_FILES, readLibrarySkill, SKILL_FILE, skillFingerprint, skillNameProblem } from '../skills/index.js';
 import { AccessError, accessLocked, applyAccess, applyFolders, foldersFor, newChangingAllows, offeredTo, operationsFor, operationsOf, parseChanges, parseFolders } from './tool-access.js';
+import { buildAccessTree } from './access-tree.js';
 
 /**
  * The routes of the Missions section of the Settings page (§5.2). The user acts in person, behind
@@ -468,6 +469,7 @@ export function missionRoutes(h: Harness, options: MissionRoutesOptions): PageRo
     return {
       locked: editable(m.id) ? null : 'This system mission is part of the program. The page shows its access and changes nothing of it.',
       legacy: isLegacyManifest(m),
+      tree: buildAccessTree(h, m),
       tools: rows,
       unknown,
     };

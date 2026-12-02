@@ -599,7 +599,7 @@ describe('the Missions section script (§5.2)', () => {
     expect(page.path()).toBe(`/settings/missions/${m?.id}/access`);
     await until(() => page.find((n) => n.id === 'access-tool-web-search-action-web-search') !== undefined, 'the Access tab');
     expect(page.byId('access-tool-web-search-action-web-search').value).toBe('off');
-    await page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'All reads on for tool:web_search')!.fire('click');
+    await page.byId('shortcut-tool-web-search-reads').fire('click');
     await page.waitForText('Saved for tool:web_search: search: Off to Allowed.');
     expect(r.harness.registry.get(m!.id)?.tools).toEqual(['tool:web_search']);
     expect(page.byId('access-tool-web-search-action-web-search').value).toBe('allowed');
@@ -686,34 +686,32 @@ describe('the Missions section script (§5.2)', () => {
     const r = await rig({ agentYaml: 'agent_name: Ada\nmodel_login: subscription\n', before: (root) => void copyExampleTool(join(root, 'library', 'tools')) });
     await r.harness.settle();
     const m = r.harness.registry.create({ name: 'runner', description: 'Runs things', triggers: [{ use: 'trigger:chat' }], tools: [], context: { instructions: 'x' }, signals: [], gates: [] });
-    let asked = '';
-    let answer = false;
-    const page = await settingsPage(r, `/settings/missions/${m.id}/access`, {
-      confirm: (text: string) => {
-        asked = text;
-        return answer;
-      },
-    });
-    await page.waitForText('Own tools');
+    const page = await settingsPage(r, `/settings/missions/${m.id}/access`);
+    await page.waitForText('Tools');
     expect(page.text()).toContain('Built-in tools');
-    // The name of a tool leads to its page in the library.
-    expect(link(page, 'tool:word_count').getAttribute('href')).toBe('/settings/library/tools/word_count');
+    // The block links to the tool's page in the library.
+    expect(page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/tools/word_count')).toBeDefined();
     // A command always asks, so its control has no Allowed.
     const shellStates = page.byId('access-tool-shell-action-shell-run').all().filter((n) => n.tagName === 'OPTION').map((n) => n.textContent);
     expect(shellStates).toEqual(['Off', 'Ask']);
 
     const save = () => page.byId('access-tool-word-count-action-text-save-count');
     save().value = 'allowed';
-    await save().fire('change');
-    await until(() => asked !== '', 'the question');
-    expect(asked).toContain('This change lets action:text.save_count run with no approval.');
+    const pendingCancel = save().fire('change');
+    await until(() => page.find((n) => n.tagName === 'DIALOG') !== undefined, 'the allow dialog');
+    expect(dialogOf(page).textContent).toContain('Allow without asking?');
+    expect(dialogOf(page).textContent).toContain('save_count');
+    expect(dialogOf(page).textContent).toContain('Ask keeps your approval for each call. Choose Allowed only for a mission that you trust with these changes.');
+    await inDialog(page, 'Cancel').fire('click');
+    await pendingCancel;
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
     await until(() => save().value === 'off', 'the control back to Off');
 
-    asked = '';
-    answer = true;
     save().value = 'allowed';
-    await save().fire('change');
+    const pendingAllow = save().fire('change');
+    await until(() => page.find((n) => n.tagName === 'DIALOG') !== undefined, 'the allow dialog again');
+    await inDialog(page, 'Allow').fire('click');
+    await pendingAllow;
     await page.waitForText('Saved for tool:word_count: save_count: Off to Allowed. The tool is now in the list of tools of the mission. action:text.save_count now runs with no approval.');
     expect(r.harness.registry.get(m.id)?.gates).toEqual([{ use: 'gate:allow', for: 'action:text.save_count' }]);
 
@@ -725,7 +723,7 @@ describe('the Missions section script (§5.2)', () => {
     await page.waitForText('the note is now "Show me the count first."');
     expect(r.harness.registry.get(m.id)?.gates).toEqual([{ use: 'gate:require_approval', for: 'action:text.save_count', note: 'Show me the count first.' }]);
 
-    await page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'All off for tool:word_count')!.fire('click');
+    await page.byId('shortcut-tool-word-count-off').fire('click');
     await page.waitForText('Every operation is off, so the tool left the list of tools of the mission.');
     expect(r.harness.registry.get(m.id)).toMatchObject({ tools: [], gates: [] });
   });
@@ -871,58 +869,33 @@ describe('the Tools page of the Library (§5.4)', () => {
     await page.waitForText('The tool tool:letters is added to library/tools/letters.');
     expect(page.path()).toBe('/settings/library/tools/letters');
     expect(page.text()).toContain('Waits for a restart.');
-    // A tool that is not loaded yet cannot be given to a mission.
-    await page.waitForText('The tool is not loaded yet. You can give it to missions after the restart that loads it.');
-    expect(accessSelect(page, 'counter', 'count').disabled).toBe(true);
-    expect(page.find((n) => n.tagName === 'BUTTON' && n.textContent === 'Save the access')).toBeUndefined();
+    await page.waitForText('No mission holds access.');
 
-    // The loaded example: every operation starts Off. A shortcut sets the selects, and Save writes the manifest.
+    // The loaded example: Access tab shows Missions with access, Revoke, and Give a mission access.
     await link(page, 'Back to the tools').fire('click');
     await page.waitForText('word_count');
     await page.find((n) => n.tagName === 'A' && n.getAttribute('href') === '/settings/library/tools/word_count')!.fire('click');
     await page.waitForText('Missions with access');
     expect(page.text()).toContain('action:text.save_count');
     expect(page.path()).toBe('/settings/library/tools/word_count');
-    expect(accessSelect(page, 'counter', 'count').value).toBe('off');
-    expect(accessSelect(page, 'counter', 'save_count').value).toBe('off');
-    // The choices are Off, Ask and Allowed.
-    expect(accessSelect(page, 'counter', 'save_count').all().filter((n) => n.tagName === 'OPTION').map((n) => n.textContent)).toEqual(['Off', 'Ask', 'Allowed']);
-    await shortcut(page, 'All on, changes ask', 'counter').fire('click');
-    expect(accessSelect(page, 'counter', 'count').value).toBe('allowed');
-    expect(accessSelect(page, 'counter', 'save_count').value).toBe('ask');
-    await page.button('Save the access').fire('click');
-    await page.waitForText('The access is saved.');
-    expect(page.text()).toContain('counter: count: Off to Allowed, save_count: Off to Ask');
-    const given = r.harness.registry.get(m.id)!;
-    expect(given.tools).toEqual(['tool:word_count']);
-    expect(given.gates).toEqual([{ use: 'gate:allow', for: 'action:text.count' }, { use: 'gate:require_approval', for: 'action:text.save_count' }]);
+    await page.waitForText('No mission holds access.');
 
-    // Allowed for an operation that changes something asks first. No keeps the manifest.
-    // The click waits for the dialog, so the test answers the dialog before it waits for the click.
-    accessSelect(page, 'counter', 'save_count').value = 'allowed';
-    let saving = page.button('Save the access').fire('click');
-    await until(() => page.find((n) => n.tagName === 'DIALOG') !== undefined, 'the dialog');
-    expect(dialogOf(page).textContent).toContain('runs these operations without asking you, and each one changes something: action:text.save_count');
-    await inDialog(page, 'Cancel').fire('click');
-    await saving;
-    await page.waitForText('counter: not saved.');
-    expect(r.harness.registry.get(m.id)?.version).toBe(given.version);
-    saving = page.button('Save the access').fire('click');
-    await until(() => page.find((n) => n.tagName === 'DIALOG') !== undefined, 'the dialog');
-    await inDialog(page, 'Allow').fire('click');
-    await saving;
-    await page.waitForText('counter: save_count: Ask to Allowed');
-    expect(r.harness.registry.get(m.id)?.gates).toContainEqual({ use: 'gate:allow', for: 'action:text.save_count' });
-
-    // All off removes the tool and its gates. All reads on gives it again, with the change off.
-    await shortcut(page, 'All off', 'counter').fire('click');
-    await page.button('Save the access').fire('click');
-    await page.waitForText('counter: count: Allowed to Off, save_count: Allowed to Off');
+    // Give access via the mission's Access tab, then verify it shows up and Revoke works.
+    await r.post(`/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'allowed' }, { action: 'action:text.save_count', state: 'ask' }] });
+    await link(page, 'Access').fire('click');
+    await page.waitForText('Read, Write (asks).');
+    expect(page.button('Revoke')).toBeDefined();
+    const revoking = page.button('Revoke').fire('click');
+    await until(() => page.find((n) => n.tagName === 'DIALOG') !== undefined, 'the revoke dialog');
+    expect(dialogOf(page).textContent).toContain('Revoke access of counter?');
+    await inDialog(page, 'Revoke').fire('click');
+    await revoking;
+    await page.waitForText('No mission holds access.');
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
     expect(r.harness.registry.get(m.id)?.gates).toEqual([]);
-    await shortcut(page, 'All reads on', 'counter').fire('click');
-    await page.button('Save the access').fire('click');
-    await page.waitForText('counter: count: Off to Allowed');
+
+    // Give Read access again for the Archive and Delete steps below.
+    await r.post(`/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'allowed' }] });
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:word_count']);
     expect(r.harness.registry.get(m.id)?.gates).toEqual([{ use: 'gate:allow', for: 'action:text.count' }]);
 
@@ -956,12 +929,9 @@ describe('the Tools page of the Library (§5.4)', () => {
     await page.waitForText('The tool tool:word_count is back in library/tools/.');
 
     // Give it to the mission again, then delete it: the page asks to remove it from the mission first.
+    await r.post(`/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'allowed' }] });
     await link(page, 'Access').fire('click');
-    await page.waitForText('Save the access');
-    expect(await infoText(page, 'About Access')).toContain('Every operation of a new tool starts Off.');
-    await shortcut(page, 'All reads on', 'counter').fire('click');
-    await page.button('Save the access').fire('click');
-    await page.waitForText('counter: count: Off to Allowed');
+    await page.waitForText('Read.');
     await link(page, 'Delete').fire('click');
     await page.waitForText('These missions list the tool: counter.');
     await page.button('Delete the tool').fire('click');
@@ -1056,24 +1026,22 @@ describe('the MCP servers page of the Library (§5.5)', () => {
     // A mark is a label: it does not let a call run without asking.
     expect(await infoText(page, 'About Tools')).toContain('It is a label: it does not let a call run without asking.');
 
-    // Access: every tool starts Off. All reads on uses the marks: read_note is Allowed, write_note stays Off.
+    // Access: starts empty; give access via the mission's Access tab, then verify holders list.
     await tab(page, 'Access').fire('click');
-    await page.waitForText('Save the access');
-    expect(await infoText(page, 'About Access')).toContain('Every operation of a new tool starts Off.');
-    expect(accessSelect(page, 'keeper', 'read_note').value).toBe('off');
-    await shortcut(page, 'All reads on', 'keeper').fire('click');
-    expect(accessSelect(page, 'keeper', 'read_note').value).toBe('allowed');
-    expect(accessSelect(page, 'keeper', 'write_note').value).toBe('off');
-    accessSelect(page, 'keeper', 'write_note').value = 'ask';
-    await page.button('Save the access').fire('click');
-    await page.waitForText('The access is saved.');
-    expect(page.text()).toContain('keeper: read_note: Off to Allowed, write_note: Off to Ask');
+    await page.waitForText('No mission holds access.');
+    expect(await infoText(page, 'About Missions with access')).toContain('Access is edited in the Access tab of each mission.');
+    await r.post(`/api/settings/missions/${m.id}/access`, {
+      toolId: 'tool:mcp_notes',
+      changes: [{ action: 'action:mcp_notes.read_note', state: 'allowed' }, { action: 'action:mcp_notes.write_note', state: 'ask' }],
+    });
+    await tab(page, 'Access').fire('click');
+    await page.waitForText('Read, Write (asks).');
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:mcp_notes']);
     expect(r.harness.registry.get(m.id)?.gates).toEqual([
       { use: 'gate:allow', for: 'action:mcp_notes.read_note' },
       { use: 'gate:require_approval', for: 'action:mcp_notes.write_note' },
     ]);
-    expect(page.text()).toContain('Missions with access: keeper');
+    expect(page.text()).toContain('keeper');
 
     // A server that a mission lists: the page asks first, in a dialog.
     await page.button('Disable').fire('click');
@@ -1093,7 +1061,8 @@ describe('the MCP servers page of the Library (§5.5)', () => {
     expect(tools.text()).not.toContain('mcp_notes');
 
     await notesTile!.fire('click');
-    await page.waitForText('Missions with access: keeper');
+    await page.waitForText('tool:mcp_notes');
+    expect(page.byId('mcp-server').textContent).not.toContain('Missions with access');
     await tab(page, 'Delete').fire('click');
     await page.waitForText('These missions list the server: keeper.');
     await page.button('Delete the server').fire('click');

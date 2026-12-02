@@ -123,11 +123,6 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     }));
   }
 
-  function missionsNode(missions) {
-    if (missions.length === 0) return el('span', { className: 'muted', text: 'none' });
-    return el('span', { text: missions.map(function (m) { return m.name + (m.loaded ? '' : ' (not loaded)'); }).join(', ') });
-  }
-
   // ------------------------------------------------------------ the restart
 
   /** Says that a change waits for a restart, and how to restart: with a button for the service, by hand otherwise. */
@@ -247,7 +242,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
   async function restore(t, after) {
     const r = await MA.api('POST', '/api/settings/tools/' + t.name + '/restore', {});
     if (!r.ok) say('bad', MA.errorText(r), problemsOf(r));
-    else say('ok', 'The tool ' + t.id + ' is back in library/tools/. It loads at the next start of the agent. Then give it to missions in Access.');
+    else say('ok', 'The tool ' + t.id + ' is back in library/tools/. It loads at the next start of the agent. Then give it to a mission in the Access tab of that mission.');
     after();
   }
 
@@ -344,7 +339,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
         MA.replace(result, errorNode(r));
         return;
       }
-      say('ok', 'The tool ' + r.data.id + ' is added to library/tools/' + r.data.name + '. It loads at the next start of the agent. Restart the agent to use it. Every operation is off for every mission until you set its access.');
+      say('ok', 'The tool ' + r.data.id + ' is added to library/tools/' + r.data.name + '. It loads at the next start of the agent. Restart the agent to use it. Every operation is off for every mission until you set it in the Access tab of a mission.');
       shell.go(pageOf(r.data.name));
     } } });
     const fileRows = p.files.map(function (f) { return el('tr', null, [td(el('code', { text: f.path })), td(MA.bytes(f.size), 'num')]); });
@@ -463,8 +458,6 @@ export const SETTINGS_TOOLS_JS = `'use strict';
         t.reason ? el('p', { className: t.state === 'broken' ? 'error' : 'help', text: t.reason }) : null,
         el('h3', { text: 'Operations' }),
         operationsNode(t.operations),
-        el('h3', { text: 'Missions with access' }),
-        missionsNode(t.missions),
         d.declarationText !== null ? el('details', null, [el('summary', { text: 'The declaration, tool.json' }), el('pre', { className: 'log', text: d.declarationText })]) : null,
       ]),
     ];
@@ -484,17 +477,13 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     if (current === 'delete') drawDelete(body, d);
   }
 
-  function drawAccess(body, d, redraw) {
+  function drawAccess(body, d) {
     const t = d.tool;
-    MA.replace(body, shell.card('tool-access', 'Access', ui.accessPart({
+    MA.replace(body, ui.holdersPart({
+      kind: 'tool',
+      name: t.name,
       prefix: 'tool-access-',
-      tool: t.name,
-      access: d.access,
-      done: function (kind, text, list) {
-        say(kind, text, list);
-        redraw();
-      },
-    }), { info: ui.accessPartHelp(d.access) }));
+    }));
   }
 
   function drawCredentials(body, d, redraw) {

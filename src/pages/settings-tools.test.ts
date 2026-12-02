@@ -126,23 +126,23 @@ describe('the list of tools (chapter 5.4)', () => {
   });
 });
 
-describe('the access of the missions to a tool (chapter 5.4, §D.3)', () => {
+describe('the access of the missions to a tool (chapter 5.2, §D.3)', () => {
   it('adds the tool with the first operation that is on, and removes it with its gates with the last one that is off', async () => {
     const r = await rig(withExample);
     const m = counter(r);
     expect((await accessOf(r, 'word_count', m.id))?.operations.map((o: Json) => o.state)).toEqual(['off', 'off']);
-    const first = await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.save_count', state: 'ask', note: 'Check the label first' }] });
+    const first = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.save_count', state: 'ask', note: 'Check the label first' }] });
     expect(first.data).toMatchObject({ ok: true, changes: ['save_count: Off to Ask'], added: true, removed: false });
     expect(r.harness.registry.get(m.id)).toMatchObject({ format: 2, tools: ['tool:word_count'], gates: [{ use: 'gate:require_approval', for: 'action:text.save_count', note: 'Check the label first' }] });
     expect((await accessOf(r, 'word_count', m.id))?.operations[1]).toMatchObject({ state: 'ask', note: 'Check the label first' });
-    const second = await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.count', state: 'allowed' }] });
+    const second = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'allowed' }] });
     expect(second.data).toMatchObject({ changes: ['count: Off to Allowed'], added: false, removed: false });
     // The same answer again changes nothing and writes no new version.
     const version = r.harness.registry.get(m.id)!.version;
-    expect((await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.count', state: 'allowed' }] })).data.changes).toEqual([]);
+    expect((await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'allowed' }] })).data.changes).toEqual([]);
     expect(r.harness.registry.get(m.id)!.version).toBe(version);
-    const last = await post(r, '/api/settings/tools/word_count/access', {
-      missionId: m.id,
+    const last = await post(r, `/api/settings/missions/${m.id}/access`, {
+      toolId: 'tool:word_count',
       changes: [
         { action: 'action:text.count', state: 'off' },
         { action: 'action:text.save_count', state: 'off' },
@@ -160,16 +160,15 @@ describe('the access of the missions to a tool (chapter 5.4, §D.3)', () => {
   it('asks first before Allowed for an operation that changes something, and saves it with confirmAllow', async () => {
     const r = await rig(withExample);
     const m = counter(r);
-    const ask = await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.count', state: 'allowed' }, { action: 'action:text.save_count', state: 'allowed' }] });
+    const ask = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'allowed' }, { action: 'action:text.save_count', state: 'allowed' }] });
     expect(ask.status).toBe(409);
     expect(ask.data).toMatchObject({ needsConfirm: true, allows: ['action:text.save_count'] });
-    expect(ask.data.error).toContain('counter runs these operations without asking you, and each one changes something: action:text.save_count');
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
-    const done = await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.save_count', state: 'allowed' }], confirmAllow: true });
+    const done = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.save_count', state: 'allowed' }], confirmAllow: true });
     expect(done.data).toMatchObject({ ok: true, changes: ['save_count: Off to Allowed'] });
     expect(r.harness.registry.get(m.id)?.gates).toEqual([{ use: 'gate:allow', for: 'action:text.save_count' }]);
     // Allowed that is Allowed already does not ask again.
-    expect((await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.save_count', state: 'allowed' }] })).status).toBe(200);
+    expect((await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.save_count', state: 'allowed' }] })).status).toBe(200);
   });
 
   it('sets a shell command to Ask when Allowed is asked, because it always asks', async () => {
@@ -177,7 +176,7 @@ describe('the access of the missions to a tool (chapter 5.4, §D.3)', () => {
     const m = counter(r);
     const shell = SHELL_TOOL_ID.slice('tool:'.length);
     expect((await accessOf(r, shell, m.id))?.operations).toEqual([{ action: SHELL_ACTION, label: 'run', effect: 'change', alwaysAsks: true, state: 'off', note: null }]);
-    const done = await post(r, `/api/settings/tools/${shell}/access`, { missionId: m.id, changes: [{ action: SHELL_ACTION, state: 'allowed' }] });
+    const done = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: SHELL_TOOL_ID, changes: [{ action: SHELL_ACTION, state: 'allowed' }] });
     expect(done.data).toMatchObject({ ok: true, changes: ['run: Off to Ask'], added: true });
     expect(r.harness.registry.get(m.id)?.gates).toEqual([{ use: 'gate:require_approval', for: SHELL_ACTION }]);
   });
@@ -189,22 +188,20 @@ describe('the access of the missions to a tool (chapter 5.4, §D.3)', () => {
       },
     });
     const m = counter(r);
-    const reserved = await post(r, '/api/settings/tools/mission_registry/access', { missionId: m.id, changes: [{ action: 'action:registry.list', state: 'allowed' }] });
-    expect(reserved.status).toBe(400);
-    expect(reserved.data.error).toBe('counter: The tool is reserved for another mission.');
-    const code = await post(r, '/api/settings/tools/web_search/access', { missionId: 'sys-chat', changes: [{ action: 'action:web.search', state: 'allowed' }] });
-    expect(code.status).toBe(400);
+    const reserved = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:mission_registry', changes: [{ action: 'action:registry.list', state: 'allowed' }] });
+    expect(reserved.status).toBe(404);
+    const code = await post(r, '/api/settings/missions/sys-chat/access', { toolId: 'tool:web_search', changes: [{ action: 'action:web.search', state: 'allowed' }] });
+    expect(code.status).toBe(409);
     expect(code.data.error).toContain('Its manifest is part of the program.');
-    expect((await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:other.thing', state: 'ask' }] })).data.error).toBe('action:other.thing is not an operation of tool:word_count.');
-    expect((await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.count', state: 'on' }] })).status).toBe(400);
-    expect((await post(r, '/api/settings/tools/word_count/access', { changes: [] })).status).toBe(400);
-    expect((await post(r, '/api/settings/tools/word_count/access', { missionId: 'm_zzzzzzzzzzzz', changes: [] })).status).toBe(404);
-    expect((await post(r, '/api/settings/tools/nothing/access', { missionId: m.id, changes: [] })).status).toBe(404);
+    expect((await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:other.thing', state: 'ask' }] })).data.error).toBe('action:other.thing is not an operation of tool:word_count.');
+    expect((await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'on' }] })).status).toBe(400);
+    expect((await post(r, `/api/settings/missions/${m.id}/access`, { changes: [] })).status).toBe(400);
+    expect((await post(r, '/api/settings/missions/m_zzzzzzzzzzzz/access', { toolId: 'tool:word_count', changes: [] })).status).toBe(404);
+    expect((await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:nothing', changes: [] })).status).toBe(404);
     // A tool that is added after the start waits for the restart that loads it.
     copyExampleTool(pathsFor(r.root).toolsDir, 'letters');
-    const waiting = await post(r, '/api/settings/tools/letters/access', { missionId: m.id, changes: [] });
-    expect(waiting.status).toBe(409);
-    expect(waiting.data.error).toBe('The tool is not loaded yet. You can give it to missions after the restart that loads it.');
+    const waiting = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:letters', changes: [] });
+    expect(waiting.status).toBe(404);
     expect(r.harness.registry.get(m.id)?.version).toBe(1);
   });
 
@@ -310,7 +307,7 @@ describe('sharing, adding from a file, archiving and removing an own tool (chapt
   it('removes the tool with its gates from the missions when asked, and refuses the removal while a mission lists it', async () => {
     const r = await rig(withExample);
     const m = counter(r);
-    const given = await post(r, '/api/settings/tools/word_count/access', { missionId: m.id, changes: [{ action: 'action:text.count', state: 'allowed' }] });
+    const given = await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:word_count', changes: [{ action: 'action:text.count', state: 'allowed' }] });
     expect(given.data).toMatchObject({ ok: true, changes: ['count: Off to Allowed'], added: true, removed: false });
     expect(r.harness.registry.get(m.id)?.tools).toEqual(['tool:word_count']);
 
@@ -321,7 +318,7 @@ describe('sharing, adding from a file, archiving and removing an own tool (chapt
     expect(removed.data).toEqual({ ok: true, restart: true, unlisted: ['counter'] });
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
     expect(r.harness.registry.get(m.id)?.gates).toEqual([]);
-    expect(changes(r).filter((c) => c.section === 'tools').map((c) => `${c.action} ${c.target}`)).toEqual([`access ${m.id}`, `unassign ${m.id}`, 'remove tool:word_count']);
+    expect(changes(r).filter((c) => c.section === 'tools').map((c) => `${c.action} ${c.target}`)).toEqual([`unassign ${m.id}`, 'remove tool:word_count']);
     // No tool of the harness can be removed, archived or shared.
     expect((await post(r, '/api/settings/tools/web_search/remove', { id: 'tool:web_search' })).status).toBe(409);
     expect((await post(r, '/api/settings/tools/web_search/archive', { confirm: true })).status).toBe(409);

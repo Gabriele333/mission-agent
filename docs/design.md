@@ -425,7 +425,7 @@ Each skill is a folder with one `SKILL.md` file and optionally other files, such
 
 **The skill library.** The folder `library/skills/` holds the skills that the user adds for the missions to use, one folder per skill (§A.5). The name of the folder is the name of the skill: lowercase letters and digits, with single hyphens between them, at most 64 characters. The `name` in the front matter, when there is one, is the same. A skill of the library holds regular files only, so a link makes it not valid. It has at most 200 files and 8 MB, its `SKILL.md` at most 100 KB, and its description at most 1,024 characters. Its front matter holds only `name`, `description`, `license`, `compatibility`, `metadata` and `version`. A key such as `hooks`, which would run a command outside the gate, or `allowed-tools`, makes the skill not valid. A skill that is not valid stays in the folder, the Settings page names its problem, and no mission gets it.
 
-A mission may use a skill of the library only when its manifest lists the skill's name in `skills` (§A.4). Every other skill of the library is Off for it. A new skill therefore reaches no mission until the user switches it on. The user does that on the page Skills or in the Access tab of the mission (chapter 5.4, 5.2), or the mission admin does it with an edit that the user approves (§4.2).
+A mission may use a skill of the library only when its manifest lists the skill's name in `skills` (§A.4). Every other skill of the library is Off for it. A new skill therefore reaches no mission until the user switches it on. The user does that in the Access tab of the mission (chapter 5.2), or the mission admin does it with an edit that the user approves (§4.2). The Access tab on the page of the skill lists the missions that hold it and can revoke them (chapter 5.4).
 
 **How a run gets its skills of the library.** The harness does not pass `library/skills/` to the SDK. Before each run, it copies the skills that the manifest lists, and only those, to `state/run-skills/<mission id>/library/skills/`, and passes `state/run-skills/<mission id>/library/` as one more plugin. The SDK then names each one `library:<skill name>`, and finds no other skill of the library. The harness copies a skill again only when one of its files changed, and removes the copy of a skill that the manifest no longer lists. A listed skill that the library does not have, or that is not valid, is left out. The run still starts, and the harness writes it to its log once. A run with no listed skill gets no such plugin. The SDK's `skills` option was not used: it only filters the skills that the model is told about, and the SDK still loads the others.
 
@@ -778,7 +778,7 @@ There is no operation that deletes a file for good. `read_file` reads at most 2 
 
 **The folder limits of Google Drive.** Google's scopes reach the whole Drive, so the limit is kept by the harness, in code, on every call. The account has a list of folders, which the user edits on the page of the account. Each folder has a key chosen by the user, of lowercase letters, digits and hyphens, starting with a letter, at most 30 characters, such as `invoices`; its Drive id; its name, as Google gave it when the user added it; and a level, Read or Read and write, which cannot be higher than the level of Google Drive. The user adds a folder by its link or its id. The harness reads it from Google with the account, and refuses a file, a shortcut, a folder in the trash, or an id that the account cannot see. A folder of a shared drive works the same way. An account has at most 50 folders.
 
-A mission gets some of these folders, each at Read or Read and write, in its manifest (§A.4), through the Access tab. The level that applies is the lowest of the mission's, the folder's on the account, and the level of Google Drive. With no folder, the tool reaches nothing. Folders are a second condition: the access of each operation (§D.3) still applies.
+A mission gets some of these folders, each at Read or Read and write, in its manifest (§A.4), through the Access tab of the mission (chapter 5.2). The level that applies is the lowest of the mission's, the folder's on the account, and the level of Google Drive. With no folder, the tool reaches nothing. Folders are a second condition: the access of each operation (§D.3) still applies.
 
 A file is inside a folder when one chain of its parents leads to that folder. A sub-folder, and everything below it, is inside. A file with two parents is inside when one of them is. A shortcut leads to its target: both the shortcut and its target must be inside, and the operation acts on the target. Each call reads the mission's folders again, from its current manifest and the current account, so a change in the Access tab applies to the next call, also in a run in progress, and a folder that the user lowers or removes on the account counts at once. Each call reads the file itself fresh from Google. The folders above it are kept in memory for 60 seconds, at most 2,000 for each account, and the walk reads at most 200 folders above one file. A folder that someone moved out of an allowed folder can therefore still count as inside for up to 60 seconds. A move or a rename by the tool forgets the cached entry at once.
 
@@ -827,7 +827,7 @@ The port of the local server is kept across restarts. When another program holds
 
 **Disconnect.** The user types the name of the account. The page first names the missions that list its tool or subscribe to its triggers, and the user may remove the account from them in the same step. The harness asks X to revoke the refresh token and then the access token, at `POST /2/oauth2/revoke`. When X does not confirm the revoke, the rest still happens, and the page says to remove the access of the app in the settings of the X account. The harness deletes the two Keychain items, the file of the account and the saved positions of its triggers. The counts of the spending counter of the month stay, so the Cost center still shows them.
 
-**The tool.** Each signed-in account with a level other than Off has one tool, `tool:x_posts_<name>`, with the actions `action:x_posts_<name>.<operation>`. Its MCP server in a run is `x_posts_<name>`, inside the harness. It appears and goes with no restart. It shows in Library, Tools, under Integrations, and in the Access tab of the mission and of the account.
+**The tool.** Each signed-in account with a level other than Off has one tool, `tool:x_posts_<name>`, with the actions `action:x_posts_<name>.<operation>`. Its MCP server in a run is `x_posts_<name>`, inside the harness. It appears and goes with no restart. It shows in Library, Tools, under Integrations, and in the Access tab of each mission. The Access tab of the account lists the missions that hold access and can revoke them (chapter 5.5).
 
 | Operation         | Mark   | What it does                                                                                        |
 | ----------------- | ------ | --------------------------------------------------------------------------------------------------- |
@@ -1122,7 +1122,7 @@ Every operation starts Off. The manifest holds the states as gates. A gate names
 
 When an operation is Off, the model receives this message: "The action <id> is refused: this mission has no access to it. The user can switch it on in the Settings page."
 
-The mark of an operation, `read` or `change`, does not decide whether a call runs. The Settings page uses it for its shortcuts, and warns before the user sets a changing operation to Allowed (chapter 5.2). The mission admin uses it when it drafts a manifest: an operation that only reads may be Allowed, and one that changes something is Ask, unless the user asks to let it run (§4.2).
+The mark of an operation, `read` or `change`, does not decide whether a call runs. The gate still decides each call per operation from the manifest. The Access tab of a mission is the only place in the Settings page that edits access, showing a feature-by-level matrix over the operations (chapter 5.2). The Settings page uses the mark for its shortcuts, for placing unmapped operations in the matrix, and to warn before the user sets a changing operation to Allowed. Each page of the Library lists the missions that hold access and can revoke them (chapter 5.4, 5.5). The mission admin uses the mark when it drafts a manifest: an operation that only reads may be Allowed, and one that changes something is Ask, unless the user asks to let it run (§4.2).
 
 The three kinds of gate are built into the harness, so a developer adds no gate code. The user approves every gate when approving the manifest ([Mission admin](#42-mission-admin)), or sets it in person in the Settings page ([chapter 5](#5-settings-page)). A gate written as a sentence, which a model would have to judge, is not part of the first version.
 
@@ -1839,11 +1839,80 @@ The menu of a mission holds Edit, Share, Transfer, Freeze or Unfreeze, Archive o
 
 **Edit.** A form holds the name, the description, the instructions, the triggers, the model and the effort. The triggers are the chat and the timers, each timer with its cron text. The tools and the gates are set in the Access tab. "Edit as text" shows the whole manifest as YAML in a text box, with the tools and the gates. The registry checks the text, and the page shows each error. When a change of the text adds a `gate:allow` for a changing operation, the page says so before it saves: that action then runs with no approval (§D.3). The help of the name field says what a new name does: the folder moves to `missions/<new name>/`, the chat command changes, and the conversation, the memory and the data are kept (§A.4). After a rename, the page names the new folder.
 
-**Access.** The Access tab sets which operations of which tools the mission may use (§D.3). It lists every tool of the library that the mission may have, grouped by kind: the tools that come with the harness, the own tools, the connected MCP servers and the integrations, such as the Gmail tool, the Google Calendar tool and the Google Drive tool of a Google account (§A.6). A reserved tool is listed only for the missions that it is reserved for (§C.5). Each operation has one row, with its action id, its mark, `read` or `change`, and one control with three states: Off, Ask and Allowed. For a shell command and a registry action, which always ask when they are on, the control has no Allowed. An operation in Ask has a field for the note of its gate, the sentence shown in the approval request. Each tool has three shortcuts:
+**Access.** The Access tab of a mission (`/settings/missions/<id>/access`) is the only place in the Settings page where access is edited (§D.3). It shows a tree of closed `<details>` groups in this order, omitting any empty group:
+
+1. Integrations: grouped by integration ("Google", "X"), then by account with its address or user name, then one block per product (Gmail, Google Calendar, Google Drive, or X posts). Under an account's products, any trigger subscriptions of that account appear as read-only lines with an info note that subscriptions are edited in "Edit as text" and removed by Revoke on the account page.
+2. MCP servers: one block per connected server.
+3. Tools: one block per own tool of the library.
+4. Built-in tools: one block per built-in tool. A reserved tool appears only for the missions it is reserved for (§C.5).
+5. Skills: library skills with Off or On, plus "Its own skills" with "Copy to the library".
+6. "Listed, but not here now": tools listed in the manifest that the catalog lacks now.
+
+Each group and block summary shows an icon where one exists, its name (product name plus `code` tool id for tool blocks), a count such as `3 of 12 on` (normal text when at least one operation is on, muted when zero), and a short blocked state such as "Sign in again" when blocked. Opening `/settings/missions/<id>/access?open=<target>` expands the path to that item and scrolls to it (`<tool id>` for a tool, `google:<name>` or `x:<name>` for an account and its products, `skill:<name>` for the Skills group). Open groups and keyboard focus stay intact across saves.
+
+Each tool block shows a matrix of features (rows) against levels (columns) in the fixed order Read, Write, Send, Delete. Send covers operations that reach other people: a mail, a share, a public post or an answer to an invitation. A product shows only columns where it has at least one operation. Each column header carries an info control explaining the level. A cell with operations holds one `select` with Off, Ask and Allowed (Off and Ask only when every operation always asks, such as shell or registry). When operations in one cell disagree, the `select` shows a disabled selected "Mixed" option; picking a state sets every operation in the cell in one request. Small muted text under the `select` lists the cell's operation short names. Empty cells carry screen-reader text "No operation". A cell whose operations the tool does not have now, such as the write operations of an account at Read only, shows a disabled `select` at Off, the names of its operations and the words "Not available". One line above the matrix names the levels that are not available and links to the page of the account, where the user can raise the level. Before a changing operation becomes Allowed, a dialog of the page names the operations and asks. On narrow windows the matrix scrolls sideways inside its block.
+
+The server builds the matrix from the permission map in `src/manifest/permission-map.ts`, so the page script holds no map. Unmapped own tools and MCP servers place each operation on its own row under Read (`effect: read`) or Write (`effect: change`). Any operation missing from a mapped tool's table falls back to its own row by effect so a new operation never vanishes.
+
+Gmail:
+
+| Feature | Read | Write | Send | Delete |
+| --- | --- | --- | --- | --- |
+| Messages | `search`, `read_message`, `read_thread` | `untrash` | `send` | `trash` |
+| Drafts | | `create_draft` | | |
+| Labels | `list_labels` | `modify_labels` | | |
+| Attachments | `save_attachment` | | | |
+
+Google Calendar:
+
+| Feature | Read | Write | Send | Delete |
+| --- | --- | --- | --- | --- |
+| Calendars | `list_calendars` | | | |
+| Events | `list_events`, `get_event` | `create_event`, `update_event` | | `delete_event` |
+| Free and busy times | `free_busy` | | | |
+| Invitations | | | `respond` | |
+
+Google Drive:
+
+| Feature | Read | Write | Send | Delete |
+| --- | --- | --- | --- | --- |
+| Folders | `list_folders`, `list_folder` | `create_folder` | | |
+| Files | `search`, `get_file`, `read_file`, `download` | `create_file`, `update_file`, `rename`, `move`, `untrash` | | `trash` |
+| Sharing | | | `share` | |
+
+X posts:
+
+| Feature | Read | Write | Send | Delete |
+| --- | --- | --- | --- | --- |
+| Posts | `get_post`, `user_posts` | | `post`, `reply` | `delete_post` |
+| Search | `search` | | | |
+| Timeline and mentions | `home_timeline`, `mentions` | | | |
+| Users | `get_user` | | | |
+| Likes | | `like` | | `unlike` |
+| Reposts | | | `repost` | `undo_repost` |
+| Bookmarks | `bookmarks` | `bookmark` | | `remove_bookmark` |
+
+Built-in tools:
+
+| Tool | Feature | Read | Write | Send | Delete |
+| --- | --- | --- | --- | --- | --- |
+| `tool:web_search` | Web pages | `web.search` | | | |
+| `tool:web_fetch` | Web pages | `web.fetch` | | | |
+| `tool:shell` | Commands | | `shell.run` | | |
+| `tool:mission_registry` | Missions | `registry.list`, `registry.read`, `catalog.list`, `library.list`, `library.read` | `registry.create`, `registry.edit`, `registry.freeze` | | `registry.delete` |
+| `tool:mission_call` | Hand over | `mission.call` | | | |
+| Always-on harness | Messages | | | `message.send` | |
+| Always-on harness | Files | `file.delete` | | | |
+
+Each block keeps three shortcuts:
 
 - "All reads on" sets each `read` operation to Allowed, and each `change` operation to Off.
 - "All on, changes ask" sets each `read` operation to Allowed and each `change` operation to Ask.
 - "All off" sets every operation to Off.
+
+For Google Drive, the Folders section stays below the matrix. Below the matrix (and Folders), a closed `<details>` named "Each operation" holds the per-operation table with each operation's select, facts and Ask note field with "Save the note".
+
+The routes of the Access tab are `GET /api/settings/missions/:id/access` (returns the tree, the per-operation list, folders, subscriptions, counts and skills), `POST /api/settings/missions/:id/access` (applies operation changes or a shortcut), `POST /api/settings/missions/:id/folders` (applies Drive folder changes), and `POST /api/settings/missions/:id/skills` (switches a library skill On or Off).
 
 The page writes the gates through the registry, with the checks of the mission form, and the harness increases the version. A tool is in the manifest's `tools` exactly when at least one of its operations is not Off: the first operation that the page turns on adds the tool, and the last one that it turns off removes the tool and its gates. A `gate:deny` stays, with its note, when its operation is left Off while another operation of the tool is on. When the last operation is turned off, the tool and all its gates leave the manifest, a `gate:deny` included. When a change sets a `change` operation to Allowed, the page says so before it saves: that action then runs with no approval. Each change writes one row in the record of changes, which names each operation whose state changed, such as `send: Off to Ask`. A change applies to the next call of a run in progress (§D.3). The manifest of a system mission that is part of the code is shown, and the page cannot change it.
 
@@ -1938,7 +2007,18 @@ The list of notes has "+ New" and a menu on each row with Edit, Move to another 
 
 The Library group holds what the user adds to the agent for the missions to use, from the folder `library/` (§A.5): the page Tools, the page Skills, the page MCP servers and the page Integrations, which holds the Google accounts and the X accounts (5.5).
 
-**The Access part.** The page of each tool and of each connected MCP server has a part Access. It has one row for each mission that may have the tool: a reserved tool is offered only to the missions that it is reserved for (§C.5). The row has one control for each operation of the tool, with the states Off, Ask and Allowed (§D.3), and the three shortcuts of the Access tab of a mission: "All reads on", "All on, changes ask" and "All off" (5.2). The rules of that tab apply: the warning before a changing operation is set to Allowed, the tool in `tools` exactly when one of its operations is not Off, a row of the record of changes for each change, and no change to a system manifest that is part of the code.
+**The Access tab and revoke.** The page of every Library item (Google account, X account, MCP server, own tool, built-in tool and skill) keeps its tab "Access" at the same address. It no longer edits access. It holds one card, "Missions with access":
+
+- One row for each mission that holds anything of the item: an operation that is not Off, a Drive folder, a trigger subscription, or the library skill switched on.
+- Each mission name links to `/settings/missions/<id>/access?open=<item>`, opening the mission's Access tab on that item.
+- Each row lists what the mission holds, one line per product, naming each level that has at least one operation not Off and adding `(asks)` when none of that level's operations is Allowed, plus folder counts and trigger subscriptions. A library skill shows "On."
+- Each revocable row has a "Revoke" button. A mission whose manifest does not load is listed with "Its manifest does not load." and its "Revoke" edits the manifest file directly, keeping comments. A system mission whose manifest is part of the program is listed with that reason and has no "Revoke".
+- When two or more missions can be revoked, a "Revoke all" button sits above the list. With no holder, the card shows "No mission holds access."
+- Below the list, "Give a mission access" explains that access is set in the mission, offers a `select` of eligible missions, and links to `/settings/missions/<id>/access?open=<item>` via "Open its Access tab".
+
+Before revoking, a single danger confirmation dialog names the mission (or all missions) and lists what will be removed. Revoke needs no typed name. It removes every tool, gate, Drive folder setting, trigger subscription or skill of the item from the mission. The change applies at once, including to a run in progress, and writes one row per changed mission in the record of changes with the action `revoke`.
+
+Two routes serve this card: `GET /api/settings/access/holders/:kind/:name` (`kind` is `google`, `x`, `mcp`, `tool` or `skill`; unknown kind or name returns 404) and `POST /api/settings/access/revoke` (body `{ kind, name, missionId }` or `{ kind, name, all: true }`, returning `{ ok, done, problems }`). A mission holding nothing is left out of `done` with no error. The older per-tool and per-skill editing routes (`POST /api/settings/tools/:name/access`, `POST /api/settings/tools/:name/folders`, `POST /api/settings/skills/:name/access`) are removed.
 
 The page Tools lists the own tools and the tools that come with the harness, and manages the user's own tools (chapter 7.6). The user adds an own tool in person, from a folder on this computer or from a shared file. The page has no code editor. No model can add or change a tool, the mission admin included (§4.2).
 
@@ -1964,7 +2044,7 @@ The page Tools lists the own tools and the tools that come with the harness, and
 
 **Add from a shared file.** The user chooses a file made by Share. The page shows the same preview and the same warning, and the same rules apply. The user types the tool's id to confirm.
 
-**Manage.** The part Access sets which missions may use which operations of the tool (above). The page edits their manifests through the registry, with the checks of the mission form (5.2), so a mission that may not have the tool is refused (§C.5). The page sets, replaces and deletes the values of the tool's credentials with the same code as the page Integrations (5.5). It never shows a value.
+**Manage.** The Access tab shows which missions hold the tool and lets you revoke them (above). Access is edited in each mission's Access tab (5.2). The page sets, replaces and deletes the values of the tool's credentials with the same code as the page Integrations (5.5). It never shows a value.
 
 **Archive and restore.** Archive moves the folder to `archive/tools/<name>/`, which the harness does not read. Before the user confirms in a dialog, the page names the missions that list the tool: after the next restart they do not load until the tool is restored (§A.4). Restore moves the folder back. Both wait for a restart.
 
@@ -1972,7 +2052,7 @@ The page Tools lists the own tools and the tools that come with the harness, and
 
 **Share and transfer.** Share writes the tool's folder to one zip file, `<name>.tool.zip`, which the browser downloads. It has the form of the shared mission file (5.2), and its descriptor has these fields: `format`, which is `mission-agent.tool`; `format_version`, which is 2; `created_at`; `program_version`; `tool`, with the id, the description and the tool format; and `files`, with paths relative to the tool's folder. A shared tool has at most 500 files and 16 MB of content, and the zip file at most 20 MB. It never holds a credential value, because a tool's folder holds none (chapter 7.6). The reader rules of 5.2 apply. The harness still reads the JSON form of format version 1, `<name>.tool.json`, up to 24 MB. Transfer works as for a mission: the browser downloads the file first, then the user confirms that it is saved and types the id, and the tool is deleted here as by Delete.
 
-**Tools that come with the harness.** The page lists them, and their part Access gives them to missions within their rules: a reserved tool is offered only to the missions that it is reserved for (§C.5). The page never deletes, archives, shares or transfers one.
+**Tools that come with the harness.** The page lists them, and their Access tab shows which missions hold them and can revoke non-system missions (above). The page never deletes, archives, shares or transfers one.
 
 **The record of changes.** Each change writes one row (§E.2.2), with the tool's id, or the mission's id for a change of a manifest. It never holds a credential value.
 
@@ -1982,7 +2062,7 @@ The page Tools lists the own tools and the tools that come with the harness, and
 - *New.* A form takes the name, the description and the text of the skill. The page writes `SKILL.md` with the front matter. It refuses a name that is taken or not a skill name, and a description that is empty or more than one line. The new skill reaches no mission until the user switches it on.
 - *Add from a file.* The user chooses a file made by Share, `<name>.skill.zip`. Before anything is written, the page shows the name, the description, the whole `SKILL.md`, the list of files with their sizes, and each problem. It warns that a skill is text that the model will read and follow, and that its files may hold scripts, so the user adds only a skill that they trust. A skill whose name the library has already is refused: nothing is replaced. The copy is made in `state/` first and then moved, so a failed copy leaves no half folder.
 - *Text and files.* The tab Text edits the whole `SKILL.md`. The page checks the front matter and the size before it saves. The tab Files lists the files of the skill. The page edits no other file. A change applies from the next run of each mission that has the skill.
-- *Access.* The part Access has one row for each mission, with On or Off, and writes the manifest's `skills` through the registry as the Access tab of a mission does (5.2). A system mission whose manifest is part of the program has no control.
+- *Access.* Holds the card "Missions with access" (above): lists each mission that holds the skill, offers Revoke and Revoke all, and links to a mission's Access tab to switch the skill on (5.2).
 - *Share.* Share writes the skill to one zip file, `<name>.skill.zip`, which the browser downloads. It has the form of the shared mission file (5.2). Its descriptor has these fields: `format`, which is `mission-agent.skill`; `format_version`, which is 1; `created_at`; `program_version`; `skill`, with the name and the description; and `files`, with paths relative to the skill's folder. A shared skill has at most 200 files and 8 MB of content, and the zip file at most 10 MB. A path in a `.git` folder is refused. The reader rules of 5.2 apply. There is no JSON form.
 - *Delete.* The user types the name of the skill to confirm. The page first removes the name from every manifest that lists it, through the registry for a mission that loads and as a file edit that keeps the comments for one that does not. It then deletes the folder. When a manifest cannot be changed, nothing is deleted, and the page names the mission.
 
@@ -2003,7 +2083,7 @@ The page Integrations of the Library group (`/settings/library/integrations`) sh
 **One Google account.** The page of an account, `/settings/library/integrations/google/<name>`, shows its state, its address, the last sign-in and the last error, and the button "Sign in" or "Sign in again". It has up to five tabs:
 
 - Overview: one block for each service that is on, with the operations of its tool and their marks, the missions that subscribe to its triggers, and how to subscribe. The block of Google Calendar says that `trigger:calendar.starting` does not give all-day events. The block of Google Drive lists the folders of the account with their levels and the missions that have each one. Above the tabs, the page names each scope that a level needs and Google did not grant.
-- Access: which missions may use which operations of each tool of the account, one block for each tool, as on the page of a tool (5.4). For the Drive tool, each mission also has a Folders block: each folder of the account with Off, Read or Read and write, where Read and write is offered only when the account allows it.
+- Access: holds the card "Missions with access" (5.4), listing each mission that holds operations of Gmail, Calendar or Drive, Drive folders or trigger subscriptions of the account, with Revoke, Revoke all and a link to open a mission's Access tab on this account.
 - Edit: the client id, the client secret, the level of each service and the seconds between two checks for new mail, calendar changes and Drive changes. With Google Drive on, a second card lists the folders of Google Drive: add one by its link or id with a key and a level, change the level of one, or remove one. The card says that the agent keeps this limit, not Google. Adding a folder needs a sign-in, because the agent reads the folder from Google. A service turned on, or a level that needs a new scope, takes effect after the next sign-in, and the page says so. A lower level asks first, then removes the access of the missions to the operations that go.
 - Push, when push is on: the settings of real-time push, the button "Set up push", the steps of the last set-up with their results, the last renewal of watch, and the last error. The tab says that push has not been confirmed with a real Google account.
 - Disconnect: the user types the name of the account (§A.6).
@@ -2017,7 +2097,7 @@ Each change writes one row of the record of changes, with the section `integrati
 **One X account.** The page of an account, `/settings/library/integrations/x/<name>`, shows its state, its user name, its tool, its level, the limit and the estimate of the month, the last sign-in and the last error, and the button "Sign in" or "Sign in again". When the limit is reached, a line says so. It has four tabs:
 
 - Overview: the use of the month (UTC): the count of each kind with its price and estimate, the estimate by mission, with the checks of the triggers and the sign-in on rows of their own, the limit, and when the user was told that the limit was reached. Then the operations of the tool and their marks, the missions that subscribe to its triggers, and how to subscribe.
-- Access: which missions may use which operations of the tool, as on the page of a tool (5.4).
+- Access: holds the card "Missions with access" (5.4), listing each mission that holds operations or trigger subscriptions of the account, with Revoke, Revoke all and a link to open a mission's Access tab on this account.
 - Edit: the client id, the client secret, and the fields of the form. A higher level needs a new sign-in. A lower level asks to confirm, names the missions, and removes their access to the operations that go.
 - Disconnect: the user types the name of the account (§A.7).
 
@@ -2035,7 +2115,7 @@ It also says that a server that needs a sign-in in a browser is not supported in
 
 - Tools: each tool of the stored list with its description, its input shape, its mark and the server's hint. The user changes a mark here. The mark decides nothing by itself: the shortcuts of the part Access use it, and the page warns before a `change` operation is set to Allowed (§A.5). "Read the tools again" is here too.
 - Credentials: each variable or header, with its credential id and whether a value is present. The user sets, replaces and deletes a value, with the same code as the credentials card.
-- Access: which missions may use which operations of the server, as on the page of a tool (5.4).
+- Access: holds the card "Missions with access" (5.4), listing each mission that holds operations of the server, with Revoke, Revoke all and a link to open a mission's Access tab on this server.
 - Edit: the command and its arguments, or the address, and the names of the variables or headers. A change of a command asks for the typed name again. After a change, the page reads the tools again.
 - Delete: the user types the name to confirm. Delete is refused while a mission lists the tool, unless the user chooses "also remove it from these missions". The page then removes it from those manifests first. The values of the credentials stay in the Keychain until the user deletes them.
 

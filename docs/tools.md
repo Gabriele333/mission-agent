@@ -139,7 +139,7 @@ Open the Settings page with `mission-agent settings`, then Library, Tools, then 
 1. Type the whole path of the folder, such as `~/tools/word_count`, and choose "Show what will be copied". The folder must be outside the root folder of the agent. The page shows the declaration, each problem in it, and the files.
 2. Read the warning. Type the id of the tool, then choose "Add this tool". The page copies the files to `library/tools/<name>/` in the root folder.
 3. Restart the agent. The harness loads own tools only when it starts, so a new tool waits for the next start. When the agent runs as the service, the page has a button "Restart the agent". Otherwise stop it with Ctrl+C and start it again.
-4. In the Access part of the page of the tool, turn on the operations that each mission should use, and enter the values of its credentials. A run of a mission whose tool has no value for a credential does not start.
+4. Enter the values of its credentials on the page of the tool. Then open the Access tab of each mission that should use it, and turn on its operations there. A run of a mission whose tool has no value for a credential does not start.
 
 You can also copy the folder to `library/tools/<name>/` by hand and restart the agent.
 

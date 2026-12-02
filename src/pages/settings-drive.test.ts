@@ -142,11 +142,11 @@ describe('the Folders block of the Access tabs (§A.6)', () => {
       { key: 'invoices', name: 'Invoices', allowed: 'write', mission: 'write', applies: 'write', why: null },
       { key: 'reports', name: 'Reports', allowed: 'read', mission: 'off', applies: 'off', why: null },
     ]);
-    // From the Access tab of the account.
-    const other = await post(r, '/api/settings/tools/drive_work/folders', { missionId: m.id, folders: { reports: 'read', invoices: 'off' } });
+    // Update folders again through the mission's Access tab.
+    const other = await post(r, `/api/settings/missions/${m.id}/folders`, { toolId: 'tool:drive_work', folders: { reports: 'read', invoices: 'off' } });
     expect(other.data.changes).toEqual(['folder invoices: Read and write to Off', 'folder reports: Off to Read']);
     expect(r.harness.registry.get(m.id)?.toolSettings).toEqual({ 'tool:drive_work': { folders: { reports: 'read' } } });
-    expect(changes(r).at(-1)).toMatchObject({ section: 'integrations', action: 'access', target: m.id });
+    expect(changes(r).at(-1)).toMatchObject({ section: 'missions', action: 'access', target: m.id });
     // Refused: a level above the account, a key the account lacks, a mission without the tool.
     const high = await post(r, `/api/settings/missions/${m.id}/folders`, { toolId: 'tool:drive_work', folders: { reports: 'write' } });
     expect(high.status).toBe(400);
@@ -169,7 +169,7 @@ describe('the Folders block of the Access tabs (§A.6)', () => {
     await post(r, `/api/settings/missions/${m.id}/folders`, { toolId: 'tool:drive_work', folders: { invoices: 'read' } });
     const note = readFileSync(join(pathsFor(r.root).missionDir(m.id), 'filer.md'), 'utf8');
     expect(note).toContain('Folders: invoices Read.');
-    await post(r, '/api/settings/tools/drive_work/access', { missionId: m.id, changes: [{ action: 'action:drive_work.get_file', state: 'off' }] });
+    await post(r, `/api/settings/missions/${m.id}/access`, { toolId: 'tool:drive_work', changes: [{ action: 'action:drive_work.get_file', state: 'off' }] });
     expect(r.harness.registry.get(m.id)?.tools).toEqual([]);
     expect(r.harness.registry.get(m.id)?.toolSettings).toBeUndefined();
   });
@@ -304,10 +304,9 @@ describe('the Settings page script for Google Drive (§A.6)', () => {
     const overview = await settingsPage(r, '/settings/library/integrations/google/work');
     await until(() => overview.text().includes('filer Read and write'), 'the folders on the Overview');
     const access = await settingsPage(r, '/settings/library/integrations/google/work/access');
-    await access.waitForText('Google Drive: tool:drive_work');
-    await until(() => access.find((n) => n.id === 'google-access-drive-0-folder-0') !== undefined, 'the Folders block');
-    expect(await infoText(access, 'About Google Drive: tool:drive_work')).toContain('this limit is kept by this agent, on every call, not by Google');
-    expect(access.byId('google-access-drive-0-folder-0')).toBeDefined();
+    await access.waitForText('Missions with access');
+    await until(() => access.text().includes('Google Drive: Read, in 1 folder.'), 'the holder summary');
+    expect(access.button('Revoke')).toBeDefined();
     const tab = await settingsPage(r, `/settings/missions/${m.id}/access`);
     await tab.waitForText('tool:drive_work');
     await until(() => tab.byId('folder-tool-drive-work-invoices') !== undefined, 'the Folders block of the mission');

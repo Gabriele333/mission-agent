@@ -260,7 +260,7 @@ export const SETTINGS_MCP_JS = `'use strict';
       }
       const d = r.data;
       if (d.missing.length > 0) say('warn', 'The server ' + d.name + ' is connected. Enter the values of its credentials, then read its tools.');
-      else if (d.read && d.read.ok) say('ok', 'The server ' + d.name + ' is connected. The agent read ' + d.read.count + ' tool(s). No mission can use them until you set the access in Access.');
+      else if (d.read && d.read.ok) say('ok', 'The server ' + d.name + ' is connected. The agent read ' + d.read.count + ' tool(s). No mission can use them until you set access in the Access tab of a mission.');
       else say('bad', 'The server ' + d.name + ' is connected, but its tools could not be read: ' + (d.read ? d.read.error : ''));
       shell.go(pageOf(d.name) + (d.missing.length > 0 ? '/credentials' : '/tools'));
     } } });
@@ -330,7 +330,6 @@ export const SETTINGS_MCP_JS = `'use strict';
         ? el('li', null, ['The command ', el('code', { text: [s.command].concat(s.args).join(' ') })])
         : el('li', null, ['The address ', el('code', { text: s.url })]),
       el('li', { text: s.toolsReadAt ? 'The tools were last read ' + MA.time(s.toolsReadAt) + '.' : 'The tools were never read.' }),
-      el('li', null, ['Missions with access: ', missionsText(s.missions)]),
     ];
     const head = [
       back,
@@ -432,7 +431,7 @@ export const SETTINGS_MCP_JS = `'use strict';
       ui.listTable([{ text: 'Tool' }, { text: 'Action' }, { text: 'Hint of the server' }, { text: 'Mark' }], rows),
       result,
       selects.length > 0 ? el('div', { className: 'actions' }, save) : null,
-    ], { info: 'The tools from the last read. A mission can call only these, and only the ones that are not Off for it in Access. A mark says whether a tool only reads or changes something. It is a label: it does not let a call run without asking. The shortcuts in Access use it, such as All reads on. The hint of the server is shown, but the agent never applies it by itself.' }));
+    ], { info: 'The tools from the last read. A mission can call only these, and only the ones that are not Off in its Access tab. A mark says whether a tool only reads or changes something. It is a label: it does not let a call run without asking. The shortcuts in the Access tab of a mission use it, such as All reads on. The hint of the server is shown, but the agent never applies it by itself.' }));
   }
 
   function drawCredentials(body, s, redraw) {
@@ -479,16 +478,12 @@ export const SETTINGS_MCP_JS = `'use strict';
     ], { info: 'The value of each ' + (s.transport === 'command' ? 'variable' : 'header') + ' is a credential in the macOS Keychain. The page never shows a value, and no file holds one. A run that uses the server gets these values when it starts. A missing value stops the run.' }));
   }
 
-  function drawAccess(body, s, access, redraw) {
-    MA.replace(body, shell.card('mcp-access', 'Access', ui.accessPart({
+  function drawAccess(body, s) {
+    MA.replace(body, ui.holdersPart({
+      kind: 'mcp',
+      name: s.name,
       prefix: 'mcp-access-',
-      tool: 'mcp_' + s.name,
-      access: access,
-      done: function (kind, text, list) {
-        say(kind, text + (list.length > 0 ? ' ' + list.join('. ') + '.' : ''));
-        redraw('access');
-      },
-    }), { info: ui.accessPartHelp(access) }));
+    }));
   }
 
   function drawEdit(body, s, redraw) {

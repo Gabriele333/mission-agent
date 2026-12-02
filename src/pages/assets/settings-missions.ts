@@ -47,20 +47,38 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
     MA.replace(node, el('p', { className: 'muted', text: 'Loading.' }));
   }
 
+  /** Short name of an action id, such as "send" for "action:gmail_work.send". */
+  function shortActionName(action) {
+    const s = String(action || '');
+    const dot = s.lastIndexOf('.');
+    return dot >= 0 ? s.slice(dot + 1) : s.replace(/^action:/, '');
+  }
+
   /**
    * Sends a change. When the harness says that it lets an operation that changes something run with
-   * no approval, the page asks first, then sends it again.
+   * no approval, the page asks first in a dialog, then sends it again.
    */
   async function sendChange(path, body) {
     let r = await MA.api('POST', path, body);
     if (!r.ok && r.status === 409 && r.data && r.data.needsConfirm) {
-      const list = r.data.allows.join(', ');
-      if (!window.confirm('This change lets ' + list + ' run with no approval. Each of them changes something outside the agent. Save anyway?')) {
+      const allows = Array.isArray(r.data.allows) ? r.data.allows : [];
+      const shortNames = allows.map(shortActionName);
+      const intro = shortNames.length === 1
+        ? 'This operation changes something outside the agent and will run with no approval:'
+        : 'These operations change something outside the agent and will run with no approval:';
+      const yes = await ui.confirmDialog('Allow without asking?', [
+        el('p', { text: intro }),
+        el('ul', { className: 'facts' }, shortNames.map(function (name) {
+          return el('li', { text: name });
+        })),
+        el('p', { text: 'Ask keeps your approval for each call. Choose Allowed only for a mission that you trust with these changes.' }),
+      ], 'Allow', true);
+      if (!yes) {
         return { ok: false, cancelled: true };
       }
       body.confirmAllow = true;
       r = await MA.api('POST', path, body);
-      if (r.ok) r.addedAllow = list;
+      if (r.ok) r.addedAllow = allows.join(', ');
     }
     return r;
   }
@@ -1027,15 +1045,90 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
 
   // ------------------------------------------------------------ access
 
-  const KIND_TITLES = { builtin: 'Built-in tools', own: 'Own tools', mcp: 'MCP servers', integration: 'Integrations' };
   const ACCESS_HELP = 'Each operation of a tool is Off, Ask or Allowed for this mission. Off: the mission cannot use it. Ask: it waits for your approval each time. Allowed: it runs with no approval. A command and an action of the mission registry always ask, so Allowed is not offered for them.';
   const FOLDER_WORDS = { off: 'Off', read: 'Read', write: 'Read and write' };
   const FOLDER_HELP = 'The tool reaches only the folders given here, and what is inside them. Google gives the account access to the whole Drive: this limit is kept by this agent, on every call, not by Google. A file outside these folders looks to the mission like a file that does not exist.';
+  const SUBSCRIPTION_HELP = 'Subscriptions are set in the manifest, in the tab Edit as text. Revoke on the page of the account removes them.';
   const SHORTCUT_BUTTONS = [['reads', 'All reads on'], ['changes-ask', 'All on, changes ask'], ['off', 'All off']];
 
   /** A part of an id that an element id may hold. */
   function idPart(text) {
     return String(text).replace(/[^a-zA-Z0-9]+/g, '-');
+  }
+
+  /** Reads one query parameter from window.location.search without throwing on bad encoding. */
+  function queryParam(name) {
+    const raw = String((window.location && window.location.search) || '');
+    if (raw.length <= 1) return null;
+    const pairs = raw.slice(1).split('&');
+    for (let i = 0; i < pairs.length; i++) {
+      const eq = pairs[i].indexOf('=');
+      const k = eq === -1 ? pairs[i] : pairs[i].slice(0, eq);
+      if (k !== name) continue;
+      const v = eq === -1 ? '' : pairs[i].slice(eq + 1).replace(/[+]/g, ' ');
+      try {
+        return decodeURIComponent(v);
+      } catch (err) {
+        return v;
+      }
+    }
+    return null;
+  }
+
+  /** Computes which tree details keys to open for ?open=<value>, and the target id to scroll to. */
+  function resolveOpenParam(openValue, tree, skills) {
+    const keys = {};
+    let scrollKey = null;
+    if (!openValue) return { keys: keys, scrollKey: null };
+    if (openValue.indexOf('skill:') === 0) {
+      const hasSkills = skills && (skills.library.length > 0 || skills.own.length > 0 || skills.missing.length > 0);
+      if (hasSkills) {
+        keys['group:skills'] = true;
+        const skillName = openValue.slice('skill:'.length);
+        scrollKey = skills.library.some(function (s) { return s.name === skillName; }) ? 'skill-row:' + skillName : 'group:skills';
+      }
+      return { keys: keys, scrollKey: scrollKey };
+    }
+    if (!tree) return { keys: keys, scrollKey: null };
+    for (let i = 0; i < tree.integrations.items.length; i++) {
+      const integ = tree.integrations.items[i];
+      for (let j = 0; j < integ.accounts.length; j++) {
+        const acct = integ.accounts[j];
+        if (acct.key === openValue) {
+          keys['group:integrations'] = true;
+          keys['integration:' + integ.key] = true;
+          keys['account:' + acct.key] = true;
+          for (let k = 0; k < acct.blocks.length; k++) keys['tool:' + acct.blocks[k].id] = true;
+          return { keys: keys, scrollKey: 'account:' + acct.key };
+        }
+        for (let k = 0; k < acct.blocks.length; k++) {
+          if (acct.blocks[k].id === openValue) {
+            keys['group:integrations'] = true;
+            keys['integration:' + integ.key] = true;
+            keys['account:' + acct.key] = true;
+            keys['tool:' + acct.blocks[k].id] = true;
+            return { keys: keys, scrollKey: 'tool:' + acct.blocks[k].id };
+          }
+        }
+      }
+    }
+    const flatGroups = [
+      ['group:mcp', tree.mcp.blocks],
+      ['group:own', tree.own.blocks],
+      ['group:builtin', tree.builtin.blocks],
+    ];
+    for (let g = 0; g < flatGroups.length; g++) {
+      const groupKey = flatGroups[g][0];
+      const blocks = flatGroups[g][1];
+      for (let b = 0; b < blocks.length; b++) {
+        if (blocks[b].id === openValue) {
+          keys[groupKey] = true;
+          keys['tool:' + blocks[b].id] = true;
+          return { keys: keys, scrollKey: 'tool:' + blocks[b].id };
+        }
+      }
+    }
+    return { keys: keys, scrollKey: null };
   }
 
   /** The words of the result of a change of access. */
@@ -1049,8 +1142,9 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
   }
 
   /**
-   * The Access tab (§5.2): every tool of the library that the mission may be given, grouped by kind,
-   * with a control for each operation and three shortcuts for each tool. Each change is saved at once.
+   * The Access tab (§5.2): a tree of integrations, accounts, products, MCP servers, own tools,
+   * built-in tools and skills. Each tool block shows a feature-by-level matrix and a closed
+   * "Each operation" table below it. Each change saves at once and keeps open groups and focus.
    */
   async function drawAccess(body, d) {
     loading(body);
@@ -1059,98 +1153,146 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       MA.replace(body, el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }));
       return;
     }
-    showAccess(body, d, r.data.access, null, r.data.skills);
+    const initial = resolveOpenParam(queryParam('open'), r.data.access.tree, r.data.skills);
+    const viewState = { open: initial.keys, nodes: {} };
+    showAccess(body, d, r.data.access, null, r.data.skills, viewState, null, initial.scrollKey);
   }
 
-  function showAccess(body, d, access, result, skills) {
+  function showAccess(body, d, access, result, skills, viewState, focusId, scrollKey) {
+    const state = viewState || { open: {}, nodes: {} };
+    // Record which details elements are currently open before replacing the DOM.
+    for (const k of Object.keys(state.nodes)) {
+      if (state.nodes[k].open) state.open[k] = true;
+      else delete state.open[k];
+    }
+    state.nodes = {};
+    const scrollTargets = {};
+    const focusTargets = {};
+
     const m = d.mission;
     const path = '/api/settings/missions/' + m.id + '/access';
-    async function send(toolId, payload) {
+
+    function trackFocus(node) {
+      if (node && node.id) focusTargets[node.id] = node;
+      return node;
+    }
+
+    function detailsBox(key, className, summaryChildren, contentChildren, id) {
+      const box = el('details', {
+        id: id || undefined,
+        className: className,
+        open: !!state.open[key],
+        attrs: { 'data-tree-key': key },
+      }, [
+        el('summary', { className: 'access-summary' }, summaryChildren),
+        el('div', { className: 'access-body' }, contentChildren),
+      ]);
+      state.nodes[key] = box;
+      scrollTargets[key] = box;
+      return box;
+    }
+
+    function countBadge(onCount, totalCount) {
+      return el('span', {
+        className: onCount > 0 ? 'access-count' : 'access-count muted',
+        text: onCount + ' of ' + totalCount + ' on',
+      });
+    }
+
+    async function send(toolId, payload, controlId) {
       const res = await sendChange(path, Object.assign({ toolId: toolId }, payload));
-      if (res.cancelled) return showAccess(body, d, access, null, skills);
+      if (res.cancelled) return showAccess(body, d, access, null, skills, state, controlId, null);
       if (!res.ok) {
         const f = failText(res);
-        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list }, skills);
+        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list }, skills, state, controlId, null);
       }
-      showAccess(body, d, res.data.access, { kind: 'ok', text: accessDone(toolId, res.data, res.addedAllow) }, res.data.skills || skills);
+      showAccess(body, d, res.data.access, { kind: 'ok', text: accessDone(toolId, res.data, res.addedAllow) }, res.data.skills || skills, state, controlId, null);
     }
 
     /** Switches a skill of the library On or Off, or copies an own skill to the library. */
-    async function sendSkill(url, payload, done) {
+    async function sendSkill(url, payload, done, controlId) {
       const res = await MA.api('POST', url, payload);
       if (!res.ok) {
         const f = failText(res);
-        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list }, skills);
+        return showAccess(body, d, access, { kind: 'bad', text: f.text, list: f.list }, skills, state, controlId, null);
       }
-      showAccess(body, d, access, { kind: 'ok', text: done(res.data) }, res.data.skills || skills);
+      showAccess(body, d, access, { kind: 'ok', text: done(res.data) }, res.data.skills || skills, state, controlId, null);
     }
 
-    /**
-     * The Skills group (§5.2): every skill of the library with Off or On, and the mission's own
-     * skills, which it always has. An own skill can be copied to the library.
-     */
     function skillsGroup() {
       if (!skills) return null;
+      if (skills.library.length === 0 && skills.own.length === 0 && skills.missing.length === 0) return null;
       const locked = skills.locked !== null;
+      const onCount = skills.library.filter(function (s) { return s.on; }).length;
       const rows = skills.library.map(function (s, i) {
-        const select = el('select', { id: 'access-skill-' + i, disabled: locked || (s.problems.length > 0 && !s.on), attrs: { 'aria-label': 'Access of ' + m.displayName + ' to the skill ' + s.name } }, [
+        const select = trackFocus(el('select', { id: 'access-skill-' + i, disabled: locked || (s.problems.length > 0 && !s.on), attrs: { 'aria-label': 'Access of ' + m.displayName + ' to the skill ' + s.name } }, [
           el('option', { value: 'off', text: 'Off', selected: !s.on }),
           el('option', { value: 'on', text: 'On', selected: s.on }),
-        ]);
+        ]));
         select.addEventListener('change', function () {
           const on = select.value === 'on';
           sendSkill('/api/settings/missions/' + m.id + '/skills', { skill: s.name, on: on }, function (data) {
             if (!data.changed) return 'Nothing changed for the skill ' + s.name + '.';
             return 'The skill ' + s.name + ' is ' + (on ? 'on' : 'off') + '. The mission is now version ' + data.mission.version + '. It applies at once, also to a run in progress.';
-          });
+          }, select.id);
         });
-        return el('tr', null, [
+        const tr = el('tr', { id: 'access-skill-row-' + idPart(s.name) }, [
           td([el('label', { htmlFor: 'access-skill-' + i }, shell.link('/settings/library/skills/' + s.name, s.name, 'strong-link'))]),
           td([el('span', { className: 'cell-text', text: s.description || '' }), s.problems.length > 0 ? el('div', { className: 'cell-text small error', text: 'Not valid: ' + s.problems.join(' ') }) : null]),
           td(select),
         ]);
+        scrollTargets['skill-row:' + s.name] = tr;
+        return tr;
       });
       const own = skills.own.map(function (name) {
-        return el('li', null, [
-          el('code', { text: name }),
-          ' ',
-          el('button', { type: 'button', className: 'quiet', text: 'Copy to the library', attrs: { 'aria-label': 'Copy the skill ' + name + ' to the library' }, on: { click: function () {
+        const btn = trackFocus(el('button', {
+          id: 'access-own-skill-copy-' + idPart(name),
+          type: 'button',
+          className: 'quiet',
+          text: 'Copy to the library',
+          attrs: { 'aria-label': 'Copy the skill ' + name + ' to the library' },
+          on: { click: function () {
             sendSkill('/api/settings/missions/' + m.id + '/skills/copy', { skill: name }, function () {
-              return 'The skill ' + name + ' is copied to the library. The mission keeps its own copy. No mission has the copy in the library: switch it on above for the missions that may use it.';
-            });
-          } } }),
-        ]);
+              return 'The skill ' + name + ' is copied to the library. The mission keeps its own copy. No mission has the copy in the library: switch it on in the Access tab of each mission that may use it.';
+            }, btn.id);
+          } },
+        }));
+        return el('li', null, [el('code', { text: name }), ' ', btn]);
       });
-      return el('div', { className: 'access-group', id: 'access-skills' }, [
-        ui.headingInfo('h3', 'Skills', 'The skills of the library. On: the mission may use the skill. Off: it cannot, and its runs do not see it.'),
+      const countNode = skills.library.length > 0
+        ? countBadge(onCount, skills.library.length)
+        : el('span', { className: 'access-count muted', text: skills.own.length + ' own' });
+      return detailsBox('group:skills', 'access-group access-tree-top', [
+        MA.itemIcon('skill', '', { className: 'access-icon' }),
+        el('span', { className: 'access-title', text: 'Skills' }),
+        countNode,
+      ], [
         skills.locked ? el('p', { className: 'help', text: skills.locked }) : null,
         rows.length === 0 ? el('p', { className: 'muted', text: 'The library has no skill. Add one in Library, Skills.' }) : ui.listTable([{ text: 'Skill' }, { text: 'Description' }, { text: 'Access' }], rows),
         skills.missing.length > 0 ? el('p', { className: 'help', attrs: { role: 'status' }, text: 'The manifest lists skills that the library does not have, so the runs go on without them: ' + skills.missing.join(', ') + '.' }) : null,
         ui.headingInfo('h4', 'Its own skills', 'The skills in the folder skills/ of the mission. It always has them. Copy one to the library to give it to other missions.'),
         own.length === 0 ? el('p', { className: 'muted', text: 'None.' }) : el('ul', { className: 'facts' }, own),
-      ]);
+      ], 'access-skills');
     }
 
     function operationRow(t, o) {
       const key = idPart(t.id) + '-' + idPart(o.action);
       const locked = access.locked !== null || t.locked !== null;
-      const select = el('select', { id: 'access-' + key, disabled: locked, attrs: { 'aria-label': 'Access of ' + t.id + ' to ' + o.action } });
+      const select = trackFocus(el('select', { id: 'access-' + key, disabled: locked, attrs: { 'aria-label': 'Access of ' + m.displayName + ' to ' + t.id + ' ' + o.action } }));
       const states = o.alwaysAsks ? ['off', 'ask'] : ['off', 'ask', 'allowed'];
       states.forEach(function (st) {
         const opt = el('option', { value: st, text: STATE_WORDS[st] });
         if (o.state === st) opt.selected = true;
         select.appendChild(opt);
       });
-      select.addEventListener('change', function () { send(t.id, { changes: [{ action: o.action, state: select.value }] }); });
+      select.addEventListener('change', function () { send(t.id, { changes: [{ action: o.action, state: select.value }] }, select.id); });
       let noteNode = null;
       if (o.state === 'ask') {
-        const note = el('input', { id: 'access-note-' + key, type: 'text', value: o.note || '', disabled: locked, placeholder: 'The sentence shown in the approval request', attrs: { 'aria-label': 'Note of ' + o.action } });
-        noteNode = el('div', { className: 'row input-row' }, [
-          note,
-          el('button', { type: 'button', className: 'secondary', text: 'Save the note', disabled: locked, on: { click: function () {
-            send(t.id, { changes: [{ action: o.action, state: 'ask', note: note.value.trim() }] });
-          } } }),
-        ]);
+        const note = trackFocus(el('input', { id: 'access-note-' + key, type: 'text', value: o.note || '', disabled: locked, placeholder: 'The sentence shown in the approval request', attrs: { 'aria-label': 'Note of ' + o.action } }));
+        const saveBtn = trackFocus(el('button', { id: 'access-note-save-' + key, type: 'button', className: 'secondary', text: 'Save the note', disabled: locked, on: { click: function () {
+          send(t.id, { changes: [{ action: o.action, state: 'ask', note: note.value.trim() }] }, saveBtn.id);
+        } } }));
+        noteNode = el('div', { className: 'row input-row' }, [note, saveBtn]);
       }
       const facts = [
         o.effect === 'change' ? 'Changes something.' : 'Reads.',
@@ -1175,18 +1317,18 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
         const key = idPart(t.id) + '-' + idPart(f.key);
         const levels = f.allowed === 'write' ? ['off', 'read', 'write'] : f.allowed === 'read' ? ['off', 'read'] : ['off'];
         if (levels.indexOf(f.mission) < 0) levels.push(f.mission);
-        const select = el('select', { id: 'folder-' + key, disabled: locked || !t.listed, attrs: { 'aria-label': 'Level of ' + m.displayName + ' on the folder ' + f.key } },
-          levels.map(function (l) { return el('option', { value: l, text: FOLDER_WORDS[l], selected: f.mission === l }); }));
+        const select = trackFocus(el('select', { id: 'folder-' + key, disabled: locked || !t.listed, attrs: { 'aria-label': 'Level of ' + m.displayName + ' on the folder ' + f.key } },
+          levels.map(function (l) { return el('option', { value: l, text: FOLDER_WORDS[l], selected: f.mission === l }); })));
         select.addEventListener('change', async function () {
           const folders = {};
           folders[f.key] = select.value;
           const res = await MA.api('POST', '/api/settings/missions/' + m.id + '/folders', { toolId: t.id, folders: folders });
           if (!res.ok) {
             const fail = failText(res);
-            return showAccess(body, d, access, { kind: 'bad', text: fail.text, list: fail.list }, skills);
+            return showAccess(body, d, access, { kind: 'bad', text: fail.text, list: fail.list }, skills, state, select.id, null);
           }
           const text = res.data.unchanged ? 'Nothing changed for the folders of ' + t.id + '.' : 'Saved the folders of ' + t.id + ': ' + res.data.changes.join(', ') + '. It applies to the next call of the tool, also in a run in progress.';
-          showAccess(body, d, res.data.access, { kind: 'ok', text: text }, res.data.skills || skills);
+          showAccess(body, d, res.data.access, { kind: 'ok', text: text }, res.data.skills || skills, state, select.id, null);
         });
         const note = f.allowed === 'off' ? 'The account no longer has this folder: the mission reaches nothing in it.' : f.why ? 'Now ' + FOLDER_WORDS[f.applies] + ': ' + f.why + '.' : '';
         return el('tr', null, [
@@ -1203,41 +1345,212 @@ export const SETTINGS_MISSIONS_JS = `'use strict';
       ]);
     }
 
-    function toolCard(t) {
-      const locked = access.locked !== null || t.locked !== null;
-      const name = t.link ? shell.link(t.link, t.id, 'strong-link') : el('strong', { text: t.id });
-      const on = t.operations.filter(function (o) { return o.state !== 'off'; }).length;
-      const shortcuts = locked || t.operations.length === 0 ? null : el('div', { className: 'row' }, SHORTCUT_BUTTONS.map(function (b) {
-        return el('button', { type: 'button', className: 'secondary', text: b[1], attrs: { 'aria-label': b[1] + ' for ' + t.id }, on: { click: function () { send(t.id, { shortcut: b[0] }); } } });
+    /** Breaks a name only after an underscore using wbr elements. */
+    function breakableName(text) {
+      const segs = String(text || '').split('_');
+      const out = [];
+      segs.forEach(function (seg, i) {
+        if (i < segs.length - 1) {
+          out.push(seg + '_');
+          out.push(el('wbr'));
+        } else if (seg !== '') {
+          out.push(seg);
+        }
+      });
+      return out;
+    }
+
+    /** Renders operation labels separated by ", ", breaking inside a name only after "_". */
+    function opNamesContent(ops) {
+      const out = [];
+      ops.forEach(function (o, i) {
+        if (i > 0) out.push(', ');
+        Array.prototype.push.apply(out, breakableName(o.label));
+      });
+      return out;
+    }
+
+    function matrixTable(t, locked) {
+      if (t.levels.length === 0 || t.rows.length === 0) {
+        return el('p', { className: 'muted', text: 'The tool declares no operation.' });
+      }
+      const headCells = [el('th', { text: 'Feature' })].concat(t.levels.map(function (lv) {
+        return el('th', null, el('span', { className: 'access-col-head' }, [
+          el('span', { text: lv.label }),
+          MA.info(lv.info, { label: 'About ' + lv.label }),
+        ]));
       }));
-      return el('div', { className: 'access-tool', id: 'access-tool-' + idPart(t.id) }, [
-        el('h4', { className: 'name-line' }, [name, el('span', { className: 'muted small', text: t.listed ? ' ' + on + ' of ' + t.operations.length + ' operation(s) on.' : ' Not given to this mission.' })]),
+      const bodyRows = t.rows.map(function (row) {
+        const rowCells = [el('th', { className: 'access-feature-cell', attrs: { 'data-feature': row.feature } }, breakableName(row.feature))];
+        t.levels.forEach(function (lv) {
+          const cell = row.cells[lv.id];
+          if (!cell) {
+            rowCells.push(el('td', { className: 'access-matrix-cell access-matrix-empty' }, el('span', { className: 'sr-only', text: 'No operation' })));
+            return;
+          }
+          const cellId = 'matrix-' + idPart(t.id) + '-' + idPart(row.feature) + '-' + lv.id;
+          const ariaName = m.displayName + ', ' + t.product + ', ' + row.feature + ', ' + lv.label;
+          if (!cell.available) {
+            const disabledSelect = el('select', { id: cellId, disabled: true, attrs: { 'aria-label': ariaName } }, [
+              el('option', { value: 'off', text: 'Off', selected: true }),
+            ]);
+            rowCells.push(el('td', { className: 'access-matrix-cell access-matrix-unavailable' }, [
+              disabledSelect,
+              cell.operations.length > 0 ? el('div', { className: 'access-cell-ops muted small' }, opNamesContent(cell.operations)) : null,
+              el('div', { className: 'access-cell-why muted small', text: 'Not available' }),
+            ]));
+            return;
+          }
+          const availOps = cell.operations.filter(function (o) { return o.available; });
+          const select = trackFocus(el('select', { id: cellId, disabled: locked, attrs: { 'aria-label': ariaName } }));
+          if (cell.state === 'mixed') {
+            select.appendChild(el('option', { value: 'mixed', text: 'Mixed', selected: true, disabled: true }));
+          }
+          const states = cell.alwaysAsks ? ['off', 'ask'] : ['off', 'ask', 'allowed'];
+          states.forEach(function (st) {
+            const opt = el('option', { value: st, text: STATE_WORDS[st] });
+            if (cell.state === st) opt.selected = true;
+            select.appendChild(opt);
+          });
+          select.addEventListener('change', function () {
+            if (select.value === 'mixed') return;
+            const changes = availOps.map(function (o) { return { action: o.action, state: select.value }; });
+            send(t.id, { changes: changes }, select.id);
+          });
+          rowCells.push(el('td', { className: 'access-matrix-cell' }, [
+            select,
+            availOps.length > 0 ? el('div', { className: 'access-cell-ops muted small' }, opNamesContent(availOps)) : null,
+          ]));
+        });
+        return el('tr', null, rowCells);
+      });
+      const tableClass = 'list access-matrix access-matrix-cols-' + t.levels.length;
+      return el('div', { className: 'table-wrap access-matrix-wrap' }, el('table', { className: tableClass }, [
+        el('thead', null, el('tr', null, headCells)),
+        el('tbody', null, bodyRows),
+      ]));
+    }
+
+    function toolBlock(t) {
+      const locked = access.locked !== null || t.locked !== null;
+      const shortcuts = locked || t.operations.length === 0 ? null : el('div', { className: 'row access-shortcuts' }, SHORTCUT_BUTTONS.map(function (b) {
+        const btn = trackFocus(el('button', {
+          id: 'shortcut-' + idPart(t.id) + '-' + b[0],
+          type: 'button',
+          className: 'secondary',
+          text: b[1],
+          attrs: { 'aria-label': b[1] + ' for ' + t.product + ' (' + t.id + ')' },
+          on: { click: function () { send(t.id, { shortcut: b[0] }, btn.id); } },
+        }));
+        return btn;
+      }));
+      const eachOp = t.operations.length === 0 ? null : detailsBox('each:' + t.id, 'access-each-op', [
+        el('span', { text: 'Each operation' }),
+      ], [
+        ui.listTable([{ text: 'Operation' }, { text: 'What it does' }, { text: 'Access' }], t.operations.map(function (o) { return operationRow(t, o); })),
+      ], 'access-each-' + idPart(t.id));
+      return detailsBox('tool:' + t.id, 'access-tool access-tree-block', [
+        MA.itemIcon(t.iconKind, t.id, { className: 'access-icon' }),
+        el('span', { className: 'access-title', text: t.product }),
+        el('code', { className: 'access-tool-id', text: t.id }),
+        countBadge(t.onCount, t.totalCount),
+        t.blockedShort ? el('span', { className: 'badge warn access-blocked', text: t.blockedShort }) : null,
+      ], [
+        t.link ? el('p', { className: 'muted small access-item-link' }, shell.link(t.link, 'Open in Library')) : null,
         t.blocked ? el('p', { className: 'help', attrs: { role: 'status' }, text: t.blocked }) : null,
         t.locked ? el('p', { className: 'help', text: t.locked }) : null,
         shortcuts,
-        t.operations.length === 0 ? el('p', { className: 'muted', text: 'The tool declares no operation.' })
-          : ui.listTable([{ text: 'Operation' }, { text: 'What it does' }, { text: 'Access' }], t.operations.map(function (o) { return operationRow(t, o); })),
+        t.unavailableNotice ? el('p', { className: 'help access-level-notice' }, [
+          t.unavailableNotice.text,
+          t.unavailableNotice.link && t.unavailableNotice.linkText ? ' ' : null,
+          t.unavailableNotice.link && t.unavailableNotice.linkText ? shell.link(t.unavailableNotice.link, t.unavailableNotice.linkText) : null,
+        ]) : null,
+        matrixTable(t, locked),
         foldersBlock(t, locked),
-      ]);
+        eachOp,
+      ], 'access-tool-' + idPart(t.id));
     }
 
-    const groups = ['builtin', 'own', 'mcp', 'integration'].map(function (kind) {
-      const list = access.tools.filter(function (t) { return t.kind === kind; });
-      if (list.length === 0) return null;
-      return el('div', { className: 'access-group' }, [el('h3', { text: KIND_TITLES[kind] })].concat(list.map(toolCard)));
-    });
-    const unknown = access.unknown.length === 0 ? null : el('div', { className: 'access-group', id: 'access-unknown' }, [
-      ui.headingInfo('h3', 'Listed, but not here now', 'The manifest lists these tools, and this agent does not have them now: an own tool that waits for a restart, an MCP server that is not connected, or a tool that was removed. Every operation of them is off.'),
-      el('ul', null, access.unknown.map(function (u) { return el('li', null, el('code', { text: u.id })); })),
-    ]);
+    function accountGroup(acct) {
+      const subs = acct.subscriptions.length === 0 ? null : el('div', { className: 'access-subscriptions' }, [
+        el('div', { className: 'access-subscriptions-head' }, [
+          el('span', { className: 'muted small', text: 'Subscriptions' }),
+          MA.info(SUBSCRIPTION_HELP, { label: 'About subscriptions' }),
+        ]),
+        el('ul', { className: 'facts' }, acct.subscriptions.map(function (s) {
+          return el('li', { text: s.text });
+        })),
+      ]);
+      return detailsBox('account:' + acct.key, 'access-tree-account', [
+        el('span', { className: 'access-title', text: acct.label }),
+        countBadge(acct.onCount, acct.totalCount),
+      ], acct.blocks.map(toolBlock).concat([subs]), 'access-account-' + idPart(acct.key));
+    }
+
+    function integrationGroup(integ) {
+      return detailsBox('integration:' + integ.key, 'access-tree-integration', [
+        MA.itemIcon(integ.key, '', { className: 'access-icon' }),
+        el('span', { className: 'access-title', text: integ.title }),
+        countBadge(integ.onCount, integ.totalCount),
+      ], integ.accounts.map(accountGroup), 'access-integration-' + integ.key);
+    }
+
+    const tree = access.tree;
+    const topNodes = [];
+    if (tree && tree.integrations.items.length > 0) {
+      topNodes.push(detailsBox('group:integrations', 'access-group access-tree-top', [
+        el('span', { className: 'access-title', text: 'Integrations' }),
+        countBadge(tree.integrations.onCount, tree.integrations.totalCount),
+      ], tree.integrations.items.map(integrationGroup), 'access-group-integrations'));
+    }
+    if (tree && tree.mcp.blocks.length > 0) {
+      topNodes.push(detailsBox('group:mcp', 'access-group access-tree-top', [
+        MA.itemIcon('mcp', '', { className: 'access-icon' }),
+        el('span', { className: 'access-title', text: 'MCP servers' }),
+        countBadge(tree.mcp.onCount, tree.mcp.totalCount),
+      ], tree.mcp.blocks.map(toolBlock), 'access-group-mcp'));
+    }
+    if (tree && tree.own.blocks.length > 0) {
+      topNodes.push(detailsBox('group:own', 'access-group access-tree-top', [
+        MA.itemIcon('tool', '', { className: 'access-icon' }),
+        el('span', { className: 'access-title', text: 'Tools' }),
+        countBadge(tree.own.onCount, tree.own.totalCount),
+      ], tree.own.blocks.map(toolBlock), 'access-group-own'));
+    }
+    if (tree && tree.builtin.blocks.length > 0) {
+      topNodes.push(detailsBox('group:builtin', 'access-group access-tree-top', [
+        MA.itemIcon('tool', '', { className: 'access-icon' }),
+        el('span', { className: 'access-title', text: 'Built-in tools' }),
+        countBadge(tree.builtin.onCount, tree.builtin.totalCount),
+      ], tree.builtin.blocks.map(toolBlock), 'access-group-builtin'));
+    }
+    const skillNode = skillsGroup();
+    if (skillNode) topNodes.push(skillNode);
+    if (access.unknown.length > 0) {
+      topNodes.push(detailsBox('group:unknown', 'access-group access-tree-top', [
+        el('span', { className: 'access-title', text: 'Listed, but not here now' }),
+        el('span', { className: 'access-count muted', text: String(access.unknown.length) }),
+      ], [
+        el('p', { className: 'help', text: 'The manifest lists these tools, and this agent does not have them now: an own tool that waits for a restart, an MCP server that is not connected, or a tool that was removed. Every operation of them is off.' }),
+        el('ul', null, access.unknown.map(function (u) { return el('li', null, el('code', { text: u.id })); })),
+      ], 'access-unknown'));
+    }
+
     MA.replace(body, shell.card('mission-access', 'Access', [
       access.locked ? el('div', { className: 'banner warn', attrs: { role: 'status' } }, access.locked) : null,
       result ? el('div', { className: 'banner ' + result.kind, attrs: { role: result.kind === 'bad' ? 'alert' : 'status' } }, [
         el('span', { text: result.text }),
         result.list && result.list.length > 0 ? el('ul', null, result.list.map(function (x) { return el('li', { text: x }); })) : null,
       ]) : null,
-      access.tools.length === 0 ? el('p', { className: 'muted', text: 'The library has no tool that this mission may be given.' }) : null,
-    ].concat(groups).concat([unknown, skillsGroup()]), { info: ACCESS_HELP }));
+      topNodes.length === 0 ? el('p', { className: 'muted', text: 'The library has no tool that this mission may be given.' }) : el('div', { className: 'access-tree' }, topNodes),
+    ], { info: ACCESS_HELP }));
+
+    if (focusId && focusTargets[focusId] && typeof focusTargets[focusId].focus === 'function') {
+      focusTargets[focusId].focus();
+    }
+    if (scrollKey && scrollTargets[scrollKey] && typeof scrollTargets[scrollKey].scrollIntoView === 'function') {
+      scrollTargets[scrollKey].scrollIntoView();
+    }
   }
 
   // ------------------------------------------------------------ the section

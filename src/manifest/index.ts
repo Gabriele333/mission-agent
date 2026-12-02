@@ -32,6 +32,28 @@ export {
 } from './access.js';
 export { isOverviewNoteOf, missionsIndexText, OVERVIEW_LINE, overviewNoteText } from './overview.js';
 export {
+  buildToolMatrix,
+  checkProductMap,
+  fallbackLevel,
+  levelOfOperation,
+  operationMapKey,
+  PERMISSION_LEVEL_INFO,
+  PERMISSION_LEVEL_LABELS,
+  PERMISSION_LEVELS,
+  PERMISSION_MAP,
+  productForTool,
+  productTitleForTool,
+  type FeatureSpec,
+  type MappedCell,
+  type MappedCellOperation,
+  type MappedProductId,
+  type MappedRow,
+  type PermissionLevel,
+  type ProductMap,
+  type ToolCategory,
+  type ToolMatrix,
+} from './permission-map.js';
+export {
   createMissionRegistry,
   ManifestValidationError,
   MissionNotFoundError,

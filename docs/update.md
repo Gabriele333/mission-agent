@@ -242,6 +242,16 @@ Admin, Agent has a new card, Appearance. There you choose a logo (a PNG, JPEG or
 
 To go back to version 0.2.15, install it again. It does not read the folder `appearance/`, so you can leave the folder or delete it.
 
+## From version 0.2.16
+
+Version 0.3.0 changes where access is edited and how it is shown. No mission file changes, and no access changes.
+
+The Access tab of a mission is now the only place where access is edited. It shows a tree: Integrations (by integration, account and product), MCP servers, Tools, Built-in tools and Skills. Each tool shows a matrix of features against the levels Read, Write, Send and Delete, with a closed "Each operation" table below it.
+
+The Access tab of a tool, an MCP server, a Google account, an X account and a skill now lists the missions that hold access and offers Revoke and Revoke all. Below the list it offers a link to open a mission's Access tab directly on that item.
+
+Going back to version 0.2.16 needs no change.
+
 ## Repair
 
 ```

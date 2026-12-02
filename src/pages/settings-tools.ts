@@ -9,12 +9,11 @@ import type { RouteHandler, RouteRequest, RouteResponse } from '../server/index.
 import { serviceStatus, type ServiceOptions } from '../service/index.js';
 import { checkToolFolder, isToolName, toolFolderNames, toolName, type ToolDeclaration } from '../tools/own/index.js';
 import { mcpToolId } from '../tools/mcp/index.js';
-import { SERVICE_TOOLS, serviceToolOf } from '../integrations/google/index.js';
+import { SERVICE_TOOLS } from '../integrations/google/index.js';
 import { X_POSTS_TOOL } from '../integrations/x/index.js';
 import { triggersView } from './dashboard-data.js';
 import { brokenSummary, connectionSummary } from './settings-mcp.js';
 import { accessListing, manifestsOnDisk, missionsListing, missionsWithAccess, removeToolFromFile, unlistTool } from './tool-missions.js';
-import { AccessError, applyAccess, applyFolders, foldersFor, newChangingAllows, operationsFor, parseChanges, parseFolders } from './tool-access.js';
 
 export { manifestsOnDisk, removeToolFromFile };
 import { fingerprintOf, MAX_TOOL_BYTES, MAX_TOOL_FILES, MAX_TOOL_PATH_CHARS, readToolFolder } from '../tools/own/folder.js';
@@ -402,67 +401,6 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
 
   // ------------------------------------------------------------ manage
 
-  /**
-   * Sets the access of one mission to one tool (chapter 5.4): Off, Ask or Allowed for each operation.
-   * The first operation that is switched on adds the tool to the manifest, and the last one that is
-   * switched off removes it with its gates. Allowed for an operation that changes something needs
-   * "confirmAllow": the first request answers 409 with the list of those operations.
-   */
-  const postAccess: RouteHandler = async (req, res) => {
-    const name = req.params.name ?? '';
-    const id = `tool:${name}`;
-    const connection = h.mcp.state().connections.find((c) => mcpToolId(c.name) === id);
-    const body = bodyObject(req.body);
-    if (body === undefined) return fail(res, 400, 'The body must be a JSON object.');
-    if (h.catalogs.tools.get(id) === undefined) {
-      if (connection !== undefined) return fail(res, 409, connection.enabled ? `The tools of the server ${connection.name} are not available now. Read them again, then set the access.` : `The server ${connection.name} is disabled. Enable it to change the access of the missions.`);
-      const own = isToolName(name) ? ownEntries().find((e) => e.name === name) : undefined;
-      if (own !== undefined) return fail(res, 409, notReadyNote(own));
-      return fail(res, 404, `There is no tool named ${name} that missions can be given.`);
-    }
-    if (typeof body.missionId !== 'string') return fail(res, 400, 'The body must give "missionId", the id of a mission.');
-    const m = h.registry.get(body.missionId);
-    if (m === undefined) return fail(res, 404, `There is no loaded mission with the id ${body.missionId}.`);
-    let changes;
-    try {
-      changes = parseChanges(body.changes);
-    } catch (err) {
-      return fail(res, 400, errorText(err));
-    }
-    const allows = newChangingAllows(h, m, id, changes);
-    if (allows.length > 0 && body.confirmAllow !== true) {
-      return fail(res, 409, `With Allowed, ${displayName(m)} runs these operations without asking you, and each one changes something: ${allows.join(', ')}. Confirm to save.`, { needsConfirm: true, allows });
-    }
-    try {
-      const done = await applyAccess(h, m.id, id, changes, connection !== undefined || serviceToolOf(id) !== undefined || X_POSTS_TOOL.accountOf(id) !== undefined ? 'integrations' : 'tools');
-      const ops = h.catalogs.tools.get(id)?.operations ?? [];
-      res.json({ ok: true, changes: done.changes, added: done.added, removed: done.removed, operations: operationsFor(h, done.manifest, id, ops), folders: foldersFor(h, done.manifest, id) });
-    } catch (err) {
-      const detail = err instanceof AccessError ? err.problems : (err as { problems?: string[] }).problems;
-      const text = err instanceof AccessError ? errorText(err) : `The access of ${displayName(m)} was not changed: ${errorText(err)}`;
-      return fail(res, 400, text, { problems: detail ?? [] });
-    }
-  };
-
-  /** Sets the folders of one mission for a Drive tool (§A.6), from the Access part of the page of the account. */
-  const postFolders: RouteHandler = async (req, res) => {
-    const id = `tool:${req.params.name ?? ''}`;
-    const body = bodyObject(req.body);
-    if (body === undefined) return fail(res, 400, 'The body must be a JSON object.');
-    if (h.catalogs.tools.get(id) === undefined) return fail(res, 404, `There is no tool ${id} that missions can be given now.`);
-    if (typeof body.missionId !== 'string') return fail(res, 400, 'The body must give "missionId", the id of a mission.');
-    const m = h.registry.get(body.missionId);
-    if (m === undefined) return fail(res, 404, `There is no loaded mission with the id ${body.missionId}.`);
-    try {
-      const done = await applyFolders(h, m.id, id, parseFolders(body.folders), 'integrations');
-      res.json({ ok: true, changes: done.changes, folders: foldersFor(h, done.manifest, id) });
-    } catch (err) {
-      const detail = err instanceof AccessError ? err.problems : (err as { problems?: string[] }).problems;
-      const text = err instanceof AccessError ? errorText(err) : `The folders of ${displayName(m)} were not changed: ${errorText(err)}`;
-      return fail(res, 400, text, { problems: detail ?? [] });
-    }
-  };
-
   /** Archives an own tool. The missions that list it lose their access first, with the gates of its operations. */
   const postArchive: RouteHandler = async (req, res) => {
     const e = ownOf(req, res);
@@ -594,8 +532,6 @@ export function toolRoutes(h: Harness, options: ToolRoutesOptions, service: Omit
     { method: 'POST', path: '/api/settings/tools/import', handler: postImport, maxBodyBytes: TOOL_IMPORT_BODY_BYTES, rawBody: TOOL_IMPORT_RAW_BODY },
     { method: 'POST', path: '/api/settings/restart', handler: postRestart },
     { method: 'GET', path: '/api/settings/tools/:name', handler: getOne },
-    { method: 'POST', path: '/api/settings/tools/:name/access', handler: postAccess },
-    { method: 'POST', path: '/api/settings/tools/:name/folders', handler: postFolders },
     { method: 'POST', path: '/api/settings/tools/:name/archive', handler: postArchive },
     { method: 'POST', path: '/api/settings/tools/:name/restore', handler: postRestore },
     { method: 'POST', path: '/api/settings/tools/:name/remove', handler: postRemove },
