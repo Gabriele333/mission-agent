@@ -417,7 +417,7 @@ input[type="text"], input[type="password"], input[type="number"], select, textar
   background: var(--surface);
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-textarea { max-width: 100%; min-height: 12em; font-family: var(--mono); font-size: 0.875rem; line-height: 1.45; }
+textarea { max-width: 44.5rem; min-height: 12em; font-family: var(--mono); font-size: 0.875rem; line-height: 1.45; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--bad); }
 input[type="checkbox"] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -2px; accent-color: var(--accent); }
@@ -877,7 +877,7 @@ td .cell-text { white-space: pre-wrap; word-break: break-word; max-width: 32em; 
 
 /* ---------------------------------------------------------------- the Settings page (chapter 5) */
 
-main.wide { max-width: 1200px; padding-top: var(--s5); }
+main.wide { max-width: 1440px; padding-top: var(--s5); }
 .layout { display: block; }
 nav.side { margin: 0 0 var(--s4); }
 nav.side ul { list-style: none; margin: 0; padding: 0; }
@@ -917,8 +917,33 @@ a.nav-item:hover { background: var(--panel); color: var(--fg); }
 .nav-admin { display: flex; align-items: center; }
 .icon { width: 16px; height: 16px; flex: none; }
 .content { min-width: 0; }
-.content.settings { max-width: 760px; }
+.content.settings { max-width: none; }
 .content.wizard { max-width: 640px; }
+/* Reading text and form blocks keep comfortable widths inside the wide Settings column. */
+.content.settings p,
+.content.settings .help,
+.content.settings .lead,
+.content.settings .error,
+.content.settings .status-reason,
+.content.settings ul.facts li,
+.content.settings ol.send-list li,
+.content.settings section.card > ul li { max-width: 75ch; }
+.content.settings .banner { max-width: 78ch; }
+.content.settings p.summary-line,
+.content.settings td p,
+.content.settings td .help,
+.content.settings .stat p { max-width: none; }
+.content.settings .manifest-form,
+.content.settings .grid,
+.content.settings fieldset.choices,
+.content.settings .wait,
+.content.settings ul.layers,
+.content.settings ul.checks,
+.content.settings ol.stages,
+.content.settings .transfer-step,
+.content.settings pre:not(.log) { max-width: 44.5rem; }
+.content.settings .meter-box,
+.content.settings ul.bars { max-width: 50rem; }
 .page-lead { color: var(--muted); margin: calc(-1 * var(--s2)) 0 var(--s5); }
 @media (max-width: 767px) {
   /* Below medium width the side bar is one row that scrolls sideways, above the content. */
@@ -1274,7 +1299,8 @@ table.list td.name-cell { min-width: 10rem; }
   white-space: nowrap;
 }
 .access-each-op table.list td:nth-child(2) { min-width: 10rem; }
-.access-each-op .input-row input { flex: 1 1 12rem; min-width: 10rem; max-width: 100%; }
+.access-each-op .input-row { margin-top: var(--s2); }
+.access-each-op .input-row input { flex: 1 1 12rem; min-width: 10rem; max-width: 28rem; }
 .access-summary {
   display: flex;
   flex-wrap: wrap;
@@ -1319,12 +1345,12 @@ table.access-matrix.access-matrix-cols-4 { min-width: 34rem; }
 table.access-matrix th, table.access-matrix td { vertical-align: top; padding: var(--s2) 6px; }
 table.access-matrix th:first-child, table.access-matrix td:first-child { padding-left: 0; }
 table.access-matrix th:last-child, table.access-matrix td:last-child { padding-right: 0; }
-table.access-matrix thead th:first-child { width: 22%; }
+table.access-matrix thead th:first-child { width: min(22%, 14rem); }
 .access-col-head { display: inline-flex; align-items: center; gap: 4px; }
-th.access-feature-cell { color: var(--fg); font-weight: 600; font-size: 0.9rem; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; width: 22%; }
+th.access-feature-cell { color: var(--fg); font-weight: 600; font-size: 0.9rem; white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: none; width: min(22%, 14rem); }
 td.access-matrix-cell { min-width: 0; }
 td.access-matrix-empty { position: relative; }
-td.access-matrix-cell select { width: 100%; min-width: 5.5rem; padding: 6px 8px; }
+td.access-matrix-cell select { width: 100%; min-width: 5.5rem; max-width: 14rem; padding: 6px 8px; }
 .access-cell-ops { margin-top: 4px; overflow-wrap: normal; word-break: normal; hyphens: none; white-space: normal; line-height: 1.35; }
 .access-cell-why { margin-top: 4px; white-space: normal; line-height: 1.35; }
 .access-folders { min-width: 0; max-width: 100%; }

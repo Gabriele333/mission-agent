@@ -252,6 +252,12 @@ The Access tab of a tool, an MCP server, a Google account, an X account and a sk
 
 Going back to version 0.2.16 needs no change.
 
+## From version 0.3.0
+
+Version 0.3.1 lets the Settings page use the width of a wide window. On a wide window the content column grows, while reading text and form controls keep their widths.
+
+No file of the root folder changes, and going back to version 0.3.0 needs no change.
+
 ## Repair
 
 ```
