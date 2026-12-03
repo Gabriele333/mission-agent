@@ -16,6 +16,10 @@ window.MAS = window.MAS || { sections: {} };
   const app = document.getElementById('app');
   let data = null;
   let service = null;
+  let address = null;
+  let addressDraft = null;
+  let addressLoading = false;
+  let addressMoving = false;
   let system = null;
   // True when the user says that this computer runs the agent with nobody at it. Kept in the page only.
   let unattended = false;
@@ -58,6 +62,17 @@ window.MAS = window.MAS || { sections: {} };
   async function loadService() {
     const r = await MA.api('GET', '/api/setup/service');
     service = r.ok ? r.data : { ok: false, error: MA.errorText(r) };
+    if (data) render();
+  }
+
+  async function loadAddress() {
+    if (addressLoading) return;
+    addressLoading = true;
+    const r = await MA.api('GET', '/api/settings/admin/address');
+    addressLoading = false;
+    if (stopped) return;
+    address = r.ok ? Object.assign({ ok: true }, r.data) : { ok: false, error: MA.errorText(r) };
+    addressDraft = null;
     if (data) render();
   }
 
@@ -1139,6 +1154,122 @@ window.MAS = window.MAS || { sections: {} };
   function servicePart() {
     return card('part-service', 'Service', serviceBody(), {
       info: 'The service starts the harness when you log in, and starts it again after a crash. It is a LaunchAgent of your macOS account.',
+    });
+  }
+
+  // ------------------------------------------------------------ the address of the pages (§5.8, §J.3)
+
+  function addressBody() {
+    const items = [noteNode('address')];
+    if (address === null) {
+      if (!addressLoading) loadAddress();
+      items.push(el('p', { className: 'muted', text: 'Reading the address of the pages.' }));
+      return items;
+    }
+    if (!address.ok) {
+      items.push(el('p', { className: 'error', attrs: { role: 'alert' }, text: address.error }));
+      return items;
+    }
+    const a = address;
+    const min = typeof a.min === 'number' ? a.min : 1024;
+    const max = typeof a.max === 'number' ? a.max : 65535;
+    if (a.temporary) {
+      items.push(el('div', { className: 'banner warn', attrs: { role: 'status' }, text: 'Port ' + a.setPort + ' was in use when the agent started. The pages answer on port ' + a.port + ' until the next start. Save to try port ' + a.setPort + ' again now, or choose another port.' }));
+    }
+    const hostInput = el('input', { id: 'address-host', type: 'text', value: a.host || '127.0.0.1', disabled: true });
+    const initialPort = a.setPort !== null && a.setPort !== undefined ? a.setPort : (a.port !== null && a.port !== undefined ? a.port : '');
+    const portInput = el('input', {
+      id: 'address-port',
+      type: 'number',
+      min: min,
+      max: max,
+      step: 1,
+      value: addressDraft !== null ? addressDraft : String(initialPort),
+      disabled: addressMoving,
+      attrs: { inputmode: 'numeric' },
+      on: {
+        input: function () { addressDraft = portInput.value; },
+        change: function () { addressDraft = portInput.value; },
+      },
+    });
+    items.push(el('div', { className: 'field' }, [
+      labelInfo('address-host', 'IP address', 'Fixed. The pages answer to this computer only, so no other computer on the network can open them. To open them from another computer, use an SSH tunnel to the port below.'),
+      hostInput,
+    ]));
+    items.push(el('div', { className: 'field' }, [
+      labelInfo('address-port', 'Port', 'The agent asks for this port at each start. A whole number from 1024 to 65535. The field shows the port of the agent, which is free for it.'),
+      portInput,
+    ]));
+    if (a.url) {
+      items.push(el('p', null, ['The pages answer at ', el('code', { text: a.url }), ' now.']));
+    }
+    if (Array.isArray(a.xAccounts) && a.xAccounts.length > 0) {
+      items.push(el('p', { className: 'help', text: 'Your X app stores the return address with the port. After a change, add the new address to the app at X. The page of the X account shows it.' }));
+    }
+    const saveButton = el('button', {
+      type: 'button',
+      text: 'Save the port',
+      disabled: addressMoving,
+      on: { click: async function () {
+        const raw = String(portInput.value || '').trim();
+        addressDraft = portInput.value;
+        if (!/^[0-9]+$/.test(raw)) {
+          note('address', 'bad', 'The port must be a whole number from ' + min + ' to ' + max + '.');
+          render();
+          return;
+        }
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n < min || n > max) {
+          note('address', 'bad', 'The port must be a whole number from ' + min + ' to ' + max + '.');
+          render();
+          return;
+        }
+        if (n === a.port && !a.temporary) {
+          note('address', 'ok', 'The port is already ' + n + '.');
+          render();
+          return;
+        }
+        const yes = await confirmDialog(
+          'Change the port to ' + n + '?',
+          'Every page of the agent that is open stops answering at the old address. This page moves to the new one. A bookmark or an SSH tunnel needs the new port. A sign-in that you started and did not finish must be started again.',
+          'Change the port',
+          false,
+        );
+        if (!yes) return;
+        addressMoving = true;
+        saveButton.disabled = true;
+        const r = await MA.api('POST', '/api/settings/admin/address', { port: n });
+        if (!r.ok) {
+          addressMoving = false;
+          note('address', 'bad', MA.errorText(r));
+          render();
+          return;
+        }
+        if (r.data && r.data.changed) {
+          const url = r.data.url || ('http://' + (a.host || '127.0.0.1') + ':' + n);
+          MA.stopWatching();
+          note('address', 'ok', 'The pages now answer at ' + url + '. This page moves there.');
+          render();
+          stopped = true;
+          setTimeout(function () {
+            if (window.location && typeof window.location.assign === 'function') {
+              window.location.assign(url + '/settings/admin/computer');
+            }
+          }, 700);
+          return;
+        }
+        addressMoving = false;
+        note('address', 'ok', 'The port is already ' + n + '.');
+        await loadAddress();
+      } },
+    });
+    items.push(actions([], saveButton));
+    return items;
+  }
+
+  function addressPart() {
+    return card('part-address', 'Address of the pages', addressBody(), {
+      info: 'The pages of the agent answer at this address. The port is a setting of this computer. It is not part of agent.yaml.',
     });
   }
 
@@ -2493,9 +2624,9 @@ window.MAS = window.MAS || { sections: {} };
     },
     'admin/computer': {
       title: 'Computer',
-      description: 'The service that keeps the agent running, and the settings of this computer that the agent depends on.',
+      description: 'The service that keeps the agent running, the address of the pages, and the settings of this computer that the agent depends on.',
       draw: function () {
-        return [servicePart(), systemPart()];
+        return [servicePart(), addressPart(), systemPart()];
       },
     },
     'admin/version': {
@@ -2811,6 +2942,7 @@ window.MAS = window.MAS || { sections: {} };
     else if (!data.config.error && data.login.state !== 'ready') wizard = 2;
     render();
     await loadService();
+    await loadAddress();
     await loadSystem();
     await loadVersion();
     // The page keeps the checks of the computer current while it is open.
@@ -2821,6 +2953,7 @@ window.MAS = window.MAS || { sections: {} };
       integrationsGridNode = null;
       await reload();
       await loadService();
+      await loadAddress();
       await loadSystem();
       await loadVersion();
     });

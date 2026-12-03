@@ -22,6 +22,7 @@ import {
 } from './dashboard-data.js';
 import { fail, sendPageFile } from './http.js';
 import { appearanceRoutes } from './settings-appearance.js';
+import { addressRoutes } from './settings-address.js';
 import { accessHolderRoutes } from './access-holders.js';
 import { missionRoutes } from './settings-missions.js';
 import { recordRoutes } from './settings-records.js';
@@ -190,6 +191,7 @@ export function attachPages(harness: Harness, options: PagesOptions = {}): Attac
     ['file', fileRoutes(harness.paths.root)],
     ['settings', setupRoutes(harness, setupOptions)],
     ['settings', appearanceRoutes(harness)],
+    ['settings', addressRoutes(harness)],
     ['settings', accessHolderRoutes(harness)],
     ['settings', missionRoutes(harness, { libraryDir: options.libraryDir ?? libraryDir(dir), now })],
     ['settings', recordRoutes(harness, { now })],

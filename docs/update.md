@@ -258,6 +258,12 @@ Version 0.3.1 lets the Settings page use the width of a wide window. On a wide w
 
 No file of the root folder changes, and going back to version 0.3.0 needs no change.
 
+## From version 0.3.1
+
+Version 0.3.2 adds the card "Address of the pages" in Admin, Computer. It shows the fixed IP address `127.0.0.1` and lets you set the port of the pages while the agent runs. When the stored port is in use at a start, the agent uses another port for that start only and tells you once, instead of replacing the stored port.
+
+Nothing is converted, an agent keeps the port it already has, and going back to version 0.3.1 needs no change.
+
 ## Repair
 
 ```

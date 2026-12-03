@@ -231,7 +231,7 @@ describe('the Settings page script: first setup and Admin', () => {
     const pages: [string, string, string[]][] = [
       ['Agent', '/settings/admin/agent', ['Appearance', 'Agent', 'Reach the agent', 'Pause', 'Pages']],
       ['Models and limits', '/settings/admin/models', ['Models', 'Limits']],
-      ['Computer', '/settings/admin/computer', ['Service', 'Computer']],
+      ['Computer', '/settings/admin/computer', ['Service', 'Address of the pages', 'Computer']],
       ['Version', '/settings/admin/version', ['Version']],
     ];
     for (const [text, path, parts] of pages) {

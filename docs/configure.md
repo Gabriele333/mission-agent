@@ -25,7 +25,7 @@ mission-agent settings --root ~/agents/ada
 - Admin (tabs at the top of the page):
   - Agent: set the agent's logo, logo shape and light or dark theme (stored in `appearance/`), the agent name, default surface, core system prompt, notes paragraph, reach instructions, pause and resume, dashboard auto-open, and "End every page session".
   - Models and limits: set models, efforts, `keep_chat_process_ready`, and every agent limit.
-  - Computer: install and inspect the service, and run macOS checks.
+  - Computer: install and inspect the service, set the port of the pages, and run macOS checks.
   - Version: see the installed version, check for updates, and install a new release.
 
 Every change you make there is written to the record of changes, which the Audit section shows. No model takes part in a change.
@@ -37,6 +37,14 @@ On a new agent, the page opens the first setup. It asks for the agent name, the 
 The last step shows whether the settings of macOS that the agent depends on are in order, such as the service, the Keychain, sleep and automatic login. Check the box "This computer runs the agent with nobody at it" if nobody sits at the computer. The settings that such a computer needs then count as problems. You can finish the first setup with a problem still open, because some changes need you to log out first. The page says which problems are still open.
 
 After the first setup, the page Admin, Computer shows the same list. The page reads the settings again every minute, and it changes none of them. See [Install](install.md), "Check the computer".
+
+### Address of the pages
+
+Admin, Computer holds the card "Address of the pages". The IP address is fixed to `127.0.0.1`, so only this computer can open the pages. To open them from another computer, use an SSH tunnel to the port shown there.
+
+The port is a whole number from 1024 to 65535. The agent asks for this port at each start. When you save a new port, the server moves to it while running, keeps the same token and page sessions, and moves the browser tab to the new address. Ports that browsers refuse to open (the blocked ports of the Fetch standard) and ports held by another program are refused.
+
+If another program holds the stored port when the agent starts, the server uses a free port for that start only, keeps the stored port for the next start, and notifies you once. You can try the stored port again or choose another port in Admin, Computer.
 
 ## By hand
 
@@ -331,7 +339,7 @@ The agent uses a developer app of your own at X. X bills that app for each call,
 5. In "Callback URI / Redirect URL", enter the return address of the agent exactly, with the slash at the end: `http://127.0.0.1:<port>/`. The Settings page shows this address, with its port, in the form of a new account. Fill "Website URL" with any address of yours; X needs one.
 6. Save. On the page "Keys and tokens" of the app, copy the "OAuth 2.0 Client ID", and the "Client Secret" when there is one. Do not use the API key and secret: they are for another kind of sign-in.
 
-The agent keeps its port across restarts. When another program holds that port at a start, the agent takes another one, and its return address changes. The form then shows the new address: add it to the app at X too.
+The agent keeps its port across restarts. You can change the port in Admin, Computer: after a change, add the new return address to the app at X too. When another program holds the stored port at a start, the agent uses another port for that start only, and the form shows the address of the moment.
 
 ### Add the account
 
@@ -500,7 +508,7 @@ mission-agent dashboard --root ~/agents/ada
 
 The harness opens the dashboard by itself when it starts, unless a page of the agent is already open. It waits 5 seconds for an open page to ask for data first. It opens nothing before the first setup is done, after a start that an update or a repair made, or when it runs in an SSH session. Turn it off with `open_dashboard_at_start: false`, or for one start with `mission-agent start --no-open`.
 
-A page that you open gets a page session. The session is kept in a cookie and survives a restart of the harness, so an open page goes on by itself after a restart. While the harness does not answer, the page says so and tries again every few seconds. The harness keeps the same port from one start to the next. A session ends after 30 days without use. To end every session at once, press "End every page session" in Admin, Agent, or run:
+A page that you open gets a page session. The session is kept in a cookie and survives a restart of the harness, so an open page goes on by itself after a restart. While the harness does not answer, the page says so and tries again every few seconds. The harness keeps its port from one start to the next, and you can set it in Admin, Computer. A session ends after 30 days without use. To end every session at once, press "End every page session" in Admin, Agent, or run:
 
 ```
 mission-agent end-page-sessions --root ~/agents/ada

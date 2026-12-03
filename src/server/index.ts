@@ -1,6 +1,7 @@
 export {
   createLocalServer,
   MAX_BODY_BYTES,
+  PortTakenError,
   type EventStream,
   type HttpMethod,
   type LocalServer,

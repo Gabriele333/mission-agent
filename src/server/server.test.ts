@@ -1,6 +1,7 @@
 import { readFileSync, statSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createLocalServer, type EventStream } from './server.js';
+import { createLocalServer, PortTakenError, type EventStream } from './server.js';
 import { isServerAlive, pageUrl, readServerFile } from './server-file.js';
 import { collectEvents, rawRequest, tempPaths, waitFor } from './test-helpers.js';
 
@@ -346,5 +347,98 @@ describe('event stream', () => {
     while (!text.includes(': ping')) text += new TextDecoder().decode((await reader.read()).value);
     await reader.cancel();
     await waitFor(() => closedOnServer, 'the server to see the closed stream');
+  });
+});
+
+async function freePort(avoid?: number): Promise<number> {
+  for (let i = 0; i < 10; i++) {
+    const s = createTcpServer();
+    await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', resolve));
+    const p = (s.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => s.close(() => resolve()));
+    if (p !== avoid && p >= 1024) return p;
+  }
+  throw new Error('Could not find a free port.');
+}
+
+describe('moveTo', () => {
+  it('moves to a new port with the same token, closes the old port, updates state/server, and refuses the old Host on the new port', async () => {
+    const { paths, server, port: oldPort, token, base: oldBase, auth } = await started();
+    const before = readServerFile(paths)!;
+    let streamClosed = false;
+    server.route('GET', '/api/events', (_req, res) => {
+      const st = res.stream();
+      st.onClose(() => {
+        streamClosed = true;
+      });
+    });
+    const client = await collectEvents(`${oldBase}/api/events`, token);
+
+    const nextPort = await freePort(oldPort);
+    await server.moveTo(nextPort);
+    expect(server.port).toBe(nextPort);
+
+    // Event streams on the old listener end.
+    await client.ended;
+    expect(streamClosed).toBe(true);
+
+    // The new port answers /api/ping with the same token.
+    const ping = await fetch(`http://127.0.0.1:${nextPort}/api/ping`, { headers: auth });
+    expect(ping.status).toBe(200);
+    expect(await ping.json()).toEqual({ ok: true, pid: process.pid });
+
+    // state/server holds the new port and the same token, pid and start time.
+    const after = readServerFile(paths)!;
+    expect(after).toEqual({ port: nextPort, token, pid: process.pid, startedAt: before.startedAt });
+
+    // A request to the new port carrying the old port in Host is refused with 403.
+    const wrongHost = await rawRequest(nextPort, {
+      path: '/api/ping',
+      headers: { host: `127.0.0.1:${oldPort}`, authorization: `Bearer ${token}` },
+    });
+    expect(wrongHost.status).toBe(403);
+
+    // The old port stops taking new connections at once.
+    const oldCheck = await fetch(`${oldBase}/api/ping`, { headers: auth }).then(
+      (r) => r.status,
+      () => 'refused',
+    );
+    expect(oldCheck).toBe('refused');
+
+    // Moving to the same port does nothing and resolves.
+    await expect(server.moveTo(nextPort)).resolves.toBeUndefined();
+    expect(server.port).toBe(nextPort);
+
+    // stop() during the old listener's drain window closes everything cleanly.
+    await server.stop();
+    expect(server.port).toBeUndefined();
+  });
+
+  it('rejects with PortTakenError when the target port is in use and leaves the old port working', async () => {
+    const { paths, server, port: oldPort, token, base: oldBase, auth } = await started();
+    const blocker = createTcpServer();
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    const takenPort = (blocker.address() as AddressInfo).port;
+    cleanups.push(() => new Promise<void>((resolve) => blocker.close(() => resolve())));
+
+    await expect(server.moveTo(takenPort)).rejects.toBeInstanceOf(PortTakenError);
+    expect(server.port).toBe(oldPort);
+    expect(readServerFile(paths)?.port).toBe(oldPort);
+    const ping = await fetch(`${oldBase}/api/ping`, { headers: auth });
+    expect(ping.status).toBe(200);
+    expect(await ping.json()).toEqual({ ok: true, pid: process.pid });
+  });
+
+  it('refuses a port below 1024, above 65535, non-integer, or before start', async () => {
+    const paths = tempPaths();
+    cleanups.push(() => paths.remove());
+    const unstarted = createLocalServer({ paths });
+    await expect(unstarted.moveTo(50000)).rejects.toThrow('not started');
+
+    const { server } = await started();
+    await expect(server.moveTo(80)).rejects.toThrow('1024');
+    await expect(server.moveTo(1023)).rejects.toThrow('1024');
+    await expect(server.moveTo(65536)).rejects.toThrow('65535');
+    await expect(server.moveTo(5000.5)).rejects.toThrow('1024');
   });
 });

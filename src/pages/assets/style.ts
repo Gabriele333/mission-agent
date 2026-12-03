@@ -419,6 +419,7 @@ input[type="text"], input[type="password"], input[type="number"], select, textar
 }
 textarea { max-width: 44.5rem; min-height: 12em; font-family: var(--mono); font-size: 0.875rem; line-height: 1.45; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+input:disabled, select:disabled, textarea:disabled { background: var(--panel); color: var(--muted); cursor: not-allowed; }
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--bad); }
 input[type="checkbox"] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -2px; accent-color: var(--accent); }
 .input-row input { flex: 1 1 240px; max-width: 420px; }

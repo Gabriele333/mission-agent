@@ -339,6 +339,10 @@ export interface Harness {
   };
   /** Writes one row of the record of changes (§E.2.2). The summary is redacted. Never throws. */
   recordChange(change: ChangeInput): void;
+  /** The address of the local pages server now, and the stored port it asks for at each start (§J.3). */
+  pagesAddress(): { host: '127.0.0.1'; port: number | undefined; setPort: number | undefined };
+  /** Moves the local pages server to another port, stores it, and writes a log line (§J.3). */
+  movePagesPort(port: number): Promise<void>;
   /** What the Missions section of the Settings page does to a mission, with the code of the mission admin and the commands (§5.2). */
   missions: {
     /** Call after a change of the registry: the surfaces update the commands, and a stopped mission stops (§A.4.3). */
@@ -623,15 +627,18 @@ export function createHarness(options: HarnessOptions): Harness {
     storage: { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v), delete: (k) => store.deleteState(k) },
     now,
   });
+  /** The stored port that the agent asks for at each start, or undefined before the first start. */
+  function storedPagesPort(): number | undefined {
+    const n = Number(store.getState(STATE_KEYS.serverPort));
+    return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : undefined;
+  }
+
   /** Called on each request of a page with a page session, and on each page that gets in with the token. */
   let onPageVisit: (() => void) | undefined;
   const server = createLocalServer({
     paths,
-    // The port of the last start, so a page that is open goes on after a restart (§J.3).
-    preferredPort: () => {
-      const n = Number(store.getState(STATE_KEYS.serverPort));
-      return Number.isInteger(n) && n > 0 ? n : undefined;
-    },
+    // The stored port of the agent, so open pages keep working across restarts (§J.3).
+    preferredPort: () => storedPagesPort(),
     sessions: pageSessions,
     // The return address of a sign-in with Google is the root of this server (§A.6).
     bouncePaths: ['/'],
@@ -1589,11 +1596,23 @@ export function createHarness(options: HarnessOptions): Harness {
     onPageVisit = () => {
       pageSeen = true;
     };
+    const wantedPort = storedPagesPort();
     await server.start();
-    try {
-      if (server.port !== undefined) store.setState(STATE_KEYS.serverPort, String(server.port));
-    } catch (err) {
-      log(`The port of the local server could not be kept: ${errorText(err)}`);
+    const actualPort = server.port;
+    let temporaryPortNotice: string | undefined;
+    if (wantedPort === undefined) {
+      // First start (or no valid stored port): remember the port that the system chose.
+      try {
+        if (actualPort !== undefined) store.setState(STATE_KEYS.serverPort, String(actualPort));
+      } catch (err) {
+        log(`The port of the local server could not be kept: ${errorText(err)}`);
+      }
+    } else if (actualPort !== undefined && actualPort !== wantedPort) {
+      // The stored port was in use: keep it for the next start and tell the user once.
+      temporaryPortNotice =
+        `Port ${wantedPort} was in use when the agent started. Its pages answer at http://127.0.0.1:${actualPort} until the next start. ` +
+        'You can choose another port in Settings, Admin, Computer.';
+      log(temporaryPortNotice);
     }
     running = true;
     startedAt = now().toISOString();
@@ -1609,6 +1628,13 @@ export function createHarness(options: HarnessOptions): Harness {
 
     // What the user must know about this start.
     if (startRecord.crashed) log('The harness did not stop cleanly the last time it ran.');
+    if (temporaryPortNotice !== undefined) {
+      try {
+        await dispatcher.notifyUser(temporaryPortNotice);
+      } catch (err) {
+        log(`The notice about the temporary port could not be sent: ${errorText(err)}`);
+      }
+    }
     if (stale.length > 0) {
       const list = stale.map((r) => `${registry.get(r.missionId)?.name ?? r.missionId}: ${r.action}`).join('; ');
       await dispatcher.notifyUser(
@@ -1969,6 +1995,13 @@ export function createHarness(options: HarnessOptions): Harness {
     redact: (text) => redactor.redact(text),
     release: { checkNow: checkReleaseNow, last: releaseInfo },
     recordChange,
+    pagesAddress: () => ({ host: '127.0.0.1', port: server.port, setPort: storedPagesPort() }),
+    async movePagesPort(nextPort: number): Promise<void> {
+      const before = server.port;
+      await server.moveTo(nextPort);
+      store.setState(STATE_KEYS.serverPort, String(nextPort));
+      log(`Moved the local server from port ${before ?? 'none'} to port ${nextPort}.`);
+    },
     missions: {
       changed: () => syncMissions(),
       cleanUp: (id) => inMissionChain(() => cleanUp(id)),

@@ -172,7 +172,7 @@ export const SETTINGS_X_JS = `'use strict';
       f.nodes,
       result,
       el('div', { className: 'actions' }, button),
-    ], { info: 'You need a developer app of X, with OAuth 2.0 turned on. The steps are in docs/configure.md, "Connect an X account". X bills your app for each call, so set a spending limit below. Put the return address shown here in the "Callback URI / Redirect URL" of the app. The agent keeps its port across restarts, unless another program takes that port: the address then changes, and you add the new one.' })]);
+    ], { info: 'You need a developer app of X, with OAuth 2.0 turned on. The steps are in docs/configure.md, "Connect an X account". X bills your app for each call, so set a spending limit below. Put the return address shown here in the "Callback URI / Redirect URL" of the app. You can change the port in Admin, Computer: if you do, add the new return address to the app at X. If another program holds the port at a start, the agent uses another port for that start only.' })]);
   }
 
   // ------------------------------------------------------------ one account

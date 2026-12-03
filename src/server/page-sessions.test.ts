@@ -45,7 +45,7 @@ function agentServer(opts: { root?: string; storage?: ReturnType<typeof memorySt
     visits,
     async start() {
       const s = await server.start();
-      kept = s.port;
+      if (kept === undefined) kept = s.port;
       return s;
     },
   };
@@ -119,17 +119,31 @@ describe('page sessions', () => {
     expect(oldLinkWithSession.headers['set-cookie']).toBeUndefined();
   });
 
-  it('takes a free port when the port of the last start is taken', async () => {
+  it('takes a free port for this start only when the stored port is taken, and returns to it once free', async () => {
     const a = agentServer();
     const first = await a.start();
     await a.server.stop();
-    // Another program takes the port while the harness is stopped.
+    // Another program takes the stored port while the harness is stopped.
     const other = createServer();
     await new Promise<void>((resolve) => other.listen(first.port, '127.0.0.1', resolve));
-    cleanups.push(() => new Promise<void>((resolve) => other.close(() => resolve())));
+    let otherClosed = false;
+    const closeOther = () =>
+      otherClosed
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            otherClosed = true;
+            other.close(() => resolve());
+          });
+    cleanups.push(closeOther);
     const second = await a.start();
     expect(second.port).not.toBe(first.port);
     expect(a.server.port).toBe(second.port);
+    // Once the other program lets go of the stored port, the next start returns to it.
+    await a.server.stop();
+    await closeOther();
+    const third = await a.start();
+    expect(third.port).toBe(first.port);
+    expect(a.server.port).toBe(first.port);
   });
 
   it('ends a session after 30 days without use, and moves the end at most once an hour', async () => {

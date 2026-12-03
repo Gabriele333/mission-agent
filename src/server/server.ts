@@ -22,6 +22,15 @@ import { removeServerFile, writeServerFile } from './server-file.js';
 export const MAX_BODY_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 15_000;
 const TOKEN_BYTES = 32;
+const OLD_LISTENER_CLOSE_MS = 1000;
+
+/** Thrown by `LocalServer.moveTo` when another program holds the target port. */
+export class PortTakenError extends Error {
+  constructor(readonly port: number) {
+    super(`Port ${port} is already in use.`);
+    this.name = 'PortTakenError';
+  }
+}
 
 export type HttpMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -30,8 +39,8 @@ export interface LocalServerOptions {
   /** 0, the default, lets the operating system choose a free port. */
   port?: number;
   /**
-   * The port to ask for first, such as the port of the last start (§J.3). When another program
-   * holds it, the server takes a free port that the system chooses. `port` comes first when set.
+   * The stored port to ask for first (§J.3). When another program holds it, the server takes a free
+   * port that the system chooses for this start. `port` comes first when set.
    */
   preferredPort?: () => number | undefined;
   /** The page sessions. Without them, the cookie holds the token of this start, as before 0.2.7. */
@@ -98,6 +107,8 @@ export interface LocalServer {
   route(method: HttpMethod, path: string, handler: RouteHandler, options?: RouteOptions): void;
   /** Listens, creates the token and writes `state/server`. */
   start(): Promise<{ port: number; token: string }>;
+  /** Moves the server to another port on 127.0.0.1 while it runs, keeping the same token. */
+  moveTo(port: number): Promise<void>;
   /** Closes the event streams and the connections, and removes `state/server`. */
   stop(): Promise<void>;
   /** Undefined before start and after stop. */
@@ -136,10 +147,12 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
   const maxBody = options.maxBodyBytes ?? MAX_BODY_BYTES;
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
   const routes: Route[] = [];
-  const streams = new Set<EventStream>();
+  const streams = new Map<EventStream, Server>();
+  const draining = new Map<Server, ReturnType<typeof setTimeout>>();
   let server: Server | undefined;
   let port: number | undefined;
   let token: string | undefined;
+  let startedAt: string | undefined;
 
   function route(method: HttpMethod, path: string, handler: RouteHandler, opts?: RouteOptions): void {
     if (!path.startsWith('/')) throw new Error(`A route path must start with "/": ${path}`);
@@ -170,16 +183,18 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     }
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handle(req: IncomingMessage, res: ServerResponse, listener: Server): Promise<void> {
     setCommonHeaders(res);
-    const currentPort = port;
     const currentToken = token;
-    if (currentPort === undefined || currentToken === undefined) return sendText(res, 503, 'Service unavailable');
+    const socketPort = req.socket.localPort;
+    if (port === undefined || currentToken === undefined || socketPort === undefined) {
+      return sendText(res, 503, 'Service unavailable');
+    }
 
     // A page from another site can reach 127.0.0.1 through DNS rebinding. Its Host header then
-    // names the other site, so only our own two host names are accepted.
+    // names the other site, so only our own two host names on this socket's port are accepted.
     const hostHeader = req.headers.host;
-    if (hostHeader !== `127.0.0.1:${currentPort}` && hostHeader !== `localhost:${currentPort}`) {
+    if (hostHeader !== `127.0.0.1:${socketPort}` && hostHeader !== `localhost:${socketPort}`) {
       return sendText(res, 403, 'Forbidden');
     }
 
@@ -189,13 +204,13 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     if (
       changes &&
       origin !== undefined &&
-      origin !== `http://127.0.0.1:${currentPort}` &&
-      origin !== `http://localhost:${currentPort}`
+      origin !== `http://127.0.0.1:${socketPort}` &&
+      origin !== `http://localhost:${socketPort}`
     ) {
       return sendText(res, 403, 'Forbidden');
     }
 
-    const url = new URL(req.url ?? '/', `http://127.0.0.1:${currentPort}`);
+    const url = new URL(req.url ?? '/', `http://127.0.0.1:${socketPort}`);
     const sessions = options.sessions;
     const auth = req.headers.authorization;
     if (auth !== undefined) {
@@ -203,7 +218,7 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
       const match = /^Bearer\s+(\S+)\s*$/i.exec(auth);
       if (!sameToken(match?.[1] ?? '', currentToken)) return sendText(res, 401, 'Unauthorized');
     } else if (sessions === undefined) {
-      const cookieName = `mission_agent_${currentPort}`;
+      const cookieName = `mission_agent_${socketPort}`;
       const presented = cookieValue(req, cookieName);
       if (presented !== undefined) {
         if (!sameToken(presented, currentToken)) return sendText(res, 401, 'Unauthorized');
@@ -285,20 +300,20 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
       ...(bytes !== undefined ? { bytes } : {}),
       raw: req,
     };
-    await found.route.handler(routeReq, makeResponse(req, res));
+    await found.route.handler(routeReq, makeResponse(req, res, listener));
   }
 
-  function makeResponse(req: IncomingMessage, res: ServerResponse): RouteResponse {
+  function makeResponse(req: IncomingMessage, res: ServerResponse, listener: Server): RouteResponse {
     return {
       raw: res,
       json: (value, status = 200) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(value)),
       text: (text, status = 200) => sendText(res, status, text),
       html: (html, status = 200) => send(res, status, 'text/html; charset=utf-8', html),
-      stream: () => openStream(req, res),
+      stream: () => openStream(req, res, listener),
     };
   }
 
-  function openStream(req: IncomingMessage, res: ServerResponse): EventStream {
+  function openStream(req: IncomingMessage, res: ServerResponse, listener: Server): EventStream {
     let closed = false;
     const listeners: Array<() => void> = [];
     res.writeHead(200, {
@@ -349,39 +364,68 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     }
 
     res.on('close', finish);
-    streams.add(stream);
+    streams.set(stream, listener);
     return stream;
   }
 
-  async function start(): Promise<{ port: number; token: string }> {
-    if (server) throw new Error('The local server is already started.');
+  function makeHttpServer(): Server {
     const s = createServer((req, res) => {
-      handle(req, res).catch((err: unknown) => {
+      handle(req, res, s).catch((err: unknown) => {
         reportError(err, `${req.method ?? ''} ${req.url ?? ''}`);
         if (!res.headersSent) sendText(res, 500, 'Internal server error');
         else res.destroy();
       });
     });
+    return s;
+  }
+
+  function retireListener(oldServer: Server): void {
+    for (const [stream, owner] of [...streams]) {
+      if (owner === oldServer) stream.close();
+    }
+    // Stop taking new connections at once, then close open ones about a second later so an
+    // in-flight response (such as the answer to the move request) still reaches the client.
+    oldServer.close();
+    const timer = setTimeout(() => {
+      draining.delete(oldServer);
+      oldServer.closeAllConnections();
+    }, OLD_LISTENER_CLOSE_MS);
+    timer.unref();
+    draining.set(oldServer, timer);
+    oldServer.once('close', () => {
+      const pending = draining.get(oldServer);
+      if (pending !== undefined) {
+        clearTimeout(pending);
+        draining.delete(oldServer);
+      }
+    });
+  }
+
+  async function start(): Promise<{ port: number; token: string }> {
+    if (server) throw new Error('The local server is already started.');
+    const s = makeHttpServer();
     server = s;
     try {
       const preferred = options.port === undefined ? validPort(options.preferredPort?.()) : undefined;
       try {
         await listen(s, options.port ?? preferred ?? 0);
       } catch (err) {
-        // The port of the last start is taken, such as by another program: take a free one.
+        // The stored port is taken, such as by another program: take a free one for this start.
         if (preferred === undefined || !isPortTaken(err)) throw err;
         await listen(s, 0);
       }
       const listening = (s.address() as AddressInfo).port;
       const newToken = randomBytes(TOKEN_BYTES).toString('base64url');
+      const nowIso = new Date().toISOString();
       writeServerFile(options.paths, {
         port: listening,
         token: newToken,
         pid: process.pid,
-        startedAt: new Date().toISOString(),
+        startedAt: nowIso,
       });
       port = listening;
       token = newToken;
+      startedAt = nowIso;
       return { port: listening, token: newToken };
     } catch (err) {
       server = undefined;
@@ -390,21 +434,65 @@ export function createLocalServer(options: LocalServerOptions): LocalServer {
     }
   }
 
+  async function moveTo(nextPort: number): Promise<void> {
+    if (server === undefined || port === undefined || token === undefined || startedAt === undefined) {
+      throw new Error('The local server is not started.');
+    }
+    if (validPort(nextPort) === undefined) {
+      throw new Error('The port must be a whole number from 1024 to 65535.');
+    }
+    if (nextPort === port) return;
+
+    const nextServer = makeHttpServer();
+    try {
+      await listen(nextServer, nextPort);
+    } catch (err) {
+      await closeServer(nextServer);
+      if (isPortTaken(err)) throw new PortTakenError(nextPort);
+      throw err;
+    }
+
+    try {
+      writeServerFile(options.paths, {
+        port: nextPort,
+        token,
+        pid: process.pid,
+        startedAt,
+      });
+    } catch (err) {
+      await closeServer(nextServer);
+      throw err;
+    }
+
+    const oldServer = server;
+    server = nextServer;
+    port = nextPort;
+    retireListener(oldServer);
+  }
+
   async function stop(): Promise<void> {
     const s = server;
-    if (!s) return;
     const oldToken = token;
     server = undefined;
     port = undefined;
     token = undefined;
-    for (const stream of [...streams]) stream.close();
+    startedAt = undefined;
+    for (const stream of [...streams.keys()]) stream.close();
+    const toClose: Server[] = [];
+    if (s !== undefined) toClose.push(s);
+    for (const [old, timer] of [...draining]) {
+      clearTimeout(timer);
+      draining.delete(old);
+      toClose.push(old);
+    }
     if (oldToken !== undefined) removeServerFile(options.paths, oldToken);
-    await closeServer(s);
+    await Promise.all(toClose.map(closeServer));
   }
 
   return {
     route,
     start,
+    moveTo,
     stop,
     get port() {
       return port;
