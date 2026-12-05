@@ -120,12 +120,15 @@ window.MAS = window.MAS || { sections: {} };
     return el('div', { className: 'check-info-row' }, [lbl, infoNode(content, label || ('About ' + text))]);
   }
 
-  /** A card. state is { kind, text } for a badge, { action } for a button, and { info } for an info control next to the title. */
+  /**
+   * A card. state is { kind, text } for a badge, { action } for a button, { info } for an info
+   * control next to the title, and { guide } for the button of a guide (MA.guide) next to the title.
+   */
   function card(id, title, items, state) {
     const end = [];
     if (state && state.text) end.push(el('span', { className: 'badge ' + state.kind, text: state.text }));
     if (state && state.action) end.push(state.action);
-    const info = state && state.info ? infoNode(state.info, state.infoLabel || ('About ' + title)) : null;
+    const info = state && state.guide ? state.guide : (state && state.info ? infoNode(state.info, state.infoLabel || ('About ' + title)) : null);
     const titleNode = info
       ? el('div', { className: 'card-title-row' }, [el('h2', { text: title }), info])
       : el('h2', { text: title });
@@ -623,10 +626,7 @@ window.MAS = window.MAS || { sections: {} };
     const s = l.signIn || { state: 'idle' };
     const items = [];
     if (l.state === 'ready') {
-      items.push(el('div', { className: 'row' }, [
-        el('span', { className: 'muted small', text: 'Signed in.' }),
-        MA.info('A sign-in ends after some time. The agent then pauses and this page offers the sign-in again.', { label: 'About sign-in expiry' }),
-      ]));
+      items.push(el('p', { className: 'muted small', text: 'Signed in.' }));
     } else if (s.state === 'waiting') {
       items.push(el('div', { className: 'wait', attrs: { role: 'status' } }, [
         el('p', { className: 'wait-title' }, [el('span', { className: 'spinner', attrs: { 'aria-hidden': 'true' } }), 'Waiting for you to sign in']),
@@ -648,7 +648,7 @@ window.MAS = window.MAS || { sections: {} };
 
   function apiKeyPanel() {
     return [
-      secretRow(data.login.apiKeyId, data.login.apiKeyPresent, 'API key', 'login', 'The key is stored in the macOS Keychain. It is never written to a file and never shown again.'),
+      secretRow(data.login.apiKeyId, data.login.apiKeyPresent, 'API key', 'login'),
     ];
   }
 
@@ -713,7 +713,7 @@ window.MAS = window.MAS || { sections: {} };
         iconId: 'login',
         title: 'Model login',
         dot: dot,
-        info: 'How runs log in to the model. The agent never reads, stores or passes on a Claude login.',
+        guide: loginGuide(),
       }),
       loginPart(),
     ]);
@@ -938,7 +938,7 @@ window.MAS = window.MAS || { sections: {} };
     }
     return [
       el('div', { className: 'field' }, [
-        labelInfo(inputId, 'Bot token', 'The token is stored in the macOS Keychain. The page never shows it again.'),
+        el('label', { htmlFor: inputId, text: 'Bot token' }),
         form,
       ]),
       tg.checking ? checkingLine() : null,
@@ -1070,7 +1070,7 @@ window.MAS = window.MAS || { sections: {} };
         iconId: 'telegram',
         title: 'Telegram',
         dot: dot,
-        info: 'Chat with your agent from your phone. Without Telegram, you chat with the agent in a terminal on this computer.',
+        guide: telegramGuide(),
       }),
     ].concat(items));
   }
@@ -1085,7 +1085,7 @@ window.MAS = window.MAS || { sections: {} };
     // The Keychain items of the Google and X accounts: the sign-in writes them, so there is no field to type one.
     const accountRows = function (title, items) {
       return items.length === 0 ? [] : [
-        headingInfo('h3', title, 'The sign-in on the page of each account writes these items, and the disconnect deletes them. The client secret is set in the Edit tab of the account.'),
+        el('h3', { text: title }),
         el('ul', { className: 'facts' }, items.map(function (c) {
           return el('li', { className: 'help meta' }, [el('code', { text: c.id }), ' ', el('span', { className: 'badge ' + (c.present ? 'ok' : 'bad'), text: c.present ? 'value present' : 'no value: sign in on the page of the account' })]);
         })),
@@ -1099,10 +1099,167 @@ window.MAS = window.MAS || { sections: {} };
         iconId: 'credentials',
         title: 'Credentials',
         dot: dot,
-        info: 'Each credential that the harness, the tools and the triggers of active missions need. Values are in the macOS Keychain. The page never shows a value.',
+        guide: credentialsGuide(),
       }),
       noteNode('credentials'),
     ].concat(rows).concat(googleRows));
+  }
+
+  // ------------------------------------------------------------ the guides of Library, Integrations (chapter 5.5)
+
+  // The parts of a guide. Each one returns nodes with text set through MA.el.
+  const G = {
+    p: function (parts) { return el('p', null, parts); },
+    steps: function (items) { return el('ol', null, items.map(function (x) { return el('li', null, x); })); },
+    list: function (items) { return el('ul', null, items.map(function (x) { return el('li', null, x); })); },
+    code: function (text) { return el('code', { text: text }); },
+    pre: function (text) { return el('pre', { text: text }); },
+    // A link to an outside page. MA.el allows only the few pages of a guide.
+    out: function (href, text) { return el('a', { href: href, text: text }); },
+    // A link inside the Settings page. It closes the guide, like every change of page.
+    link: function (path, text) { return navLink(path, text); },
+  };
+
+  function integrationsGuide() {
+    return MA.guide({
+      id: 'integrations',
+      title: 'How integrations work',
+      sections: function () {
+        return [
+          { id: 'what', title: 'What an integration is', body: [
+            G.p('An integration connects the agent to a service outside it. Missions use a service through the tools and triggers of its integration.'),
+            G.p('Only you can connect, change or remove an integration, in person, on these pages. No model can do it.'),
+          ] },
+          { id: 'kinds', title: 'What each kind gives', body: [
+            G.list([
+              'The model login is how runs log in to the model, with your own Claude plan or with an API key.',
+              'With Telegram, you chat with your agent from your phone.',
+              'A Google account gives a Gmail tool, a Google Calendar tool and a Google Drive tool, with triggers for new mail, calendar events and changed files.',
+              'An X account gives a tool for posts, with triggers for new mentions and new posts.',
+              'The credentials are the secret values that the harness, the tools and the triggers need.',
+            ]),
+            G.p(['MCP servers have their own page in the Library: ', G.link('/settings/library/mcp', 'Open MCP servers'), '.']),
+          ] },
+          { id: 'connect', title: 'Connect an account', body: [
+            G.p('Press "Connect an account" and choose "Google account" or "X account". You can connect several accounts of each kind. The form of a new account has its own guide with every step.'),
+          ] },
+          { id: 'access', title: 'No access until you give it', body: [
+            G.p('A new account gives no mission any access. Each operation of its tools is Off for every mission until you set it in the Access tab of that mission.'),
+            G.p(['Open a mission in ', G.link('/settings/missions', 'Missions'), ', then its Access tab.']),
+          ] },
+          { id: 'secrets', title: 'Secrets', body: [
+            G.p('A secret, such as a token, a key or a client secret, goes to the macOS Keychain. No file holds it, and the pages never show it.'),
+          ] },
+          { id: 'dots', title: 'The dot of each tile', body: [
+            G.p('The dot at the corner of a tile shows the state of the integration:'),
+            G.list([
+              'A green dot means that an account works and a mission uses it. The model login, Telegram and the credentials have a green dot when they work.',
+              'A light grey dot means that an account is ready and no mission uses it. Telegram has a light grey dot when it is paired but the agent does not read its messages now.',
+              'A dark grey dot means that it is not configured, or that a credential has no value.',
+              'An amber dot means that it waits for something, such as a sign-in, the pairing of your Telegram account, or a check of the model login.',
+              'A red dot means that it is broken, that its sign-in ended, or that the model login is not ready.',
+            ]),
+          ] },
+        ];
+      },
+    });
+  }
+
+  function loginGuide() {
+    return MA.guide({
+      id: 'login',
+      title: 'How the model login works',
+      sections: function () {
+        return [
+          { id: 'ways', title: 'Two ways to log in', body: [
+            G.p('Runs log in to the model in one of two ways. One of them is required.'),
+            G.list([
+              'With your own Claude plan, runs use your Pro or Max plan and draw from its usage limits. This is the default. On the page it is "My own Claude plan".',
+              'With an API key, runs use a key from the Claude Console and are billed to that account. On the page it is "An API key".',
+            ]),
+          ] },
+          { id: 'plan', title: 'Sign in with your Claude plan', body: [
+            G.steps([
+              'Choose "My own Claude plan", or press "Sign in with my Claude plan".',
+              "The page starts Anthropic's own sign-in program. It opens Anthropic's sign-in page in the browser of this computer.",
+              'Approve the sign-in there. The page waits, and moves on when the sign-in is done.',
+            ]),
+            G.p('The agent never reads, stores or passes on your Claude login. Claude Code keeps it in the folder of this agent. Claude Code comes with the program, so you need no other install.'),
+            G.p('A sign-in ends after some time. The agent then pauses, and this page offers the sign-in again.'),
+          ] },
+          { id: 'terminal', title: 'Sign in from a terminal', body: [
+            G.p('When the page cannot start the sign-in, open "Sign in from a terminal instead". It shows the sign-in command of Claude Code for this agent. Run it in a terminal on this computer, then press "Check again".'),
+            G.p(['The command ', G.code('mission-agent login-help'), ' prints the same command.']),
+          ] },
+          { id: 'key', title: 'Use an API key', body: [
+            G.p('Choose "An API key", paste the key and press Save. The key goes to the macOS Keychain. No file holds it, and the page never shows it again.'),
+          ] },
+          { id: 'terms', title: 'Your agreement with Anthropic', body: [
+            G.p('Claude Code runs on this computer and talks to Anthropic with your own sign-in. Nothing goes through anyone else, and the author of this program receives nothing from it.'),
+            G.p('Your use of Claude through this agent is under your own agreement with Anthropic. Read the terms of Anthropic for the login you choose. Anthropic has not reviewed this project.'),
+          ] },
+        ];
+      },
+    });
+  }
+
+  function telegramGuide() {
+    return MA.guide({
+      id: 'telegram',
+      title: 'How Telegram works',
+      sections: function () {
+        return [
+          { id: 'what', title: 'What Telegram is for', body: [
+            G.p('With Telegram, you chat with your agent from your phone. The agent writes to you in one chat.'),
+            G.p('Telegram is optional. Without it, you chat with the agent in a terminal on this computer.'),
+          ] },
+          { id: 'stages', title: 'The three stages', body: [
+            G.steps([
+              ['Create a bot. In Telegram, open the chat with ', G.code('@BotFather'), ' and send ', G.code('/newbot'), ', a name, and a user name that ends in ', G.code('bot'), '. BotFather answers with a token.'],
+              'Paste the token. The page stores it and checks the bot with Telegram at once.',
+              'Connect your account. Open the link to your bot, or scan its QR code with your phone, and press Start. You can also send the code of six digits to your bot.',
+            ]),
+            G.p([G.out(BOTFATHER, 'Open BotFather in Telegram')]),
+          ] },
+          { id: 'paired', title: 'Who can write to the bot', body: [
+            G.p('The bot accepts messages from the paired account only.'),
+            G.p('To use another account, press "Pair another account". The first account that sends the code becomes the account of the agent.'),
+          ] },
+          { id: 'token', title: 'Where the token is kept', body: [
+            G.p('The token is stored in the macOS Keychain. No file holds it, and the page never shows it again. "Delete the token" removes it from the Keychain.'),
+          ] },
+          { id: 'stop', title: 'Stop using Telegram', body: [
+            G.p('Press "Stop using Telegram". The agent forgets your Telegram account, and you chat with it in a terminal on this computer. The bot token stays in the Keychain until you delete it.'),
+          ] },
+        ];
+      },
+    });
+  }
+
+  function credentialsGuide() {
+    return MA.guide({
+      id: 'credentials',
+      title: 'How credentials work',
+      sections: function () {
+        return [
+          { id: 'what', title: 'What this page lists', body: [
+            G.p('Each credential that the harness, the tools and the triggers of active missions need, with whether it has a value.'),
+          ] },
+          { id: 'value', title: 'Set, replace or delete a value', body: [
+            G.p('Paste the value and press Save. The value goes to the macOS Keychain in one request. No file holds it, and the page never shows it again.'),
+            G.p('Replace stores a new value. Delete removes the value from the Keychain.'),
+            G.p('Never type a secret value in a chat with the agent.'),
+          ] },
+          { id: 'accounts', title: 'Google and X accounts', body: [
+            G.p('The Keychain items of each account are listed with whether they have a value. There is no field to type one.'),
+            G.p('The sign-in on the page of each account writes these items, and the disconnect deletes them. The client secret is set in the Edit tab of the account.'),
+          ] },
+          { id: 'terminal', title: 'In a terminal', body: [
+            G.p(['The command ', G.code('mission-agent secret'), ' does the same in a terminal. ', G.code('secret list'), ' shows this list. ', G.code('secret set'), ' and ', G.code('secret delete'), ' take the id of a credential. secret set asks for the value with hidden input.']),
+          ] },
+        ];
+      },
+    });
   }
 
   function serviceBody() {
@@ -1387,7 +1544,8 @@ window.MAS = window.MAS || { sections: {} };
       return el('div', { className: 'status', attrs: { role: 'status' } }, [
         el('span', { className: 'pill ok' }, [el('span', { className: 'dot', attrs: { 'aria-hidden': 'true' } }), 'Running']),
         el('span', { text: 'The agent is running.' }),
-        MA.info('A new value applies from the next run.', { label: 'When changes apply' }),
+        // The pages of Integrations have one guide each and no other info control (§5.5).
+        wizard === null && route.key === 'library/integrations' ? null : MA.info('A new value applies from the next run.', { label: 'When changes apply' }),
       ]);
     }
     const reason = el('span', { className: 'status-reason', text: h.pauseReason });
@@ -1476,12 +1634,15 @@ window.MAS = window.MAS || { sections: {} };
     } } });
   }
 
-  /** One step: a caption, the title (with optional info control), what the step asks, and its row of buttons. */
-  function step(n, items, infoText) {
-    const titleNode = infoText
+  /**
+   * One step: a caption, the title, what the step asks, and its row of buttons. extra is a text for
+   * an info control next to the title, or the button of a guide.
+   */
+  function step(n, items, extra) {
+    const titleNode = extra
       ? el('div', { className: 'card-title-row' }, [
         el('h2', { className: 'step-title', id: 'step-title', text: STEPS[n - 1] }),
-        MA.info(infoText, { label: 'About ' + STEPS[n - 1] }),
+        typeof extra === 'string' ? MA.info(extra, { label: 'About ' + STEPS[n - 1] }) : extra,
       ])
       : el('h2', { className: 'step-title', id: 'step-title', text: STEPS[n - 1] });
     return el('section', { className: 'card step', attrs: { 'aria-labelledby': 'step-title' } }, [
@@ -1512,7 +1673,7 @@ window.MAS = window.MAS || { sections: {} };
         loginPart(),
         ready ? el('p', { className: 'good', text: 'The login is ready. The agent ended its pause by itself.' }) : el('p', { className: 'muted small', text: 'Continue is possible once the login is ready.' }),
         actions([back(), allSettings()], next('Continue', ready)),
-      ]);
+      ], loginGuide());
     }
     if (n === 3) {
       const t = data.telegram;
@@ -1528,7 +1689,7 @@ window.MAS = window.MAS || { sections: {} };
         el('p', { className: 'lead', text: 'Chat with your agent from your phone, in Telegram. This is optional.' }),
         telegramStages(),
         actions([back(), allSettings()], skip),
-      ], 'Without Telegram, you chat with the agent in a terminal on this computer.');
+      ], telegramGuide());
     }
     if (n === 4) {
       const fields = modelFields().concat(limitFields());
@@ -1954,10 +2115,10 @@ window.MAS = window.MAS || { sections: {} };
     return el('div', { className: 'icon-grid' }, items.map(iconTile));
   }
 
-  /** The head of an item's detail page: larger icon with its dot, title, and one status line. */
+  /** The head of an item's detail page: larger icon with its dot, title, and one status line. o.guide is the button of a guide next to the title. */
   function itemHead(o) {
     const d = o.dot || { kind: 'off', text: 'Not configured.' };
-    const info = o.info ? infoNode(o.info, o.infoLabel || ('About ' + o.title)) : null;
+    const info = o.guide ? o.guide : (o.info ? infoNode(o.info, o.infoLabel || ('About ' + o.title)) : null);
     const titleRow = el('div', { className: 'item-head-title' }, [
       el('h2', { text: o.title }),
       o.shield || null,
@@ -2293,17 +2454,18 @@ window.MAS = window.MAS || { sections: {} };
    * The "Missions with access" card for every Library page: Google account, X account, MCP server,
    * own tool, built-in tool and skill. Lists every mission holding access, offers Revoke and Revoke
    * all, and links to a mission's Access tab to give access.
-   * o: { kind, name, prefix }.
+   * o: { kind, name, prefix, plain }. plain leaves out the info control: the page has a guide instead.
    */
   function holdersPart(o) {
     const host = el('div', { id: o.prefix + 'host' });
+    const headState = o.plain ? {} : { info: HOLDERS_INFO };
 
     async function load(result) {
       const r = await MA.api('GET', '/api/settings/access/holders/' + encodeURIComponent(o.kind) + '/' + encodeURIComponent(o.name));
       if (!r.ok) {
         MA.replace(host, card(o.prefix + 'card', 'Missions with access', [
           el('p', { className: 'error', attrs: { role: 'alert' }, text: MA.errorText(r) }),
-        ], { info: HOLDERS_INFO }));
+        ], headState));
         return;
       }
       renderHolders(r.data, result);
@@ -2426,17 +2588,18 @@ window.MAS = window.MAS || { sections: {} };
         revokeAllBtn,
         listNode,
         giveBlock,
-      ], { info: HOLDERS_INFO }));
+      ], headState));
     }
 
     MA.replace(host, card(o.prefix + 'card', 'Missions with access', [
       el('p', { className: 'muted', text: 'Loading...' }),
-    ], { info: HOLDERS_INFO }));
+    ], headState));
     load(null);
     return host;
   }
 
   const ui = {
+    guideParts: G,
     statusDot: statusDot,
     libraryDotInfo: libraryDotInfo,
     libraryDot: libraryDot,
@@ -2470,10 +2633,7 @@ window.MAS = window.MAS || { sections: {} };
       { text: 'Google account', run: function () { go('/settings/library/integrations/google/new'); } },
       { text: 'X account', run: function () { go('/settings/library/integrations/x/new'); } },
     ]);
-    const headState = {
-      info: dotLegendInfo(null, 'Status dot colours'),
-      action: connectBtn,
-    };
+    const headState = { action: connectBtn };
     const unknownGoogle = /[?&]google=unknown/.test(window.location.search || '')
       ? el('div', { className: 'banner bad', attrs: { role: 'alert' } }, el('span', { text: 'Google sent back a sign-in that this agent does not know: it was used already, it was replaced by a newer one, or it was started on another agent. Start the sign-in again on the page of the account.' }))
       : null;
@@ -2595,7 +2755,11 @@ window.MAS = window.MAS || { sections: {} };
     // The Library group: the Integrations page. Tools, Skills and MCP servers are in their own files.
     'library/integrations': {
       title: 'Integrations',
-      description: 'The connections of the agent: the model login, Telegram, Google accounts, X accounts and the credentials. A credential goes to the macOS Keychain, and the page never shows it. MCP servers have their own page in the Library.',
+      // Each page of Integrations has one guide button at its main title. The grid has it next to
+      // the page title, and the page of each item next to the title of the item.
+      guide: function () {
+        return (route.rest[0] || '') === '' ? integrationsGuide() : null;
+      },
       draw: function () {
         const sub = route.rest[0] || '';
         const back = el('p', null, navLink('/settings/library/integrations', 'Back to Integrations', 'quiet-link'));
@@ -2766,6 +2930,7 @@ window.MAS = window.MAS || { sections: {} };
   /** Opens an address of the Settings page without loading the page again. */
   function go(path) {
     MA.closeInfo(false);
+    MA.closeGuide(false);
     const parsed = splitQuery(path);
     route = routeOf(parsed.path);
     if (!knownKey(route.key)) route = { key: 'missions', rest: [] };
@@ -2870,7 +3035,7 @@ window.MAS = window.MAS || { sections: {} };
     const head = [
       el('div', { className: 'page-head' }, [
         el('h1', { className: 'page-title', text: isAdmin ? 'Admin' : s.title }),
-        s.description ? MA.info(s.description, { label: 'About ' + s.title }) : null,
+        typeof s.guide === 'function' ? s.guide() : (s.description ? MA.info(s.description, { label: 'About ' + s.title }) : null),
       ]),
       isAdmin ? adminTabs(key) : null,
     ];
@@ -2889,8 +3054,14 @@ window.MAS = window.MAS || { sections: {} };
     return head.concat(key === 'missions' && route.rest.length === 0 ? missionsHead() : []).concat([mounted.node]);
   }
 
+  // The page that was drawn last. A guide closes when another page is drawn, such as the next step of the first setup.
+  let drawnPage = null;
+
   function render() {
     if (stopped || !data) return;
+    const pageNow = wizard !== null ? 'wizard/' + wizard : (route.key || '') + '/' + route.rest.join('/');
+    if (drawnPage !== null && drawnPage !== pageNow) MA.closeGuide(false);
+    drawnPage = pageNow;
     const top = [MA.connectionLine(), statusBar()].concat(banners());
     let content;
     if (wizard !== null) {
@@ -2924,6 +3095,7 @@ window.MAS = window.MAS || { sections: {} };
     if (typeof window.addEventListener === 'function') {
       window.addEventListener('popstate', function () {
         MA.closeInfo(false);
+        MA.closeGuide(false);
         route = routeOf(window.location.pathname);
         showAddress();
         customCrumbs = null;

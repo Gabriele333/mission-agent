@@ -16,7 +16,7 @@ import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { SETTINGS_X_JS } from './assets/settings-x.js';
-import { infoText, pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
+import { guideButtons, guidePanel, guideText, infoButtons, pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * The X accounts in the Settings page (§A.7), against a real harness and the fake X: the card, the
@@ -363,10 +363,12 @@ describe('the Settings page script for X (§A.7)', () => {
     const page = await settingsPage(r, '/settings/library/integrations/x/new');
     await page.waitForText('Connect an X account');
     expect(page.text()).toContain(`The return address of this agent: ${r.base}/`);
-    const pricesInfo = await infoText(page, 'About Prices');
-    expect(pricesInfo).toContain('The prices of X on 2026-11-30.');
-    expect(pricesInfo).toContain('X sets these prices and can change them.');
-    expect(await infoText(page, 'About Minutes between two checks of the triggers')).toContain('Each post that X returns costs a read');
+    // The date of the default prices stays visible under the table. The rest is in the guide.
+    expect(page.text()).toContain('The prices of X on 2026-11-30.');
+    const guide = await guideText(page);
+    expect(guide).toContain('The default prices are the prices of X on 2026-11-30.');
+    expect(guide).toContain('X sets these prices and can change them.');
+    expect(guide).toContain('Each post that X returns costs a read');
     expect(page.byId('x-price-postCreateLink').value).toBe('0.2');
     expect(page.byId('x-limit').value).toBe('5');
     expect(page.byId('x-minutes').value).toBe('15');
@@ -379,6 +381,40 @@ describe('the Settings page script for X (§A.7)', () => {
     expect(page.button('Sign in')).toBeDefined();
   });
 
+  it('has one guide at the title of each page of an X account, and no other info control', async () => {
+    const r = await rig();
+    const form = await settingsPage(r, '/settings/library/integrations/x/new');
+    await form.waitForText('Connect an X account');
+    expect(guideButtons(form).map((b) => b.getAttribute('aria-label'))).toEqual(['How to connect an X account']);
+    expect(infoButtons(form)).toEqual([]);
+    // The return address stays visible with its value, since the user must copy it.
+    expect(form.text()).toContain(`The return address of this agent: ${r.base}/`);
+    expect(form.byId('x-client-help').textContent).toBe('The OAuth 2.0 Client ID of the app, not the API key.');
+    const guide = await guideText(form);
+    for (const part of [`enter this return address exactly, with the slash at the end: ${r.base}/`, 'They have not been tried with a real X account', 'Not the API key.', 'Native App', '0 means no call that costs.', 'from 1 to 1440', 'no direct messages']) expect(guide).toContain(part);
+    await guideButtons(form)[0]!.fire('click');
+    const panel = guidePanel(form)!;
+    expect(panel.all().find((n) => n.tagName === 'A' && n.textContent === 'Open the developer console of X')?.getAttribute('href')).toBe('https://developer.x.com/');
+    // The link to Admin, Computer opens that page in place, and the guide closes with the change of page.
+    await panel.all().find((n) => n.tagName === 'A' && n.textContent === 'Admin, Computer')!.fire('click');
+    expect(form.path()).toBe('/settings/admin/computer');
+    expect(guidePanel(form)).toBeUndefined();
+
+    await connect(r);
+    for (const [tab, wait] of [['', 'Estimated cost:'], ['/access', 'No mission holds access.'], ['/edit', 'This account can post long texts'], ['/disconnect', 'Disconnect the account']] as [string, string][]) {
+      const page = await settingsPage(r, `/settings/library/integrations/x/news${tab}`);
+      await page.waitForText(wait);
+      expect(guideButtons(page).map((b) => b.getAttribute('aria-label'))).toEqual(['How to use the X account news']);
+      expect(infoButtons(page)).toEqual([]);
+    }
+    const edit = await settingsPage(r, '/settings/library/integrations/x/news/edit');
+    await edit.waitForText('This account can post long texts');
+    await guideButtons(edit)[0]!.fire('click');
+    const accountPanel = guidePanel(edit)!;
+    expect(accountPanel.all().find((n) => n.id === 'guide-s-edit')?.scrolled).toBe(true);
+    for (const part of [`${r.base}/`, 'The default prices are the prices of X on 2026-11-30', 'X sets these prices and can change them.', 'costs a read', 'trigger:x.mention', 'under connected apps']) expect(accountPanel.textContent).toContain(part);
+  });
+
   it('draws the page of an account with its usage, its tabs and the access of the missions', async () => {
     const r = await rig();
     await connect(r);
@@ -387,7 +423,7 @@ describe('the Settings page script for X (§A.7)', () => {
     await overview.waitForText('@owner_account');
     await until(() => overview.text().includes('Use in 20'), 'the usage card');
     expect(overview.text()).toContain('Estimated cost:');
-    expect(await infoText(overview, 'About Use in 20')).toContain('The developer console of X shows the real amount.');
+    expect(await guideText(overview)).toContain('The developer console of X shows the real amount.');
     expect(overview.text()).toContain('Sign-in');
     expect(overview.text()).toContain('action:x_posts_news.reply');
     for (const tab of ['Overview', 'Access', 'Edit', 'Disconnect']) expect(overview.find((n) => n.tagName === 'A' && n.textContent === tab)).toBeDefined();

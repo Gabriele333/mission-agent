@@ -18,6 +18,13 @@ export const COMMON_JS = `'use strict';
   // The progress page of an update links back to the dashboard of the new harness, which answers
   // on another port of this computer, with the access token of its start.
   const LOCAL_PAGE_LINK = /^http:[/][/]127[.]0[.]0[.]1:[0-9]{1,5}[/](dashboard|settings)([?]token=[A-Za-z0-9_-]{1,200})?$/;
+  // The outside pages that a guide of the Settings page links to. Each one opens in a new tab and
+  // gets no address of this page. No other outside address is allowed.
+  const GUIDE_LINKS = [
+    'https://console.cloud.google.com/',
+    'https://myaccount.google.com/permissions',
+    'https://developer.x.com/',
+  ];
 
   /** Builds one element. props.text sets textContent, props.on adds listeners, props.attrs sets aria-, data-, role and inputmode attributes. */
   function el(tag, props, children) {
@@ -36,15 +43,16 @@ export const COMMON_JS = `'use strict';
           throw new Error('el(): an outside image is not allowed');
         }
       } else if (key === 'href') {
-        // Links inside these pages, and links to a Telegram chat. A Telegram link opens in a new tab
-        // and sends no address of this page. It holds a user name and at most a code of six digits.
+        // Links inside these pages, links to a Telegram chat, and the few outside pages of a guide.
+        // An outside link opens in a new tab and sends no address of this page. A Telegram link holds
+        // a user name and at most a code of six digits.
         const href = String(v);
         if (href.charAt(0) === '/' || href.charAt(0) === '#') {
           node.setAttribute('href', href);
         } else if (LOCAL_PAGE_LINK.test(href)) {
           node.setAttribute('href', href);
           node.setAttribute('rel', 'noreferrer');
-        } else if (TELEGRAM_LINK.test(href)) {
+        } else if (TELEGRAM_LINK.test(href) || GUIDE_LINKS.indexOf(href) !== -1) {
           node.setAttribute('href', href);
           node.setAttribute('target', '_blank');
           node.setAttribute('rel', 'noopener noreferrer');
@@ -704,6 +712,119 @@ export const COMMON_JS = `'use strict';
     return button;
   }
 
+  // ------------------------------------------------------------ guide panel
+
+  // A guide holds the detailed steps of one page, such as how to connect an account. One button at
+  // the title of the page opens it in a panel at the right edge of the window. The panel is not
+  // modal: the user reads a step and types in the page beside it. Only one guide is open at a time.
+  // A click on the button of the open guide, its Close button, and Escape in the panel or on the
+  // button close it. The Settings page closes it when its address changes.
+
+  const GUIDE_PANEL_ID = 'guide-panel';
+  let openGuideState = null;
+
+  function guideHost() {
+    return document.body || document.documentElement;
+  }
+
+  function markGuideOpen(on) {
+    const root = document.documentElement;
+    if (!root || typeof root.setAttribute !== 'function') return;
+    if (on) root.setAttribute('data-guide', 'open');
+    else if (typeof root.removeAttribute === 'function') root.removeAttribute('data-guide');
+  }
+
+  /** Closes the open guide. returnFocus gives the focus back to the button that opened it. */
+  function closeGuide(returnFocus) {
+    if (!openGuideState) return;
+    const cur = openGuideState;
+    openGuideState = null;
+    detachNode(cur.panel);
+    cur.button.setAttribute('aria-expanded', 'false');
+    markGuideOpen(false);
+    if (returnFocus && typeof cur.button.focus === 'function') cur.button.focus({ preventScroll: true });
+  }
+
+  /** The id of the open guide, or null. */
+  function openGuideId() {
+    return openGuideState ? openGuideState.id : null;
+  }
+
+  function openGuide(o, button, at) {
+    closeGuide(false);
+    closeInfo(false);
+    const title = el('h2', { id: 'guide-title', tabIndex: -1, text: o.title });
+    const close = el('button', { type: 'button', className: 'secondary guide-close', text: 'Close', attrs: { 'aria-label': 'Close the guide' } });
+    const list = (typeof o.sections === 'function' ? o.sections() : o.sections) || [];
+    const byId = {};
+    const sections = list.filter(function (s) { return !!s; }).map(function (s) {
+      const headingId = 'guide-h-' + s.id;
+      const node = el('section', { className: 'guide-section', id: 'guide-s-' + s.id, attrs: { 'aria-labelledby': headingId } }, [
+        el('h3', { id: headingId, text: s.title }),
+      ].concat(s.body || []));
+      byId[s.id] = node;
+      return node;
+    });
+    const panel = el('aside', { id: GUIDE_PANEL_ID, className: 'guide-panel', attrs: { 'aria-labelledby': 'guide-title' } }, [
+      el('div', { className: 'guide-head' }, [title, close]),
+      el('div', { className: 'guide-body' }, sections),
+    ]);
+    close.addEventListener('click', function () { closeGuide(true); });
+    panel.addEventListener('keydown', function (ev) {
+      if (ev && ev.key === 'Escape') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        closeGuide(true);
+      }
+    });
+    // The panel comes first in the body. Tab moves through it, then goes on into the page.
+    const h = guideHost();
+    if (h) {
+      if (h.firstChild) h.insertBefore(panel, h.firstChild);
+      else h.appendChild(panel);
+    }
+    openGuideState = { id: o.id, button: button, panel: panel };
+    button.setAttribute('aria-expanded', 'true');
+    markGuideOpen(true);
+    if (typeof title.focus === 'function') title.focus({ preventScroll: true });
+    const target = at ? byId[at] : null;
+    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+  }
+
+  /**
+   * Builds the button that opens a guide. It looks like the round "i" button, and opens on a click,
+   * or on Enter or Space, never on hover. o: { id, label, title, sections, at, text }.
+   * sections is a list, or a function that returns it when the guide opens. Each section is
+   * { id, title, body }, where body is a list of nodes. at names the section to scroll to, or is a
+   * function that returns it. With text, the button is a quiet button with that text instead.
+   */
+  function guide(o) {
+    const id = String(o.id);
+    const glyph = el('span', { className: 'info-glyph', attrs: { 'aria-hidden': 'true' }, text: 'i' });
+    const button = typeof o.text === 'string' && o.text !== ''
+      ? el('button', { type: 'button', className: 'quiet guide-button guide-text', text: o.text, attrs: { 'aria-expanded': 'false', 'aria-controls': GUIDE_PANEL_ID, 'data-guide': id } })
+      : el('button', { type: 'button', className: 'guide-button', attrs: { 'aria-label': o.label || o.title, 'aria-expanded': 'false', 'aria-controls': GUIDE_PANEL_ID, 'data-guide': id } }, glyph);
+    // The page draws its parts again after a change. The new button of the open guide takes its place.
+    if (openGuideState && openGuideState.id === id) {
+      openGuideState.button = button;
+      button.setAttribute('aria-expanded', 'true');
+    }
+    button.addEventListener('click', function (ev) {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (openGuideState && openGuideState.id === id) {
+        closeGuide(false);
+        return;
+      }
+      openGuide(Object.assign({}, o, { id: id }), button, typeof o.at === 'function' ? o.at() : o.at);
+    });
+    button.addEventListener('keydown', function (ev) {
+      if (ev && ev.key === 'Escape' && openGuideState && openGuideState.id === id) {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        closeGuide(true);
+      }
+    });
+    return button;
+  }
+
   window.MA = {
     el: el,
     append: append,
@@ -728,6 +849,9 @@ export const COMMON_JS = `'use strict';
     itemIcon: itemIcon,
     info: info,
     closeInfo: closeInfo,
+    guide: guide,
+    closeGuide: closeGuide,
+    openGuideId: openGuideId,
     setUnauthorized: function (fn) { onUnauthorized = fn; },
     connectionLine: connectionLine,
     watchConnection: watchConnection,

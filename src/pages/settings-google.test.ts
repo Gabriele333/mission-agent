@@ -13,7 +13,7 @@ import { SETTINGS_MEMORY_JS } from './assets/settings-memory.js';
 import { SETTINGS_MISSIONS_JS } from './assets/settings-missions.js';
 import { SETTINGS_RECORDS_JS } from './assets/settings-records.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
-import { infoText, pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
+import { guideButtons, guidePanel, guideText, infoButtons, pagesRig, runPageScript, until, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * The Google accounts in the Settings page (§A.6), against a real harness and the fake Google:
@@ -421,7 +421,7 @@ describe('the Settings page script for Google (§A.6)', () => {
     const form = await settingsPage(r, '/settings/library/integrations/google/new');
     await form.waitForText('Connect a Google account');
     expect(form.byId('google-level-calendar')).toBeDefined();
-    expect(await infoText(form, 'About Google Calendar')).toContain('Turn on the Google Calendar API in your Google Cloud project first.');
+    expect(await guideText(form)).toContain('the Google Calendar API');
     await connect(r, { ...NEW, services: { gmail: 'read', calendar: 'write' } });
     mission(r, 'diary', ['tool:calendar_work'], [{ use: 'gate:allow', for: 'action:calendar_work.get_event' }], [{ use: 'trigger:calendar.changed', account: 'work' }]);
     const page = await settingsPage(r, '/settings/library/integrations/google/work');
@@ -429,7 +429,7 @@ describe('the Settings page script for Google (§A.6)', () => {
     await until(() => page.text().includes('action:calendar_work.create_event'), 'the block of Google Calendar');
     expect(page.text()).toContain('tool:gmail_work');
     expect(page.text()).toContain('action:gmail_work.read_message');
-    expect(await infoText(page, 'About Google Calendar triggers')).toContain('all-day events are not given');
+    expect(await guideText(page)).toContain('all-day events are not given');
     expect(page.text()).toContain('Missions that subscribe to its triggers: diary');
     const access = await settingsPage(r, '/settings/library/integrations/google/work/access');
     await access.waitForText('Missions with access');
@@ -440,6 +440,39 @@ describe('the Settings page script for Google (§A.6)', () => {
     await edit.waitForText('Seconds between two checks for new mail, calendar changes and Drive changes');
     expect(edit.byId('google-edit-level-calendar').value).toBe('write');
     expect(edit.text()).toContain('needs a new sign-in');
+  });
+
+  it('has one guide at the title of each page of a Google account, and no other info control', async () => {
+    const r = await rig();
+    const form = await settingsPage(r, '/settings/library/integrations/google/new');
+    await form.waitForText('Connect a Google account');
+    expect(guideButtons(form).map((b) => b.getAttribute('aria-label'))).toEqual(['How to connect a Google account']);
+    expect(infoButtons(form)).toEqual([]);
+    // The rule of the name is a short visible line under its field.
+    expect(form.byId('google-name-help').textContent).toBe('Lowercase letters, digits and underscores, starting with a letter.');
+    const guide = await guideText(form);
+    for (const part of ['Desktop app', 'access_denied', 'Test users', `Open this Settings page at ${r.base}, not at localhost.`, 'Use this client for an AI-powered agent', 'has not been confirmed with a real Google account']) expect(guide).toContain(part);
+    await guideButtons(form)[0]!.fire('click');
+    const consoleLink = guidePanel(form)!.all().find((n) => n.tagName === 'A' && n.textContent === 'Open the Google Cloud console')!;
+    expect(consoleLink.getAttribute('href')).toBe('https://console.cloud.google.com/');
+    expect(consoleLink.getAttribute('target')).toBe('_blank');
+    expect(consoleLink.getAttribute('rel')).toBe('noopener noreferrer');
+
+    await connect(r, { ...NEW, services: { gmail: 'write', drive: 'write' }, push: { enabled: true, project: 'my-project-1' } });
+    const tabs: [string, string][] = [['', 'action:gmail_work.send'], ['/access', 'No mission holds access.'], ['/edit', 'Folders of Google Drive'], ['/push', 'Set up push'], ['/disconnect', 'Disconnect the account']];
+    for (const [tab, wait] of tabs) {
+      const page = await settingsPage(r, `/settings/library/integrations/google/work${tab}`);
+      await page.waitForText(wait);
+      expect(guideButtons(page).map((b) => b.getAttribute('aria-label'))).toEqual(['How to use the Google account work']);
+      expect(infoButtons(page)).toEqual([]);
+    }
+    // The guide opens at the section of the tab that is shown.
+    const edit = await settingsPage(r, '/settings/library/integrations/google/work/edit');
+    await edit.waitForText('Folders of Google Drive');
+    await guideButtons(edit)[0]!.fire('click');
+    const panel = guidePanel(edit)!;
+    expect(panel.all().find((n) => n.id === 'guide-s-levels')?.scrolled).toBe(true);
+    for (const part of ['Revoke all', 'gmail-api-push@system.gserviceaccount.com', 'Start push', 'copy the address', 'Sign in again']) expect(panel.textContent).toContain(part);
   });
 
   it('lists the Google items in the Credentials page, with no field to type a value', async () => {

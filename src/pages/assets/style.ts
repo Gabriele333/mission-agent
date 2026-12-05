@@ -828,7 +828,8 @@ label.theme-choice input[type="radio"] { width: 16px; height: 16px; margin: 0; a
   margin: var(--s2) 0 var(--s3);
 }
 .check-info-row > label { display: inline-flex; align-items: center; }
-button.info-button {
+button.info-button,
+button.guide-button:not(.guide-text) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -846,7 +847,8 @@ button.info-button {
   line-height: 1;
   flex: none;
 }
-button.info-button:hover, button.info-button[aria-expanded="true"] {
+button.info-button:hover, button.info-button[aria-expanded="true"],
+button.guide-button:not(.guide-text):hover, button.guide-button:not(.guide-text)[aria-expanded="true"] {
   background: var(--panel);
   border-color: var(--accent);
   color: var(--fg);
@@ -867,6 +869,70 @@ button.info-button:hover, button.info-button[aria-expanded="true"] {
   overflow-wrap: anywhere;
 }
 .info-panel p:last-child { margin-bottom: 0; }
+
+/* ---------------------------------------------------------------- guide panel (chapter 5) */
+
+/* The panel of a guide sits at the right edge of the window, over its full height. It is not modal. */
+.guide-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, 100vw);
+  background: var(--surface);
+  color: var(--fg);
+  border-left: 1px solid var(--line-strong);
+  box-shadow: -8px 0 24px rgba(10, 12, 18, 0.14);
+  animation: guide-in 160ms ease-out;
+}
+@keyframes guide-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: none; }
+}
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s4) var(--s5);
+  border-bottom: 1px solid var(--line);
+}
+.guide-head h2 { margin: 0; font-size: 1.1rem; }
+.guide-head h2:focus { outline: none; }
+.guide-head h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.guide-head button.guide-close { margin: 0; flex: none; }
+.guide-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s4) var(--s5) var(--s6);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.guide-section { scroll-margin-top: var(--s3); }
+.guide-section + .guide-section { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.guide-section h3 { margin: 0 0 var(--s2); font-size: 1rem; }
+.guide-body p { margin: 0 0 var(--s3); }
+.guide-body ol, .guide-body ul { margin: 0 0 var(--s3); padding-left: 1.4rem; }
+.guide-body li { margin: 0 0 var(--s2); }
+.guide-body li > ul { margin: var(--s2) 0 0; }
+.guide-body pre { max-width: 100%; font-size: 0.8rem; }
+.guide-line { margin: var(--s4) 0 0; }
+button.guide-text { margin-left: calc(-1 * var(--s2)); color: var(--accent); }
+button.guide-text:hover, button.guide-text[aria-expanded="true"] { color: var(--accent-hover); }
+/* In a wide window the page moves aside, so the panel hides no field. */
+@media (min-width: 1100px) {
+  :root[data-guide="open"] body { padding-right: min(460px, 100vw); }
+}
+@media (max-width: 599px) {
+  .guide-panel { width: 100vw; border-left: none; }
+  .guide-head, .guide-body { padding-left: var(--s4); padding-right: var(--s4); }
+}
 
 .table-wrap { display: block; position: relative; max-width: 100%; overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
@@ -1465,6 +1531,7 @@ ul.layers > li.absent label { color: var(--muted); font-weight: 500; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+  .guide-panel { animation: none; }
   .dot-run { animation: none; }
   .spinner { animation: none; border-top-color: var(--line-strong); }
 }

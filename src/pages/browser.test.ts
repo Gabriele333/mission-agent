@@ -18,7 +18,7 @@ import { SETTINGS_MCP_JS } from './assets/settings-mcp.js';
 import { copyExampleTool, EXAMPLE_TOOL_DIR } from '../tools/own/test-helpers.js';
 import { qrEncode } from './qr.js';
 import { STDIO_SERVER } from '../tools/mcp/test-helpers.js';
-import { infoText, pagesRig, runPageScript, until, zipContents, type FakeNode, type PagesRig, type RigOptions } from './test-helpers.js';
+import { guideText, infoText, pagesRig, runPageScript, until, zipContents, type FakeNode, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * Runs the real page scripts against a real harness, in a small fake DOM. There is no browser here:
@@ -404,7 +404,7 @@ describe('the Telegram part of the Settings page script', () => {
     expect(token.type).toBe('password');
     expect(page.text()).not.toContain('credential:telegram.bot_token');
     expect(page.text()).not.toContain('no value');
-    expect(await infoText(page, 'About Bot token')).toContain('The token is stored in the macOS Keychain. The page never shows it again.');
+    expect(await guideText(page)).toContain('The token is stored in the macOS Keychain. No file holds it, and the page never shows it again.');
     expect(page.find((n) => n.tagName === 'A' && n.textContent === 'Open BotFather in Telegram')).toBeUndefined();
     token.value = BOT_TOKEN;
     await token.parent?.fire('submit');
@@ -485,11 +485,8 @@ describe('the Telegram part of the Settings page script', () => {
     r.signIns[0]!.exit(0);
     await waitForStep(page, 3, 'Telegram');
     expect(page.text()).toContain('Chat with your agent from your phone, in Telegram. This is optional.');
-    const infoBtn = page.find((n) => n.tagName === 'BUTTON' && n.getAttribute('aria-label') === 'About Telegram');
-    expect(infoBtn).toBeDefined();
-    await infoBtn?.fire('focus');
-    expect(page.text()).toContain('Without Telegram, you chat with the agent in a terminal on this computer.');
-    await infoBtn?.fire('blur');
+    // The step has the guide of the Telegram page at its title. It says what happens without Telegram.
+    expect(await guideText(page)).toContain('Without it, you chat with the agent in a terminal on this computer.');
     expect(page.button('Skip for now')).toBeDefined();
     expect(page.text()).not.toContain('default surface');
 

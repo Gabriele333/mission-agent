@@ -186,7 +186,9 @@ Do this once, in the Google Cloud console, with the Google account that you want
    - Personal, when Google offers it and only the Google account that made the project will sign in. Google asks for no review and shows no warning, and the sign-in does not end after 7 days. The choice cannot be changed later for that project.
    - Internal, when the project belongs to an organization and you only connect accounts of that organization. Google asks for no review and shows no warning.
    - External, for any other case. Add each Google account that you will connect as a test user.
-4. Create a client, in Google Auth Platform, Clients. Choose the type "Desktop app". Copy the client id and the client secret.
+4. Create a client, in Google Auth Platform, Clients. Choose the type "Desktop app". When Google shows the box "Use this client for an AI-powered agent", leave it unticked: this agent calls the Google APIs itself. Copy the client id and the client secret.
+
+The order of steps 2 and 4 does not matter, but an API must be on before the agent calls it for the first time.
 
 While an External project is in the state "Testing", Google ends each sign-in after 7 days. The account page then says that the sign-in ended, and you sign in again. To avoid this, publish the app in Google Auth Platform, Audience. For an app that only you use, Google may still show a screen that says the app is not verified. You can go on from that screen for your own app.
 
@@ -195,7 +197,7 @@ A Desktop app client accepts the return address of the agent on any port of `127
 ### Add the account
 
 1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`. The sign-in needs the same address that Google sends the browser back to.
-2. On the page Library, Integrations, press "Connect an account" and choose "Google account", or open the Google placeholder tile when no Google account is connected yet.
+2. On the page Library, Integrations, press "Connect an account" and choose "Google account", or open the Google placeholder tile when no Google account is connected yet. The round "i" button at the title of the form opens a guide beside the form. It holds these steps, with the address of your page filled in.
 3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `work`. Its tools will be `tool:gmail_work`, `tool:calendar_work` and `tool:drive_work`.
 4. Paste the client id and the client secret. The secret goes to the macOS Keychain. Google's page says that a "Desktop app" client may work without it. Paste it anyway: when the sign-in fails at its last step, a missing secret is the first thing to check.
 5. Choose the level of each service. At least one must be on.
@@ -344,7 +346,7 @@ The agent keeps its port across restarts. You can change the port in Admin, Comp
 ### Add the account
 
 1. Open the Settings page at `http://127.0.0.1:<port>`, not at `localhost`.
-2. On the page Library, Integrations, press "Connect an account" and choose "X account", or open the X placeholder tile when no X account is connected yet.
+2. On the page Library, Integrations, press "Connect an account" and choose "X account", or open the X placeholder tile when no X account is connected yet. The round "i" button at the title of the form opens a guide beside the form. It holds these steps, with the return address of your agent and its port filled in.
 3. Give the account a name: lowercase letters, digits and underscores, starting with a letter, at most 30 characters, such as `news`. Its tool will be `tool:x_posts_news`.
 4. Paste the client id, and the client secret when the app has one. The secret goes to the macOS Keychain.
 5. Choose the level:

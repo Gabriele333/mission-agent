@@ -264,6 +264,12 @@ Version 0.3.2 adds the card "Address of the pages" in Admin, Computer. It shows 
 
 Nothing is converted, an agent keeps the port it already has, and going back to version 0.3.1 needs no change.
 
+## From version 0.3.2
+
+Version 0.3.3 changes the pages under Library, Integrations of the Settings page. Each page has one round "i" button at its title. It opens a guide in a panel at the right side of the window, with the detailed steps, such as how to connect a Google account or an X account. The small info buttons of these pages are gone: their texts are in the guides. The page Library, Tools has a guide "How to write an own tool".
+
+Nothing is converted, and going back to version 0.3.2 needs no change.
+
 ## Repair
 
 ```

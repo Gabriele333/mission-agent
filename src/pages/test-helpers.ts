@@ -470,6 +470,34 @@ export async function infoText(page: PageRun, labelMatch: string): Promise<strin
   return text;
 }
 
+/** The round "i" buttons of MA.info in the drawn page. */
+export function infoButtons(page: PageRun): FakeNode[] {
+  return page.app.all().filter((n) => n.tagName === 'BUTTON' && typeof n.className === 'string' && n.className.split(' ').includes('info-button'));
+}
+
+/** The buttons of MA.guide in the drawn page. */
+export function guideButtons(page: PageRun): FakeNode[] {
+  return page.app.all().filter((n) => n.tagName === 'BUTTON' && typeof n.className === 'string' && n.className.split(' ').includes('guide-button'));
+}
+
+/** The panel of the open guide, or undefined. The page puts it in the document, outside the app. */
+export function guidePanel(page: PageRun): FakeNode | undefined {
+  return page.html.all().find((n) => n.id === 'guide-panel');
+}
+
+/** Opens the one guide of the page, reads the text of its panel, and closes it. */
+export async function guideText(page: PageRun): Promise<string> {
+  const buttons = guideButtons(page);
+  if (buttons.length !== 1) throw new Error(`Expected one guide button, found ${buttons.length}. The page says: ${page.text().slice(0, 500)}`);
+  const button = buttons[0]!;
+  await button.fire('click');
+  const panel = guidePanel(page);
+  if (panel === undefined) throw new Error('The guide button did not open a panel.');
+  const text = panel.textContent;
+  await button.fire('click');
+  return text;
+}
+
 /** The entries of a zip file by name, in their order. For tests that look into a shared file. */
 export function zipContents(bytes: Buffer): Map<string, Buffer> {
   const listed = listZip(bytes, { maxBytes: bytes.length, maxEntries: 100_000 });

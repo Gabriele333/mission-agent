@@ -16,7 +16,7 @@ import { SETTINGS_SKILLS_JS } from './assets/settings-skills.js';
 import { SETTINGS_TOOLS_JS } from './assets/settings-tools.js';
 import { SETTINGS_X_JS } from './assets/settings-x.js';
 import { STYLE_CSS } from './assets/style.js';
-import { infoText, pagesRig, runPageScript, until, type PageRun, type PagesRig, type RigOptions } from './test-helpers.js';
+import { guideText, infoText, pagesRig, runPageScript, until, type PageRun, type PagesRig, type RigOptions } from './test-helpers.js';
 
 /**
  * Tests for Part 2 of 0.2.16: fixes to Part 1, Library icon grids, brand and fallback icons,
@@ -362,7 +362,7 @@ describe('Library icon grids, brand icons, and five-state status dots', () => {
     const empty = await settingsPage(r, '/settings/library/integrations');
     await empty.waitForText('Model login');
     expect(empty.byId('part-integrations').all().find((n) => n.tagName === 'H2')?.textContent).toBe('5 integrations');
-    expect(await infoText(empty, 'Status dot colours')).toContain('Dark grey');
+    expect(await guideText(empty)).toContain('A dark grey dot means that it is not configured');
     expect(dotOfTile(tileByHref(empty, '/settings/library/integrations/login'))?.getAttribute('data-state')).toBe('ok');
     expect(dotOfTile(tileByHref(empty, '/settings/library/integrations/telegram'))?.getAttribute('data-state')).toBe('off');
     expect(dotOfTile(tileByHref(empty, '/settings/library/integrations/google/new'))?.getAttribute('data-state')).toBe('off');

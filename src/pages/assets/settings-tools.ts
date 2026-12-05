@@ -181,6 +181,83 @@ export const SETTINGS_TOOLS_JS = `'use strict';
     ], { info: 'Triggers start a mission run on a schedule or when an outside event arrives. This table only reads.' });
   }
 
+  // ------------------------------------------------------------ the guide "How to write an own tool"
+
+  const EXAMPLE_JSON = [
+    '{',
+    '  "tool_format": 1,',
+    '  "id": "tool:word_count",',
+    '  "description": "Counts the words of a text.",',
+    '  "start": { "module": "index.mjs" },',
+    '  "operations": [',
+    '    {',
+    '      "name": "count_words",',
+    '      "action": "action:text.count",',
+    '      "effect": "read",',
+    '      "description": "Counts the words of a text. Returns the number of words.",',
+    '      "input": {',
+    '        "text": { "type": "string", "description": "The text to count." }',
+    '      }',
+    '    }',
+    '  ]',
+    '}',
+  ].join('\\n');
+
+  const EXAMPLE_MODULE = [
+    'export async function count_words(input) {',
+    "  const words = String(input.text).split(' ').filter((w) => w !== '');",
+    "  return 'The text has ' + words.length + ' words.';",
+    '}',
+  ].join('\\n');
+
+  /** The button "How to write an own tool". It opens the guide in the side panel. */
+  function ownToolGuide() {
+    const G = ui.guideParts;
+    return MA.guide({
+      id: 'own-tool',
+      text: 'How to write an own tool',
+      title: 'How to write an own tool',
+      sections: function () {
+        return [
+          { id: 'what', title: 'What an own tool is', body: [
+            G.p('An own tool is code that you add to your agent. The agent loads it at its start, next to the tools that come with the program. A mission can use it once you give the mission access to its operations.'),
+            G.p(CODE_WARNING),
+            G.p(['When a program that speaks MCP already does the job, connect it in ', G.link('/settings/library/mcp', 'MCP servers'), ' instead. That needs no code and no restart.']),
+          ] },
+          { id: 'folder', title: 'The folder', body: [
+            G.p('A tool is one folder with two files:'),
+            G.list([
+              ['The file ', G.code('tool.json'), ' is the declaration. It holds the id of the tool, its module, its operations and the credentials it needs.'],
+              ['A module, such as ', G.code('index.mjs'), ', does the work. It exports one async function for each operation, with the name of the operation.'],
+            ]),
+            G.p('The folder holds regular files only, no links: at most 500 files and 16 MB. The name of the folder is the name in the id of the tool. The agent keeps the tool in library/tools/<name>/ of its root folder.'),
+          ] },
+          { id: 'example', title: 'A small example', body: [
+            G.p(['The file ', G.code('word_count/tool.json'), ':']),
+            G.pre(EXAMPLE_JSON),
+            G.p(['The file ', G.code('word_count/index.mjs'), ':']),
+            G.pre(EXAMPLE_MODULE),
+            G.p('The id has lowercase letters, digits and underscores. A tool has 1 to 20 operations. The effect of an operation is read when it changes nothing outside the agent, and change when it does. The input of an operation names each parameter with its type: string, number, integer or boolean.'),
+            G.p('A function gets the input and a context with missionId, dataDir, credentials and signal. It returns a text, which the model reads. To report a problem, it returns { text, isError: true }. It may import the built-in modules of Node.js and the other files of its folder, not packages.'),
+            G.p('The source of the program has a complete example with a credential, in the folder examples/tools/word_count.'),
+          ] },
+          { id: 'add', title: 'Add the tool', body: [
+            G.steps([
+              'Press "+ New" on this page. Type the whole path of the folder, and choose "Show what will be copied". The folder must be outside the root folder of the agent.',
+              'Read the warning, type the id of the tool, and choose "Add this tool". The page copies the folder.',
+              'Restart the agent. The agent loads own tools only at a start. The card "Restart" of this page says how.',
+              'Enter the values of its credentials on the page of the tool, when it has any.',
+            ]),
+          ] },
+          { id: 'give', title: 'Give it to a mission', body: [
+            G.p('Every operation of a new tool is Off for each mission. Open the Access tab of the mission, and turn on the operations there.'),
+            G.p(['Open a mission in ', G.link('/settings/missions', 'Missions'), '.']),
+          ] },
+        ];
+      },
+    });
+  }
+
   // ------------------------------------------------------------ the list
 
   async function drawList(node) {
@@ -201,7 +278,7 @@ export const SETTINGS_TOOLS_JS = `'use strict';
 
     const cardItems = [];
     if (active.length === 0) {
-      cardItems.push(el('p', { className: 'muted', text: 'No tool yet. docs/tools.md says how to write an own tool.' }));
+      cardItems.push(el('p', { className: 'muted', text: 'No tool yet.' }));
     } else {
       cardItems.push(ui.iconGrid(active.map(toolTile)));
     }
@@ -209,6 +286,8 @@ export const SETTINGS_TOOLS_JS = `'use strict';
       cardItems.push(el('h3', { className: 'archived-heading', text: 'Archived' }));
       cardItems.push(ui.iconGrid(ownArchived.map(toolTile)));
     }
+
+    cardItems.push(el('p', { className: 'guide-line' }, ownToolGuide()));
 
     const countTitle = active.length + (active.length === 1 ? ' tool' : ' tools') + (ownArchived.length > 0 ? ', ' + ownArchived.length + ' archived' : '');
     const out = [
